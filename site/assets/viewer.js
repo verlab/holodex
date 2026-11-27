@@ -103,9 +103,7 @@ function material(key) {
 }
 
 const loading = document.getElementById("viewer-loading");
-new GLTFLoader().load(
-  el.dataset.model,
-  (gltf) => {
+function onModel(gltf) {
     const cache = {};
     const meshes = [];
     gltf.scene.traverse((o) => { if (o.isMesh) meshes.push(o); });
@@ -143,10 +141,19 @@ new GLTFLoader().load(
     robotRoot.position.y = R;
     loading.hidden = true;
     if (!reduced) startIntro();
-  },
-  (ev) => { if (ev.total) loading.textContent = `Loading the robot… ${Math.round((100 * ev.loaded) / ev.total)} %`; },
-  () => { loading.textContent = "The 3D model could not be loaded."; }
-);
+}
+const failed = () => { loading.textContent = "The 3D model could not be loaded."; };
+if (el.dataset.model.endsWith(".json")) {
+  // hosts that refuse .glb files: the same GLB, base64 inside a JSON file
+  fetch(el.dataset.model).then((r) => r.json()).then(({ glb }) => {
+    const bin = Uint8Array.from(atob(glb), (c) => c.charCodeAt(0));
+    new GLTFLoader().parse(bin.buffer, "", onModel, failed);
+  }).catch(failed);
+} else {
+  new GLTFLoader().load(el.dataset.model, onModel,
+    (ev) => { if (ev.total) loading.textContent = `Loading the robot… ${Math.round((100 * ev.loaded) / ev.total)} %`; },
+    failed);
+}
 
 // --- driving
 const pose = { x: 0, y: 0, yaw: 0 };
