@@ -43,6 +43,10 @@ ORB_C = (432.0, YC)
 LIDAR_C = (222.8, YC)
 LIDAR_ROT = 90.0          # conector M12 (+Y local) virado para a traseira (-X); frente do sensor para +X
 RISER_H = 60.0
+LIVOX_CABLE_X = LIDAR_C[0] - 65.0      # furo Ø30 do cabo do Mid-360, atrás da flange da torre
+# IMU BNO086: suporte impresso no canal-T da face traseira da travessa central superior (x 213–233, z 56,3–76,3)
+IMU_C = (201.0, YC)                  # centro do chip, a 17 mm do centro do robô, sobre o eixo de yaw (y = 0)
+IMU_SHELF_Z = 57.5                   # bandeja 2,5 mm; topo da bateria em 52,3
 
 params = {}
 
@@ -384,7 +388,8 @@ def acm_plates():
         p = box(f["x0"], f["y0"], z0, L, W, ACM_T).edges("|Z").fillet(8.0)
         return p.cut(cq.Workplane("XY").pushPoints(fix).circle(2.75).extrude(ACM_T).translate((0, 0, z0)))
     top = plate(TOP_Z0)
-    top = top.cut(cq.Workplane("XY").circle(15).extrude(ACM_T).translate((LIDAR_C[0], LIDAR_C[1], TOP_Z0)))   # cabos do Livox
+    # cabo do Livox: atrás da torre (o conector M12 sai para trás); no centro ficava sobre a travessa de alumínio
+    top = top.cut(cq.Workplane("XY").circle(15).extrude(ACM_T).translate((LIVOX_CABLE_X, LIDAR_C[1], TOP_Z0)))
     top = top.cut(cq.Workplane("XY").circle(3.25).extrude(ACM_T).translate((ORB_C[0], ORB_C[1], TOP_Z0)))     # M6 da Orbbec
     top = top.cut(box(ORB_C[0] - 40, ORB_C[1] + 28, TOP_Z0, 14, 30, ACM_T).edges("|Z").fillet(6.9))          # cabo USB Orbbec
     for (x0, y0, x1, y1) in TB6600:                                                                          # ventilação TB6600
@@ -404,6 +409,39 @@ def acm_plates():
         sp = s if sp is None else sp.union(s)
     P.append(("arruelas_nylon_2mm", sp, "white"))
     params["acm"] = dict(L=round(L, 1), W=round(W, 1), t=ACM_T, top_z=(TOP_Z0, TOP_Z1), bot_z=(BOT_Z0, BOT_Z1), holes=len(fix))
+    return P
+
+
+# ================================================================ IMU BNO086
+def imu_bno086():
+    """Breakout BNO086 (25,4 x 17,8 mm, estilo Adafruit 4754) num suporte em L impresso, aparafusado com
+    porca-T M3 no canal da face traseira da travessa central superior. Placa na horizontal, chip para cima,
+    eixo x da IMU para a frente do robô."""
+    P = []
+    cx, cy = IMU_C
+    xr = 213.0                                   # face traseira da travessa
+    z0 = IMU_SHELF_Z
+    shelf = box(cx - 12.0, cy - 17.0, z0, xr - (cx - 12.0), 34.0, 2.5)
+    web = box(xr - 3.0, cy - 17.0, z0, 3.0, 34.0, 66.0 + 7.0 - z0)
+    br = shelf.union(web).edges("|Y").fillet(0.8)
+    br = br.cut(cq.Workplane("YZ").pushPoints([(cy - 9, 66.0), (cy + 9, 66.0)]).circle(1.7).extrude(5).translate((xr - 4.0, 0, 0)))
+    for dx in (-8.9 + 2.5, 8.9 - 2.5):
+        for dy in (-12.7 + 2.5, 12.7 - 2.5):
+            br = br.union(cq.Workplane("XY").circle(2.2).circle(1.1).extrude(2.0).translate((cx + dx, cy + dy, z0 + 2.5)))
+    P.append(("suporte_imu_PETG", br, C(0.95, 0.45, 0.10)))
+    zb = z0 + 4.5
+    pcb = box(cx - 8.9, cy - 12.7, zb, 17.8, 25.4, 1.6).edges("|Z").fillet(1.5)
+    for dx in (-8.9 + 2.5, 8.9 - 2.5):
+        for dy in (-12.7 + 2.5, 12.7 - 2.5):
+            pcb = pcb.cut(cq.Workplane("XY").circle(1.25).extrude(2).translate((cx + dx, cy + dy, zb - 0.2)))
+    P.append(("bno086_pcb", pcb, C(0.05, 0.05, 0.07)))
+    P.append(("bno086_chip", box(cx - 1.9, cy - 2.6, zb + 1.6, 3.8, 5.2, 1.1), C(0.12, 0.12, 0.13)))
+    for k, dy in enumerate((-9.0, 9.0)):                                      # 2x STEMMA QT / Qwiic (JST-SH 4 vias)
+        P.append((f"bno086_qwiic_{k}", box(cx - 6.5 + 0.5, cy + dy - 3.0, zb + 1.6, 4.2, 6.0, 2.9), "white"))
+    P.append(("bno086_xtal", box(cx + 3.2, cy - 1.0, zb + 1.6, 1.6, 2.0, 0.6), C(0.75, 0.75, 0.78)))
+    P.append(("bno086_header", box(cx + 6.0, cy - 10.2, zb + 1.6, 1.4, 20.4, 0.2), C(0.85, 0.68, 0.25)))
+    params["imu"] = dict(model="BNO086", x=cx, y=cy, chip_z=round(zb + 1.6 + 0.55, 2), shelf_z=z0,
+                         mount="T-slot M3, rear face of the upper central cross-member")
     return P
 
 
@@ -470,6 +508,7 @@ def sensors():
             continue
         s2 = s.rotate((0, 0, 0), (0, 0, 1), 90).translate((ox, oy, TOP_Z1 + 0.6))
         P.append(("orbbec_" + pn, s2, c))
+    P += imu_bno086()
     params["lidar"] = dict(x=x, y=y, base_z=TOP_Z1 + RISER_H, optical_z=TOP_Z1 + RISER_H + 39, top_z=TOP_Z1 + RISER_H + 60)
     params["orbbec"] = dict(x=ox, y=oy, foot_z=TOP_Z1, lens_z=round(TOP_Z1 + 0.6 + 18 + 15, 1), front_x=ox + 19)
     return P
@@ -742,6 +781,7 @@ def export_print_stls(out):
         "bandeja_JetsonOrinNano": (grab(jt, "bandeja_JetsonOrinNano_PETG"), False),
         "berco_bateria": (grab(battery(), "berco_bateria_PETG"), False),
         "torre_livox": (grab(sensors(), "torre_livox_PETG"), False),
+        "suporte_imu_bno086": (grab(imu_bno086(), "suporte_imu_PETG").rotate((0, 0, 0), (0, 1, 0), 90), False),
         "flange_plug_carga": (grab(charge_port(), "carga_flange_PETG").rotate((0, 0, 0), (1, 0, 0), -90), False),
     }
     rep = {}
@@ -772,7 +812,7 @@ def top_screwed_and_bottom():
            [(x, y) for x in (f["x0"] + 10, f["x1"] - 10) for y in (YC - 60, YC + 60)]
     top = top.cut(cq.Workplane("XY").pushPoints(fixt).circle(2.75).extrude(ACM_T).translate((0, 0, TOP_Z0)))
     # torre do Livox: 4 x M5 com porca por baixo da chapa
-    top = top.cut(cq.Workplane("XY").circle(15).extrude(ACM_T).translate((LIDAR_C[0], LIDAR_C[1], TOP_Z0)))
+    top = top.cut(cq.Workplane("XY").circle(15).extrude(ACM_T).translate((LIVOX_CABLE_X, LIDAR_C[1], TOP_Z0)))
     for (px, py) in ((-40, -40), (40, -40), (-40, 40), (40, 40)):
         top = top.cut(cq.Workplane("XY").circle(2.75).extrude(ACM_T).translate((LIDAR_C[0] + px, LIDAR_C[1] + py, TOP_Z0)))
     top = top.cut(cq.Workplane("XY").circle(3.25).extrude(ACM_T).translate((ORB_C[0], ORB_C[1], TOP_Z0)))

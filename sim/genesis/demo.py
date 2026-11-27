@@ -21,15 +21,20 @@ MJCF = os.path.abspath(os.path.join(HERE, "..", "..", "description", "holodex_de
 sys.path.insert(0, os.path.join(HERE, ".."))
 sys.path.insert(0, HERE)
 from demo_profile import SEGMENTS, command  # noqa: E402  (same profile as the MuJoCo and Gazebo demos)
+from hud import SENSORS, compose, depth_to_rgb  # noqa: E402
 
 WHEEL_JOINTS = ["fl_wheel_joint", "fr_wheel_joint", "rl_wheel_joint", "rr_wheel_joint"]
 R, K = 0.0625, 0.192 + 0.215       # wheel radius, lx + ly (config/holodex.yaml)
 MAX_W, MAX_DW = 25.0, 50.0         # firmware limits [rad/s], [rad/s^2]
 Z0 = R + 0.004
-# Orbbec Astra Pro: camera_link in base_link (config/holodex.yaml), 60 x 49.5 deg, depth 0.6-8 m
-ORBBEC_XYZ = (0.233, 0.0, 0.0996)
-ORBBEC_VFOV = 49.5
-ORBBEC_RANGE = (0.6, 8.0)
+# sensor poses in base_link, from config/holodex.yaml
+ORBBEC_XYZ = tuple(SENSORS["camera_link"]["xyz"])
+ORBBEC_VFOV = math.degrees(SENSORS["camera_link"]["vertical_fov"])
+LIVOX = SENSORS["livox_frame"]
+# Genesis' ray caster has no self-exclusion and the Mid-360 optical centre sits inside its own collision cylinder, so
+# the simulated rays start 1 cm above the cylinder (3.1 cm above the real optical centre).
+LIVOX_RAY_ORIGIN = (LIVOX["xyz"][0], LIVOX["xyz"][1], 0.196)
+IMU = SENSORS["imu_link"]
 
 
 def ik(vx, vy, wz):
@@ -61,9 +66,23 @@ def build(n_envs, viewer, record, backend, scene_kind="lab", renderer="rasterize
     else:
         scene.add_entity(gs.morphs.Plane(), surface=gs.surfaces.Default(color=(0.8, 0.8, 0.78)))
     robot = scene.add_entity(gs.morphs.MJCF(file=MJCF, pos=(0, 0, Z0)), surface=gs.surfaces.Default(roughness=0.45))
+    base_idx = robot.get_link("base_link").idx_local
+    sensors = dict(
+        # Livox Mid-360: 360 deg x (-7..+56 deg), 32 lines, 0.1-40 m, 2 cm noise
+        lidar=scene.add_sensor(gs.sensors.Lidar(
+            entity_idx=robot.idx, link_idx_local=base_idx, pos_offset=LIVOX_RAY_ORIGIN,
+            pattern=gs.sensors.SphericalPattern(fov=(360.0, tuple(math.degrees(v) for v in LIVOX["vertical_fov"])),
+                                                n_points=(LIVOX["samples"] // 2, LIVOX["lines"])),
+            min_range=LIVOX["range"][0], max_range=LIVOX["range"][1], noise=0.02, return_world_frame=False)),
+        # BNO086 at imu_link
+        imu=scene.add_sensor(gs.sensors.IMU(
+            entity_idx=robot.idx, link_idx_local=base_idx, pos_offset=tuple(IMU["xyz"]),
+            gyro_noise=(IMU["gyro_noise"],) * 3, gyro_bias=(IMU["gyro_bias"],) * 3, acc_noise=(IMU["accel_noise"],) * 3)),
+    ) if n_envs <= 1 else {}
     cams = None
     if record:
-        main = scene.add_camera(res=res, pos=(-1.4, -1.2, 0.9), lookat=(0, 0, 0.1), fov=42, GUI=False)
+        main = scene.add_camera(res=res, pos=(-1.4, -1.2, 0.9), lookat=(0, 0, 0.1), fov=42, GUI=False,
+                                debug=True)   # debug=True: also draws the LiDAR points (debug markers)
         onboard = scene.add_camera(res=(640, 480), pos=(0.3, 0, 0.2), lookat=(1, 0, 0.2), fov=ORBBEC_VFOV, GUI=False,
                                    near=0.05, far=20.0)
         cams = (main, onboard)
@@ -77,7 +96,29 @@ def build(n_envs, viewer, record, backend, scene_kind="lab", renderer="rasterize
         T[:3, :3] = np.array([[0, 0, -1], [-1, 0, 0], [0, 1, 0]], float)   # columns: cam x, y, z in base_link
         T[:3, 3] = ORBBEC_XYZ
         cams[1].attach(robot.get_link("base_link"), T)
+    robot.hdx_sensors = sensors
     return scene, robot, cams, idx
+
+
+def read_sensors(robot):
+    """Mid-360 points in base_link (N, 3) and BNO086 readings (gyro, accel, game-rotation-vector yaw)."""
+    pts, dist = robot.hdx_sensors["lidar"].read()
+    pts, dist = to_np(pts).reshape(-1, 3), to_np(dist).reshape(-1)
+    # no-hit rays come back at max range (+ noise) with zero points: drop them
+    ok = (dist > LIVOX["range"][0]) & (dist < LIVOX["range"][1] - 0.5) & (np.linalg.norm(pts, axis=1) > LIVOX["range"][0])
+    pts = pts[ok] + np.asarray(LIVOX_RAY_ORIGIN)
+    acc, gyro, _ = robot.hdx_sensors["imu"].read()
+    q = to_np(robot.get_quat()).ravel()
+    return pts, dict(gyro=to_np(gyro).ravel(), accel=to_np(acc).ravel(), yaw=float(yaw_of(q)[0]))
+
+
+def to_world(robot, pts):
+    q = to_np(robot.get_quat()).ravel()
+    w, x, y, z = q
+    Rm = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                   [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                   [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+    return pts @ Rm.T + to_np(robot.get_pos()).ravel()
 
 
 def to_np(x):
@@ -105,57 +146,6 @@ class FollowCam:
         return eye, self.target
 
 
-def depth_to_rgb(depth):
-    """Orbbec-style depth visualisation: turbo colormap over the sensor range, black where out of range."""
-    import matplotlib
-    d = np.asarray(depth, float)
-    valid = (d > ORBBEC_RANGE[0]) & (d < ORBBEC_RANGE[1])
-    n = np.clip((d - ORBBEC_RANGE[0]) / (4.0 - ORBBEC_RANGE[0]), 0, 1)
-    rgb = (matplotlib.colormaps["turbo"](n)[..., :3] * 255).astype(np.uint8)
-    rgb[~valid] = 0
-    return rgb
-
-
-_FONTS = {}
-
-
-def _font(size, mono=False):
-    from PIL import ImageFont
-    key = (size, mono)
-    if key not in _FONTS:
-        for n in (["DejaVuSansMono.ttf", "Menlo.ttc"] if mono else ["DejaVuSans.ttf", "Helvetica.ttc"]):
-            try:
-                _FONTS[key] = ImageFont.truetype(n, size); break
-            except OSError:
-                continue
-        else:
-            _FONTS[key] = ImageFont.load_default()
-    return _FONTS[key]
-
-
-def compose(main, rgb, depth, label, cmd, pose, t):
-    """Main view + HUD + onboard Orbbec RGB and depth insets."""
-    from PIL import Image, ImageDraw
-    im = Image.fromarray(main)
-    s = im.width / 1280
-    d = ImageDraw.Draw(im, "RGBA")
-    f1, f2, f3 = _font(int(26 * s)), _font(int(20 * s), True), _font(int(17 * s))
-    title = f"HoloDex · Genesis · {label}"
-    d.rounded_rectangle([16 * s, 16 * s, max(560 * s, 48 * s + d.textlength(title, font=f1)), 128 * s], radius=10 * s, fill=(10, 14, 20, 175))
-    d.text((32 * s, 26 * s), title, fill=(255, 255, 255), font=f1)
-    d.text((32 * s, 66 * s), f"cmd_vel vx {cmd[0]:+.2f}  vy {cmd[1]:+.2f}  wz {cmd[2]:+.2f}", fill=(150, 220, 255), font=f2)
-    d.text((32 * s, 94 * s), f"pose    x {pose[0]:+.2f}  y {pose[1]:+.2f}  yaw {math.degrees(pose[2]):+4.0f}°", fill=(200, 255, 170), font=f2)
-    d.text((im.width - 150 * s, 24 * s), f"t = {t:5.1f} s", fill=(255, 255, 255, 230), font=f2)
-    w, h = int(320 * s), int(240 * s)
-    for k, (img, cap) in enumerate([(rgb, "Orbbec RGB (camera_link)"), (depth, "Orbbec depth 0.6–4 m")]):
-        x0 = im.width - (w + int(20 * s)) * (2 - k)
-        y0 = im.height - h - int(20 * s)
-        d.rectangle([x0 - 3, y0 - int(30 * s), x0 + w + 2, y0 + h + 2], fill=(10, 14, 20, 200))
-        d.text((x0 + 6, y0 - int(26 * s)), cap, fill=(255, 255, 255), font=f3)
-        im.paste(Image.fromarray(img).resize((w, h), Image.BILINEAR), (x0, y0))
-    return np.asarray(im)
-
-
 def scripted(a):
     scene, robot, cams, idx = build(1, a.viewer, a.record, a.backend, a.scene, a.renderer, (a.width, a.height))
     print(f"robot mass {float(to_np(robot.get_mass())):.2f} kg, {robot.n_dofs} dofs ({robot.n_dofs - 10} roller joints)")
@@ -164,6 +154,7 @@ def scripted(a):
     w_target = np.zeros(4)
     t, frames, next_frame, wall = 0.0, 0, 0.0, time.time()
     writer, follow = None, FollowCam()
+    next_scan, pts = 0.0, None
     if cams is not None:
         import imageio
         writer = imageio.get_writer(a.record, fps=30, codec="libx264", quality=9, macro_block_size=8,
@@ -182,12 +173,25 @@ def scripted(a):
         log.append([t, vx, vy, wz, p[0], p[1], yaw])
         if cams is not None and t >= next_frame:
             main, onboard = cams
+            if t >= next_scan:                       # Mid-360 at 10 Hz
+                pts, _ = read_sensors(robot)
+                scene.clear_debug_objects()
+                pw = to_world(robot, pts[::3])
+                cols = (__import__("matplotlib").colormaps["turbo"](np.clip(pw[:, 2] / 1.4, 0, 1)))
+                for lo in np.arange(0, 1.0, 0.25):           # a few colour bins (one instanced mesh each)
+                    sel = (np.clip(pw[:, 2] / 1.4, 0, 1) >= lo) & (np.clip(pw[:, 2] / 1.4, 0, 1) < lo + 0.25 + 1e-9)
+                    if sel.any():
+                        c = cols[sel][0]
+                        scene.draw_debug_spheres(pw[sel], radius=0.010, color=(c[0], c[1], c[2], 1.0))
+                next_scan += 0.1
+            _, imu = read_sensors(robot)
             eye, look = follow.pose(t, p)
             main.set_pose(pos=eye, lookat=look)
             onboard.move_to_attach()
             img = main.render(rgb=True, antialiasing=True)[0]
             ob = onboard.render(rgb=True, depth=True)
-            writer.append_data(compose(img, ob[0], depth_to_rgb(ob[1]), label, (vx, vy, wz), (p[0], p[1], yaw), t))
+            writer.append_data(compose(img, "Genesis", label, (vx, vy, wz), (p[0], p[1], yaw), t,
+                                       ob[0], depth_to_rgb(ob[1]), pts, imu))
             frames += 1
             next_frame += 1 / 30
             if frames % 60 == 0:

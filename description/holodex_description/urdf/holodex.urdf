@@ -45,7 +45,11 @@
 
   <link name="imu_link"/>
   <joint name="base_to_imu_link" type="fixed">
-    <parent link="base_link"/><child link="imu_link"/><origin xyz="-0.099 -0.06 -0.034" rpy="0 0 0"/>
+    <parent link="base_link"/><child link="imu_link"/><origin xyz="-0.0168 0 0.0488" rpy="0 0 0"/>
+  </joint>
+  <link name="bmi160_link"/>
+  <joint name="base_to_bmi160_link" type="fixed">
+    <parent link="base_link"/><child link="bmi160_link"/><origin xyz="-0.099 -0.06 -0.034" rpy="0 0 0"/>
   </joint>
   <link name="camera_link"/>
   <joint name="base_to_camera_link" type="fixed">

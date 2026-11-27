@@ -4,7 +4,10 @@
 Subscribes  /cmd_vel          geometry_msgs/Twist
 Publishes   /wheel/ticks      std_msgs/Int32MultiArray  [fl, fr, rl, rr, t_us]  (4096 ticks/rev, like the AS5600)
             /joint_states     sensor_msgs/JointState     fl_wheel_joint ... rr_wheel_joint
-            /imu/data_raw     sensor_msgs/Imu            frame imu_link
+            /imu/data_raw     sensor_msgs/Imu            BNO086 gyro + accel, frame imu_link (no orientation)
+            /imu/bno086       sensor_msgs/Imu            BNO086 with game-rotation-vector orientation
+            /livox/points     sensor_msgs/PointCloud2    Mid-360, 10 Hz, frame livox_frame (x, y, z, intensity)
+            /camera/color/image_raw, /camera/depth/image_raw   Orbbec, frame camera_link (--camera-rate Hz)
             /odom/raw         nav_msgs/Odometry          wheel odometry (firmware FK), odom -> base_link
             /odom/ground_truth nav_msgs/Odometry         simulator truth (for evaluation only)
             /clock            rosgraph_msgs/Clock        use_sim_time:=true on the rest of the stack
@@ -24,7 +27,7 @@ from rclpy.qos import qos_profile_sensor_data
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rosgraph_msgs.msg import Clock
-from sensor_msgs.msg import Imu, JointState
+from sensor_msgs.msg import Image, Imu, JointState, PointCloud2, PointField
 from std_msgs.msg import Int32MultiArray
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +48,10 @@ class Bridge(Node):
         self.p_odom = self.create_publisher(Odometry, "odom/raw", 10)
         self.p_gt = self.create_publisher(Odometry, "odom/ground_truth", 10)
         self.p_clock = self.create_publisher(Clock, "clock", 10)
+        self.p_bno = self.create_publisher(Imu, "imu/bno086", qos_profile_sensor_data)
+        self.p_cloud = self.create_publisher(PointCloud2, "livox/points", qos_profile_sensor_data)
+        self.p_rgb = self.create_publisher(Image, "camera/color/image_raw", qos_profile_sensor_data)
+        self.p_depth = self.create_publisher(Image, "camera/depth/image_raw", qos_profile_sensor_data)
 
     def on_cmd(self, m: Twist):
         self.sim.set_cmd(m.linear.x, m.linear.y, m.angular.z)
@@ -69,10 +76,33 @@ class Bridge(Node):
         q, g, a = self.sim.imu()
         imu = Imu()
         imu.header.stamp, imu.header.frame_id = st, "imu_link"
-        imu.orientation.w, imu.orientation.x, imu.orientation.y, imu.orientation.z = map(float, q)
         imu.angular_velocity.x, imu.angular_velocity.y, imu.angular_velocity.z = map(float, g)
         imu.linear_acceleration.x, imu.linear_acceleration.y, imu.linear_acceleration.z = map(float, a)
+        imu.orientation_covariance[0] = -1.0          # raw: no orientation (imu_filter_madgwick computes it)
         self.p_imu.publish(imu)
+        imu.orientation.w, imu.orientation.x, imu.orientation.y, imu.orientation.z = map(float, q)
+        imu.orientation_covariance = [1e-4, 0.0, 0.0, 0.0, 1e-4, 0.0, 0.0, 0.0, 3e-3]
+        self.p_bno.publish(imu)
+
+    def publish_cloud(self, pts):
+        st = self.stamp()
+        m = PointCloud2()
+        m.header.stamp, m.header.frame_id = st, "livox_frame"
+        m.height, m.width = 1, len(pts)
+        m.fields = [PointField(name=n, offset=4 * i, datatype=PointField.FLOAT32, count=1) for i, n in enumerate("x y z intensity".split())]
+        m.is_bigendian, m.point_step, m.row_step, m.is_dense = False, 16, 16 * len(pts), True
+        m.data = pts.astype("float32").tobytes()
+        self.p_cloud.publish(m)
+
+    def publish_camera(self, rgb, depth):
+        st = self.stamp()
+        for pub, img, enc, step in ((self.p_rgb, rgb, "rgb8", 3), (self.p_depth, depth.astype("float32"), "32FC1", 4)):
+            m = Image()
+            m.header.stamp, m.header.frame_id = st, "camera_link"
+            m.height, m.width = img.shape[:2]
+            m.encoding, m.is_bigendian, m.step = enc, 0, img.shape[1] * step
+            m.data = img.tobytes()
+            pub.publish(m)
         for pub, (x, y, yaw), tw in ((self.p_odom, self.sim.odom, self.sim.forward_kinematics(self.sim.wheel_velocities())),
                                      (self.p_gt, self.sim.pose(), self.sim.body_twist())):
             o = Odometry()
@@ -87,6 +117,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--viewer", action="store_true")
     ap.add_argument("--rate", type=float, default=50.0, help="publish rate [Hz] (firmware: 50 Hz)")
+    ap.add_argument("--camera-rate", type=float, default=10.0, help="Orbbec rate [Hz] (0 = off; rendering needs a GL context)")
     a = ap.parse_args()
     rclpy.init()
     sim = HolodexSim()
@@ -96,6 +127,11 @@ def main():
         import mujoco.viewer
         viewer = mujoco.viewer.launch_passive(sim.model, sim.data)
     dt, t0 = 1.0 / a.rate, time.time()
+    orbbec = None
+    if a.camera_rate > 0:
+        from holodex_mujoco import OrbbecRenderer
+        orbbec = OrbbecRenderer(sim)
+    next_scan = next_cam = 0.0
     try:
         while rclpy.ok():
             rclpy.spin_once(node, timeout_sec=0)
@@ -103,6 +139,12 @@ def main():
                 sim.set_cmd(0, 0, 0)
             sim.step(dt)
             node.publish()
+            if sim.time >= next_scan:                       # Mid-360 at 10 Hz
+                node.publish_cloud(sim.lidar_scan())
+                next_scan += 0.1
+            if orbbec is not None and sim.time >= next_cam:
+                node.publish_camera(*orbbec.render())
+                next_cam += 1.0 / a.camera_rate
             if viewer is not None:
                 viewer.sync()
             lag = sim.time - (time.time() - t0)

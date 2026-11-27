@@ -6,7 +6,8 @@ Start the world first (headless or with GUI), then run this script:
   gz sim -s -r --headless-rendering sim/gazebo/holodex_gazebo/worlds/holodex_lab.sdf   # server only
   python3 sim/gazebo/scripts/gz_demo.py [--record demo.mp4] [--csv log.csv]
 
-The command profile is the same as sim/mujoco/demo.py so the simulators can be compared.
+The command profile is the same as sim/mujoco/demo.py so the simulators can be compared. The video shows every
+sensor of the model: Orbbec RGB + depth, Livox Mid-360 point cloud (top view) and the BNO086 IMU.
 """
 import argparse, csv, math, os, sys, threading, time
 import numpy as np
@@ -16,9 +17,12 @@ from gz.msgs10.odometry_pb2 import Odometry
 from gz.msgs10.image_pb2 import Image
 from gz.msgs10.world_control_pb2 import WorldControl
 from gz.msgs10.boolean_pb2 import Boolean
+from gz.msgs10.imu_pb2 import IMU
+from gz.msgs10.pointcloud_packed_pb2 import PointCloudPacked
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from demo_profile import SEGMENTS, command  # noqa: E402
+from hud import SENSORS, compose, depth_to_rgb  # noqa: E402
 
 class State:
     def __init__(self):
@@ -29,6 +33,9 @@ class State:
         self.frame = None
         self.frame_t = -1.0
         self.onboard = None
+        self.depth = None
+        self.cloud = None
+        self.imu = None
 
 
 def yaw_of(q):
@@ -65,11 +72,34 @@ def main():
         with st.lock:
             st.onboard = img.copy()
 
+    def on_depth(m: Image):
+        dep = np.frombuffer(m.data, np.float32).reshape(m.height, m.width)
+        with st.lock:
+            st.depth = dep.copy()
+
+    def on_cloud(m: PointCloudPacked):
+        off = {f.name: f.offset for f in m.field}
+        raw = np.frombuffer(m.data, np.uint8).reshape(-1, m.point_step)
+        xyz = np.stack([raw[:, off[k]:off[k] + 4].copy().view(np.float32)[:, 0] for k in "xyz"], -1)
+        xyz = xyz[np.isfinite(xyz).all(1) & (np.linalg.norm(xyz, axis=1) > SENSORS["livox_frame"]["range"][0])]
+        with st.lock:
+            st.cloud = xyz + np.asarray(SENSORS["livox_frame"]["xyz"])        # livox_frame -> base_link
+
+    def on_imu(m: IMU):
+        q = m.orientation
+        with st.lock:
+            st.imu = dict(gyro=np.array([m.angular_velocity.x, m.angular_velocity.y, m.angular_velocity.z]),
+                          accel=np.array([m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z]),
+                          yaw=yaw_of(q))
+
     node.subscribe(Odometry, "/odom/ground_truth", on_gt)
     node.subscribe(Odometry, "/odom/wheels", on_wheel)
     if a.record:
         node.subscribe(Image, "/overview", on_img)
         node.subscribe(Image, "/camera/image", on_onboard)
+        node.subscribe(Image, "/camera/depth_image", on_depth)
+        node.subscribe(PointCloudPacked, "/livox/points/points", on_cloud)
+        node.subscribe(IMU, "/imu", on_imu)
     pub = node.advertise("/cmd_vel", Twist)
 
     T = sum(s[0] for s in SEGMENTS)
@@ -86,6 +116,7 @@ def main():
             time.sleep(0.01)
         with st.lock:
             t, gt, wo, frame, ft, onboard = st.t, st.gt, st.wheel, st.frame, st.frame_t, st.onboard
+            depth, cloud, imu = st.depth, st.cloud, st.imu
         if gt is None:
             continue
         if t_start is None or t < t_start:   # first sample, or the world was reset
@@ -98,7 +129,8 @@ def main():
         pub.publish(msg)
         rows.append([rt, vx, vy, wz, *gt, *(wo or (0, 0, 0))])
         if writer is not None and frame is not None and ft > last_frame:
-            writer.append_data(overlay(frame, label, vx, vy, wz, gt, onboard))
+            writer.append_data(compose(frame, "Gazebo Harmonic", label, (vx, vy, wz), gt[:3], rt, onboard,
+                                       depth_to_rgb(depth) if depth is not None else None, cloud, imu))
             last_frame = ft
     pub.publish(Twist())
     if writer is not None:
@@ -110,30 +142,6 @@ def main():
             w = csv.writer(fh)
             w.writerow(["t", "cmd_vx", "cmd_vy", "cmd_wz", "gt_x", "gt_y", "gt_yaw", "gt_vx", "gt_vy", "gt_wz", "odom_x", "odom_y", "odom_yaw"])
             w.writerows(np.round(R, 5).tolist())
-
-
-def overlay(img, label, vx, vy, wz, gt, inset=None):
-    from PIL import Image as PImage, ImageDraw, ImageFont
-    im = PImage.fromarray(img)
-    if inset is not None:   # onboard Orbbec RGB, picture-in-picture
-        w, h = 384, 288
-        pip = PImage.fromarray(inset).resize((w, h))
-        x0, y0 = im.width - w - 20, im.height - h - 20
-        ImageDraw.Draw(im).rectangle([x0 - 3, y0 - 3, x0 + w + 2, y0 + h + 2], fill=(10, 14, 20))
-        im.paste(pip, (x0, y0))
-    d = ImageDraw.Draw(im, "RGBA")
-    try:
-        f1, f2 = ImageFont.truetype("DejaVuSans.ttf", 26), ImageFont.truetype("DejaVuSansMono.ttf", 20)
-    except OSError:
-        f1 = f2 = ImageFont.load_default()
-    d.rounded_rectangle([16, 16, max(560, 48 + d.textlength(f"HoloDex · Gazebo Harmonic · {label}", font=f1)), 128], radius=10, fill=(10, 14, 20, 175))
-    d.text((32, 26), f"HoloDex · Gazebo Harmonic · {label}", fill=(255, 255, 255), font=f1)
-    d.text((32, 66), f"cmd_vel vx {vx:+.2f}  vy {vy:+.2f}  wz {wz:+.2f}", fill=(150, 220, 255), font=f2)
-    d.text((32, 94), f"pose    x {gt[0]:+.2f}  y {gt[1]:+.2f}  yaw {math.degrees(gt[2]):+4.0f}°", fill=(200, 255, 170), font=f2)
-    if inset is not None:
-        d.rounded_rectangle([im.width - 404, im.height - 340, im.width - 170, im.height - 312], radius=6, fill=(10, 14, 20, 175))
-        d.text((im.width - 396, im.height - 338), "Orbbec RGB (onboard)", fill=(255, 255, 255), font=f2)
-    return np.asarray(im)
 
 
 if __name__ == "__main__":

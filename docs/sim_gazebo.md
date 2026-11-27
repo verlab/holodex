@@ -5,7 +5,8 @@ the real robot**, so `holodex_bringup`, the ICP odometry, the EKF and Nav2 can b
 
 ![Gazebo demo](media/gazebo_demo.gif)
 
-Video: [`media/gazebo_demo.mp4`](media/gazebo_demo.mp4) (overview camera + onboard Orbbec RGB)
+Video: [`media/gazebo_demo.mp4`](media/gazebo_demo.mp4) (overview camera + Orbbec RGB and depth, Mid-360 top view and
+BNO086 readings, all read from the Gazebo sensor topics)
 
 ## What is simulated
 
@@ -14,7 +15,7 @@ Video: [`media/gazebo_demo.mp4`](media/gazebo_demo.mp4) (overview camera + onboa
 | ESP32-P4 + 4× NEMA 23 | `MecanumDrive` system on the wheel joints (same IK as the firmware), 56 passive rollers in DART | `/cmd_vel` |
 | AS5600 encoders | `firmware_emulator.py` (4096 ticks/rev, firmware message layout) | `/wheel/ticks`, `/joint_states` |
 | firmware wheel odometry | `firmware_emulator.py` | `/odom/raw` |
-| BMI160 | IMU sensor at `imu_link` | `/imu/data_raw` |
+| BNO086 | IMU sensor at `imu_link`, 200 Hz, gyro/accel noise and bias from `holodex.yaml` | `/imu/data_raw` |
 | Orbbec Astra Pro | RGB-D camera, 640×480 @ 30 Hz, 60°, 0.6–8 m | `/camera/color/image_raw`, `/camera/depth/image_raw`, `/camera/depth/points` |
 | Livox Mid-360 | GPU LiDAR, 360° × (−7°…+56°), 32 lines, 10 Hz | `/livox/points` |
 | — | ground truth | `/odom/ground_truth` (+ TF `odom → base_footprint` if `ground_truth_tf:=true`) |
@@ -86,5 +87,9 @@ python3 sim/gazebo/scripts/gz_demo.py --record gazebo_demo.mp4 --csv log.csv  # 
 * With 56 roller links the DART solver runs at ~0.9× real time on a laptop CPU; rendering the camera, the LiDAR and
   the overview camera at the same time brings it to ~0.4×. Everything is stamped with `/clock`, so the ROS nodes do
   not care.
+* The IMU accelerometer in Gazebo is noisy: with 56 mesh rollers DART's contacts make the chassis vibrate, giving
+  ±10 m/s² (1 σ) on z while driving (the mean is right, 9.8 m/s²; the gyro is clean). Low-pass it (≈ 20 Hz) before use,
+  as the BNO086 does internally. Switching DART to the Bullet collision detector halves the vibration but runs ~15×
+  slower, so it is not the default. MuJoCo and Genesis do not show this.
 * `gz_frame_id` triggers an "element not defined in SDF" warning on older sdformat versions; it is used by
   gz-sensors 8 to set the frame ids (`camera_link`, `livox_frame`, `imu_link`) and is harmless.

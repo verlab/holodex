@@ -231,5 +231,18 @@
    "z": 3.0,
    "cabe_K1C": true
   }
+ },
+ "imu": {
+  "model": "BNO086",
+  "x": 201.0,
+  "y": 98.305,
+  "chip_z": 64.15,
+  "shelf_z": 57.5,
+  "mount": "T-slot M3, rear face of the upper central cross-member"
+ },
+ "livox_cable_hole": {
+  "x": 157.8,
+  "y": 98.305,
+  "d": 30.0
  }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Scripted HoloDex demo in MuJoCo: forward, strafe, diagonal, spin in place and a figure-8
-while spinning. Optionally records a video and saves a trajectory plot / CSV.
+"""Scripted HoloDex demo in MuJoCo: forward, strafe, diagonal, spin in place and a figure-8.
+Optionally records a video with every sensor (Orbbec RGB + depth, Mid-360 point cloud drawn in the scene and
+in a top view, BNO086 IMU) and saves a trajectory plot / CSV.
 
   python3 demo.py                         # headless run, prints tracking error
   python3 demo.py --record demo.mp4       # offscreen render (MUJOCO_GL=egl on Linux)
@@ -13,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from holodex_mujoco import HolodexSim  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from demo_profile import SEGMENTS, command  # noqa: E402
+from hud import compose, depth_to_rgb  # noqa: E402
 
 
 def main():
@@ -20,7 +22,7 @@ def main():
     ap.add_argument("--record", help="output .mp4")
     ap.add_argument("--camera", default="chase", choices=["chase", "top", "orbbec"])
     ap.add_argument("--viewer", action="store_true")
-    ap.add_argument("--pip", action="store_true", help="picture-in-picture of the onboard Orbbec camera")
+    ap.add_argument("--no-sensors", action="store_true", help="video without the sensor insets / LiDAR points")
     ap.add_argument("--csv", help="write t, cmd, ground truth, wheel odometry")
     ap.add_argument("--plot", help="write trajectory plot (.png)")
     ap.add_argument("--width", type=int, default=1280)
@@ -34,8 +36,10 @@ def main():
     renderer = writer = viewer = None
     if a.record:
         import mujoco, imageio
-        renderer = mujoco.Renderer(sim.model, a.height, a.width)
-        pip_r = mujoco.Renderer(sim.model, 288, 384) if a.pip else None
+        from holodex_mujoco import OrbbecRenderer
+        renderer = mujoco.Renderer(sim.model, a.height, a.width, max_geom=20000)
+        orbbec = None if a.no_sensors else OrbbecRenderer(sim, 320, 240)
+        scan, next_scan = None, 0.0
         writer = imageio.get_writer(a.record, fps=fps, codec="libx264", quality=8, macro_block_size=8,
                                     ffmpeg_params=["-preset", "veryfast"])
     if a.viewer:
@@ -51,12 +55,19 @@ def main():
         rows.append([sim.time, vx, vy, wz, *gt, tw.vx, tw.vy, tw.wz, *sim.odom])
         if writer is not None and sim.time >= next_frame:
             renderer.update_scene(sim.data, camera=a.camera)
+            rgb = depth = pts_base = imu = None
+            if orbbec is not None:
+                if sim.time >= next_scan:                 # Mid-360 at 10 Hz
+                    scan, next_scan = sim.lidar_scan(), next_scan + 0.1
+                    scan_world = sim.lidar_world(scan)
+                draw_points(renderer.scene, scan_world[::3])
+                rgb, dep = orbbec.render()
+                depth = depth_to_rgb(dep)
+                pts_base = sim.livox_to_base(scan)
+                q, g, acc = sim.imu()
+                imu = dict(gyro=g, accel=acc, yaw=math.atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] ** 2 + q[3] ** 2)))
             img = renderer.render()
-            inset = None
-            if pip_r is not None:
-                pip_r.update_scene(sim.data, camera="orbbec")
-                inset = pip_r.render()
-            writer.append_data(overlay(img, label, vx, vy, wz, gt, inset))
+            writer.append_data(compose(img, "MuJoCo", label, (vx, vy, wz), gt, sim.time, rgb, depth, pts_base, imu))
             next_frame += 1.0 / fps
         if viewer is not None:
             viewer.sync()
@@ -80,42 +91,19 @@ def main():
         plot(R, a.plot)
 
 
-def overlay(img, label, vx, vy, wz, gt, inset=None):
-    from PIL import Image, ImageDraw
-    im = Image.fromarray(img)
-    if inset is not None:   # onboard Orbbec RGB, picture-in-picture
-        w, h = inset.shape[1], inset.shape[0]
-        x0, y0 = im.width - w - 20, im.height - h - 20
-        ImageDraw.Draw(im).rectangle([x0 - 3, y0 - 3, x0 + w + 2, y0 + h + 2], fill=(10, 14, 20))
-        im.paste(Image.fromarray(inset), (x0, y0))
-    d = ImageDraw.Draw(im, "RGBA")
-    s = im.width / 1280
-    f1, f2 = _font(int(26 * s)), _font(int(20 * s), mono=True)
-    d.rounded_rectangle([16 * s, 16 * s, max(560 * s, 48 * s + d.textlength(f"HoloDex · MuJoCo · {label}", font=f1)), 128 * s], radius=10 * s, fill=(10, 14, 20, 175))
-    d.text((32 * s, 26 * s), f"HoloDex · MuJoCo · {label}", fill=(255, 255, 255), font=f1)
-    d.text((32 * s, 66 * s), f"cmd_vel vx {vx:+.2f}  vy {vy:+.2f}  wz {wz:+.2f}", fill=(150, 220, 255), font=f2)
-    d.text((32 * s, 94 * s), f"pose    x {gt[0]:+.2f}  y {gt[1]:+.2f}  yaw {math.degrees(gt[2]):+4.0f}°", fill=(200, 255, 170), font=f2)
-    if inset is not None:
-        d.text((im.width - inset.shape[1] - 16, im.height - inset.shape[0] - 46), "Orbbec RGB (onboard)", fill=(30, 30, 30), font=f2)
-    return np.asarray(im)
-
-
-_FONTS = {}
-
-
-def _font(size, mono=False):
-    from PIL import ImageFont
-    key = (size, mono)
-    if key not in _FONTS:
-        names = ["DejaVuSansMono.ttf", "Menlo.ttc", "Consolas.ttf"] if mono else ["DejaVuSans.ttf", "Helvetica.ttc", "Arial.ttf"]
-        for n in names:
-            try:
-                _FONTS[key] = ImageFont.truetype(n, size); break
-            except OSError:
-                continue
-        else:
-            _FONTS[key] = ImageFont.load_default()
-    return _FONTS[key]
+def draw_points(scn, pts, radius=0.012):
+    """Add the LiDAR hits to the MuJoCo scene as small spheres coloured by height."""
+    import mujoco
+    import matplotlib
+    cmap = matplotlib.colormaps["turbo"]
+    eye = np.eye(3).ravel()
+    for p in pts:
+        if scn.ngeom >= scn.maxgeom:
+            break
+        c = cmap(min(1.0, max(0.0, p[2] / 1.4)))
+        mujoco.mjv_initGeom(scn.geoms[scn.ngeom], mujoco.mjtGeom.mjGEOM_SPHERE, np.array([radius, 0, 0]),
+                            np.asarray(p, float), eye, np.array([c[0], c[1], c[2], 1.0], np.float32))
+        scn.ngeom += 1
 
 
 def plot(R, out):

@@ -46,7 +46,15 @@ kinematics:                      # what the ESP32-P4 firmware computes (main.cpp
   # RL = (vx + vy - (lx+ly) wz)/r   RR = (vx - vy + (lx+ly) wz)/r
 
 sensors:
-  imu_link:                      # BMI160 on the HoloDex carrier board (module A of the electronics case) — approximate
+  imu_link:                      # BNO086 (main IMU), on a printed bracket in the T-slot of the upper central
+    xyz: [-0.0168, 0.0, 0.0488]  # cross-member: 17 mm behind the robot centre, on the yaw axis line (y = 0)
+    rpy: [0, 0, 0]
+    model: BNO086
+    rate: 200                    # Hz, game rotation vector + calibrated gyro + accelerometer
+    gyro_noise: 0.003            # rad/s  (std, ~0.014 dps/sqrt(Hz) over 100 Hz)
+    accel_noise: 0.02            # m/s^2  (std)
+    gyro_bias: 0.0005            # rad/s  (residual after the BNO086 dynamic calibration)
+  bmi160_link:                   # BMI160 on the HoloDex carrier board (electronics case, module A) — approximate
     xyz: [-0.099, -0.060, -0.034]
     rpy: [0, 0, 0]
   camera_link:                   # Orbbec Astra Pro, front face of the housing, lens height

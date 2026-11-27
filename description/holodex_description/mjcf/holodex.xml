@@ -72,8 +72,9 @@
       <geom name="livox" class="collision" type="cylinder" pos="0.005 0 0.156" size="0.0325 0.03"/>
       <geom name="livox_riser" class="collision" type="box" pos="0.005 0 0.096" size="0.03 0.03 0.03"/>
       <geom name="orbbec" class="collision" type="box" pos="0.214 0 0.1" size="0.02 0.0825 0.02"/>
-      <site name="imu" pos="-0.099 -0.06 -0.034" size="0.008" rgba="1 0 0 1" group="4"/>
+      <site name="imu" pos="-0.0168 0 0.0488" size="0.008" rgba="1 0 0 1" group="4"/>
       <site name="livox" pos="0.005 0 0.165" size="0.008" rgba="0 1 0 1" group="4"/>
+      <camera name="orbbec_depth" pos="0.233 0 0.0996" xyaxes="0 -1 0 0 0 1" fovy="47.2"/>
       <camera name="orbbec" pos="0.233 0 0.0996" xyaxes="0 -1 0 0 0 1" fovy="47.2"/>
       <camera name="chase" mode="trackcom" pos="-1.3 -1.0 0.9" xyaxes="0.6 -0.8 0 0.33 0.25 0.91"/>
       <camera name="top" mode="trackcom" pos="0 0 2.4" xyaxes="1 0 0 0 1 0"/>

@@ -46,10 +46,12 @@ python3 sim/mujoco/teleop.py          # macOS: mjpython sim/mujoco/teleop.py
 
 ```bash
 python3 sim/mujoco/demo.py                                   # prints final pose and odometry drift
-MUJOCO_GL=egl python3 sim/mujoco/demo.py --record demo.mp4 --pip --plot tracking.png --csv log.csv
+MUJOCO_GL=egl python3 sim/mujoco/demo.py --record demo.mp4 --plot tracking.png --csv log.csv
 ```
 
-* `--camera chase|top|orbbec` picks the main view; `--pip` adds the onboard Orbbec view in a corner.
+* `--camera chase|top|orbbec` picks the main view. The video shows every sensor: the Mid-360 hits drawn in the scene
+  (coloured by height) and in a top view, the Orbbec RGB and depth images and the BNO086 readings
+  (`--no-sensors` for the plain view).
 * On a headless Linux machine use `MUJOCO_GL=egl` (GPU) or `MUJOCO_GL=osmesa` (CPU).
 * The CSV has the command, the ground truth and the wheel odometry (firmware forward kinematics) every 20 ms.
 
@@ -71,7 +73,13 @@ sim.set_cmd(vx=0.3, vy=0.0, wz=0.5)      # body twist, as /cmd_vel
 for _ in range(100):
     sim.step(0.02)                        # 20 ms (firmware control period)
 print(sim.pose(), sim.odom, sim.wheel_ticks(), sim.imu())
+scan = sim.lidar_scan()                   # (N, 4) Mid-360 points in livox_frame: x y z intensity
+from holodex_mujoco import OrbbecRenderer
+rgb, depth = OrbbecRenderer(sim).render() # needs MUJOCO_GL=egl/osmesa without a display
 ```
+
+The Mid-360 is ray-cast with `mj_multiRay` (32 lines × 450 azimuths, grid shifted every scan as a stand-in for the
+real rosette pattern, 2 cm noise); rays see the world, not the robot.
 
 `HolodexSim` applies the firmware IK, the 25 rad/s speed limit and the 50 rad/s² ramp, and quantises the encoders to
 4096 ticks/rev like the AS5600.
@@ -85,7 +93,10 @@ print(sim.pose(), sim.odom, sim.wheel_ticks(), sim.imu())
 | `/cmd_vel` (sub) | `geometry_msgs/Twist` | 0.5 s watchdog |
 | `/wheel/ticks` | `std_msgs/Int32MultiArray` | `[fl, fr, rl, rr, t_us]`, 4096 ticks/rev |
 | `/joint_states` | `sensor_msgs/JointState` | `fl_wheel_joint` … |
-| `/imu/data_raw` | `sensor_msgs/Imu` | frame `imu_link` |
+| `/imu/data_raw` | `sensor_msgs/Imu` | BNO086 gyro + accel (noise + bias), frame `imu_link` |
+| `/imu/bno086` | `sensor_msgs/Imu` | same + game-rotation-vector orientation |
+| `/livox/points` | `sensor_msgs/PointCloud2` | Mid-360, 10 Hz, frame `livox_frame`, x y z intensity |
+| `/camera/color/image_raw`, `/camera/depth/image_raw` | `sensor_msgs/Image` | Orbbec, frame `camera_link` (`--camera-rate`, default 10 Hz) |
 | `/odom/raw` | `nav_msgs/Odometry` | firmware wheel odometry |
 | `/odom/ground_truth` | `nav_msgs/Odometry` | for evaluation |
 | `/clock` | `rosgraph_msgs/Clock` | run the rest with `use_sim_time:=true` |

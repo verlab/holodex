@@ -150,8 +150,10 @@ def mjcf():
         sz = f(e["radius"], e["length"] / 2) if e["type"] == "cylinder" else f(*[s / 2 for s in e["size"]])
         L.append(f'      <geom name="{e["name"]}" class="collision" type="{e["type"]}" pos="{f(*e["xyz"])}" size="{sz}"/>')
     S = CFG["sensors"]
+    c_ = S["camera_link"]
     L.append(f'      <site name="imu" pos="{f(*S["imu_link"]["xyz"])}" size="0.008" rgba="1 0 0 1" group="4"/>')
     L.append(f'      <site name="livox" pos="{f(*S["livox_frame"]["xyz"])}" size="0.008" rgba="0 1 0 1" group="4"/>')
+    L.append(f'      <camera name="orbbec_depth" pos="{f(*c_["xyz"])}" xyaxes="0 -1 0 0 0 1" fovy="{f(math.degrees(c_["vertical_fov"]), n=4)}"/>')
     c = S["camera_link"]
     L.append(f'      <camera name="orbbec" pos="{f(*c["xyz"])}" xyaxes="0 -1 0 0 0 1" fovy="{f(math.degrees(c["vertical_fov"]), n=4)}"/>')
     L.append('      <camera name="chase" mode="trackcom" pos="-1.3 -1.0 0.9" xyaxes="0.6 -0.8 0 0.33 0.25 0.91"/>')
@@ -207,8 +209,13 @@ def sdf():
             else f'<box><size>{f(*e["size"])}</size></box>'
         L.append(f'      <collision name="{e["name"]}"><pose>{f(*e["xyz"])} 0 0 0</pose><geometry>{g}</geometry></collision>')
     i = S["imu_link"]
-    L.append(f'      <sensor name="imu" type="imu"><pose>{f(*i["xyz"], *i["rpy"])}</pose><always_on>1</always_on>'
-             '<update_rate>100</update_rate><topic>imu</topic><gz_frame_id>imu_link</gz_frame_id></sensor>')
+    gn = lambda sd, b=0.0: (f'<noise type="gaussian"><mean>0</mean><stddev>{f(sd)}</stddev>'
+                            f'<bias_mean>{f(b)}</bias_mean><bias_stddev>{f(b / 2)}</bias_stddev></noise>')
+    ang = "".join(f"<{a}>{gn(i['gyro_noise'], i['gyro_bias'])}</{a}>" for a in "xyz")
+    lin = "".join(f"<{a}>{gn(i['accel_noise'])}</{a}>" for a in "xyz")
+    L.append(f'      <sensor name="imu_{i["model"].lower()}" type="imu"><pose>{f(*i["xyz"], *i["rpy"])}</pose><always_on>1</always_on>'
+             f'<update_rate>{i["rate"]}</update_rate><topic>imu</topic><gz_frame_id>imu_link</gz_frame_id>'
+             f'<imu><angular_velocity>{ang}</angular_velocity><linear_acceleration>{lin}</linear_acceleration></imu></sensor>')
     c = S["camera_link"]
     L.append(f'      <sensor name="orbbec" type="rgbd_camera"><pose>{f(*c["xyz"], *c["rpy"])}</pose><always_on>1</always_on>'
              f'<update_rate>{c["rate"]}</update_rate><topic>camera</topic><gz_frame_id>camera_link</gz_frame_id>'

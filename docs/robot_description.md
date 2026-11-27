@@ -60,7 +60,23 @@ y left, z up (REP-103). `base_footprint` is on the floor, 62.5 mm below.
 | `fl/fr/rl/rr_wheel_link` | `base_link` | ±0.192, ±0.215, 0 | continuous joints `fl_wheel_joint` … `rr_wheel_joint`, axis +y |
 | `camera_link` | `base_link` | 0.233, 0, 0.0996 | Orbbec Astra Pro front face, lens height. The driver adds its optical frames below it. |
 | `livox_frame` | `base_link` | 0.005, 0, 0.165 | Livox Mid-360 optical centre (default frame of `livox_ros_driver2`). M12 connector faces backwards. |
-| `imu_link` | `base_link` | −0.099, −0.060, −0.034 | BMI160 on the carrier board, **approximate** — measure on the robot and update the YAML. |
+| `imu_link` | `base_link` | −0.0168, 0, 0.0488 | **BNO086** (main IMU) on a printed bracket in the T-slot of the upper central cross-member, 17 mm behind the robot centre, on the yaw axis line. x forward, z up. |
+| `bmi160_link` | `base_link` | −0.099, −0.060, −0.034 | BMI160 on the carrier board (legacy, **approximate**). |
+
+### Sensors
+
+| Sensor | Frame | Simulated in | Model |
+|---|---|---|---|
+| Orbbec Astra Pro | `camera_link` | MuJoCo, Genesis, Gazebo | RGB 640×480 + depth 0.6–8 m, 60° × 49.5° |
+| Livox Mid-360 | `livox_frame` | MuJoCo, Genesis, Gazebo | 360° × (−7°…+56°), 32 lines, 0.1–40 m, 10 Hz, 2 cm noise |
+| BNO086 | `imu_link` | MuJoCo, Genesis, Gazebo | gyro + accelerometer at 200 Hz with noise/bias, fused orientation (game rotation vector) |
+
+The BNO086 sits exactly where the robot centre is blocked by the upper aluminium cross-member (x 213–233 mm,
+z 56–76 mm in CAD), so it hangs from the member's rear T-slot, between the battery (top at 52 mm) and the top plate.
+![BNO086 placement](media/imu_bno086_placement.png)
+
+Use the **game rotation vector** (no magnetometer): the four steppers and the battery cables are a few centimetres
+away. Its noise parameters (`gyro_noise`, `accel_noise`, `gyro_bias`) are in `holodex.yaml`.
 
 The joint names are the ones the firmware publishes on `/joint_states`
 (`firmware/esp32_firmware/main/micro_ros_bridge.cpp`), so `robot_state_publisher` animates the wheels of the
