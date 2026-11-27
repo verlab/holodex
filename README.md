@@ -363,3 +363,21 @@ This automatically writes:
 
 ## 8. Maintainer & Development Log
 For in-depth explanations of algorithmic edge cases, debugging histories (e.g., keyframe starvation, thermal management, vertical inversion fixes), and the future roadmap, consult [GEMINI.md](file:///home/alisson/orange/GEMINI.md).
+
+## Citation
+
+If HoloDex helps your research or teaching, please cite:
+
+```bibtex
+@inproceedings{parizoto2026holodex,
+  title     = {{HoloDex}: A Cost-Effective Open-Source Holonomic
+               Mecanum Platform for Research and Education},
+  author    = {Parizoto, Alisson and Andrade, Miguel M. R. and
+               Azp{\'u}rua, H{\'e}ctor and Macharet, Douglas G. and
+               Rezeck, Paulo},
+  booktitle = {Proceedings of the IEEE Latin American Robotics
+               Symposium (LARS)},
+  year      = {2026},
+  note      = {Code: https://github.com/verlab/holodex}
+}
+```

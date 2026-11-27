@@ -27,6 +27,7 @@
       <a href="#parts">Hardware</a>
       <a href="#simulation">Simulation</a>
       <a href="#tutorials">Tutorials</a>
+      <a href="#cite">Cite</a>
       <a href="https://github.com/verlab/holodex">GitHub</a>
     </nav>
   </header>
@@ -44,6 +45,7 @@
           <a class="button primary" href="#simulation">Run the simulations</a>
           <a class="button" href="https://github.com/verlab/holodex">Get the code</a>
         </div>
+        <p class="paper-line">Published at IEEE LARS 2026. <a href="#cite">Cite the paper</a></p>
       </div>
 
       <aside class="drive" aria-labelledby="drive-title">
@@ -198,17 +200,24 @@ python3 sim/mujoco/teleop.py</pre>
       <div class="cite">
         <div>
           <h2>Cite HoloDex</h2>
-          <p style="margin-top:16px">A. Parizoto, M. M. R. Andrade, H. Azpúrua, D. G. Macharet and P. Rezeck, “HoloDex: A Cost-Effective Open-Source Holonomic Mecanum Platform for Research and Education,” IEEE Latin American Robotics Symposium (LARS), 2026.</p>
+          <p style="margin-top:16px">If HoloDex helps your research or teaching, please cite the paper:</p>
+          <p>A. Parizoto, M. M. R. Andrade, H. Azpúrua, D. G. Macharet and P. Rezeck, “HoloDex: A Cost-Effective Open-Source Holonomic Mecanum Platform for Research and Education,” in <i>Proc. IEEE Latin American Robotics Symposium (LARS)</i>, 2026.</p>
         </div>
-        <pre class="cmd">@inproceedings{parizoto2026holodex,
-  title     = {HoloDex: A Cost-Effective Open-Source Holonomic
+        <div class="bibtex">
+          <div class="bibtex-head"><h3 id="bibtex-title">BibTeX</h3><button type="button" class="button" id="copy-bibtex" aria-describedby="bibtex-title">Copy BibTeX</button></div>
+          <pre class="cmd" id="bibtex">@inproceedings{parizoto2026holodex,
+  title     = {{HoloDex}: A Cost-Effective Open-Source Holonomic
                Mecanum Platform for Research and Education},
   author    = {Parizoto, Alisson and Andrade, Miguel M. R. and
                Azp{\'u}rua, H{\'e}ctor and Macharet, Douglas G. and
                Rezeck, Paulo},
-  booktitle = {IEEE Latin American Robotics Symposium (LARS)},
-  year      = {2026}
+  booktitle = {Proceedings of the IEEE Latin American Robotics
+               Symposium (LARS)},
+  year      = {2026},
+  note      = {Code: https://github.com/verlab/holodex}
 }</pre>
+          <p class="note" id="copy-status" role="status"></p>
+        </div>
       </div>
     </section>
   </main>
@@ -222,5 +231,19 @@ python3 sim/mujoco/teleop.py</pre>
   </footer>
 
   <script type="module" src="assets/viewer.js"></script>
+  <script>
+    document.getElementById("copy-bibtex").addEventListener("click", async (e) => {
+      const status = document.getElementById("copy-status");
+      try {
+        await navigator.clipboard.writeText(document.getElementById("bibtex").textContent);
+        e.target.textContent = "Copied"; status.textContent = "BibTeX copied to the clipboard.";
+      } catch {
+        const r = document.createRange(); r.selectNodeContents(document.getElementById("bibtex"));
+        getSelection().removeAllRanges(); getSelection().addRange(r);
+        status.textContent = "Selected — press Ctrl+C or Cmd+C to copy.";
+      }
+      setTimeout(() => { e.target.textContent = "Copy BibTeX"; }, 2500);
+    });
+  </script>
 </body>
 </html>

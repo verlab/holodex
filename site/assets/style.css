@@ -216,6 +216,9 @@ pre.cmd {
 /* cite + footer */
 .cite { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: clamp(24px, 5vw, 72px); }
 .cite pre { margin: 0; white-space: pre-wrap; }
+.bibtex-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+.bibtex-head .button { padding: 8px 14px; font-size: 0.9rem; }
+.hero .paper-line { margin: 16px 0 0; font-size: 0.95rem; color: var(--graphite-2); }
 @media (max-width: 860px) { .cite { grid-template-columns: 1fr; } }
 
 footer {
