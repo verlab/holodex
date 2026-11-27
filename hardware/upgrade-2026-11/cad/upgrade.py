@@ -43,6 +43,9 @@ ORB_C = (432.0, YC)
 LIDAR_C = (222.8, YC)
 LIDAR_ROT = 90.0          # conector M12 (+Y local) virado para a traseira (-X); frente do sensor para +X
 RISER_H = 60.0
+# para-choque: o traseiro vem do Fusion (x -55,2..-27,2); o frontal é a MESMA peça girada 180° em torno do
+# eixo vertical do robô e afastada 3 mm (chapa ACM frontal) -> x 465,9..493,9
+BUMPER_FRONT_DX = ACM_T
 LIVOX_CABLE_X = LIDAR_C[0] - 65.0      # furo Ø30 do cabo do Mid-360, atrás da flange da torre
 # IMU BNO086: suporte impresso no canal-T da face traseira da travessa central superior (x 213–233, z 56,3–76,3)
 IMU_C = (201.0, YC)                  # centro do chip, a 17 mm do centro do robô, sobre o eixo de yaw (y = 0)
@@ -567,7 +570,7 @@ def side_panels():
 LED_Z0, LED_H, LED_D = 49.8, 12.0, 7.0      # (versão externa antiga)
 SLOT_Z = (41.0, 49.0)                        # rasgo de luz nas chapas (fita interna)
 SLOT_LAT = ((65.0, 215.0), (230.0, 370.0))   # fora dos motores e suportes (x -7..59 e 377..443)
-SLOT_FRT = ((-18.0, 92.0), (104.0, 214.0))
+SLOT_FRT = ()     # sem rasgos na frente: o para-choque frontal cobre a chapa (antes: (-18, 92), (104, 214))
 LED_PITCH = 1000.0 / 60                      # 60 LEDs/m
 def _led_segment(L, tag):
     P = []

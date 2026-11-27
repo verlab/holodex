@@ -54,7 +54,7 @@
   <worldbody>
     <body name="base_link" pos="0 0 0.0655">
       <freejoint name="root"/>
-      <inertial pos="0 0 0.005" mass="12.9" diaginertia="0.105376 0.273076 0.348515"/>
+      <inertial pos="0 0 0.005" mass="12.9" diaginertia="0.105376 0.338974 0.414414"/>
       <geom class="visual" mesh="base_aluminium" material="aluminium"/>
       <geom class="visual" mesh="base_black" material="black"/>
       <geom class="visual" mesh="base_dark_grey" material="dark_grey"/>
@@ -68,7 +68,7 @@
       <geom class="visual" mesh="base_gold" material="gold"/>
       <geom class="visual" mesh="base_led" material="led"/>
       <geom class="visual" mesh="base_diffuser" material="diffuser"/>
-      <geom name="chassis" class="collision" type="box" pos="0 0 0.007" size="0.245 0.145 0.059"/>
+      <geom name="chassis" class="collision" type="box" pos="0.0015 0 0.007" size="0.2745 0.145 0.059"/>
       <geom name="livox" class="collision" type="cylinder" pos="0.005 0 0.156" size="0.0325 0.03"/>
       <geom name="livox_riser" class="collision" type="box" pos="0.005 0 0.096" size="0.03 0.03 0.03"/>
       <geom name="orbbec" class="collision" type="box" pos="0.214 0 0.1" size="0.02 0.0825 0.02"/>

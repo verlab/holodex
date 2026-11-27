@@ -101,6 +101,14 @@ def decimate(m, target):
             return m
 
 
+def front_bumper(rear, acm=3.0):
+    m = rear.copy()
+    R = trimesh.transformations.rotation_matrix(np.pi, [0, 0, 1], [BASE_ORIGIN_MM[0], BASE_ORIGIN_MM[1], 0])
+    m.apply_transform(R)
+    m.apply_translation([acm, 0, 0])
+    return m
+
+
 def to_base(m):
     m = m.copy()
     m.apply_translation(-BASE_ORIGIN_MM)
@@ -132,6 +140,11 @@ def main():
         m = decimate(m, target)
         groups[mat].append(to_base(m))
         print(f"fusion {name:14s} -> {mat:10s} {len(m.faces)} faces")
+        if name == "para_choque":
+            # front bumper: the same part rotated 180 deg about the robot's vertical axis, 3 mm out for the front ACM
+            front = front_bumper(m)
+            groups[mat].append(to_base(front))
+            front.export(os.path.join(REPO, "hardware", "upgrade-2026-11", "para_choque_frontal.stl"))
 
     # ---- upgrade parts (CadQuery), base_link
     sources = [U.battery(), U.electronics_bay("opi"), U.sensors(), U.top_screwed_and_bottom(),

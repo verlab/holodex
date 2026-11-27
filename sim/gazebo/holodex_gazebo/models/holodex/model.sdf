@@ -5,7 +5,7 @@
     <link name="base_footprint"><pose>0 0 0 0 0 0</pose><inertial><mass>0.001</mass><inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz></inertia></inertial></link>
     <link name="base_link">
       <pose>0 0 0.0625 0 0 0</pose>
-      <inertial><pose>0 0 0.005 0 0 0</pose><mass>12.9</mass><inertia><ixx>0.105376</ixx><iyy>0.273076</iyy><izz>0.348515</izz></inertia></inertial>
+      <inertial><pose>0 0 0.005 0 0 0</pose><mass>12.9</mass><inertia><ixx>0.105376</ixx><iyy>0.338974</iyy><izz>0.414414</izz></inertia></inertial>
       <visual name="base_aluminium"><geometry><mesh><uri>model://holodex_description/meshes/visual/base_aluminium.stl</uri></mesh></geometry><material><diffuse>0.78 0.79 0.81 1</diffuse><ambient>0.78 0.79 0.81 1</ambient><specular>0.3 0.3 0.3 1</specular></material></visual>
       <visual name="base_black"><geometry><mesh><uri>model://holodex_description/meshes/visual/base_black.stl</uri></mesh></geometry><material><diffuse>0.06 0.06 0.07 1</diffuse><ambient>0.06 0.06 0.07 1</ambient><specular>0.3 0.3 0.3 1</specular></material></visual>
       <visual name="base_dark_grey"><geometry><mesh><uri>model://holodex_description/meshes/visual/base_dark_grey.stl</uri></mesh></geometry><material><diffuse>0.2 0.21 0.23 1</diffuse><ambient>0.2 0.21 0.23 1</ambient><specular>0.3 0.3 0.3 1</specular></material></visual>
@@ -19,7 +19,7 @@
       <visual name="base_gold"><geometry><mesh><uri>model://holodex_description/meshes/visual/base_gold.stl</uri></mesh></geometry><material><diffuse>0.85 0.68 0.25 1</diffuse><ambient>0.85 0.68 0.25 1</ambient><specular>0.3 0.3 0.3 1</specular></material></visual>
       <visual name="base_led"><geometry><mesh><uri>model://holodex_description/meshes/visual/base_led.stl</uri></mesh></geometry><material><diffuse>0.3 0.75 1 1</diffuse><ambient>0.3 0.75 1 1</ambient><specular>0.3 0.3 0.3 1</specular></material></visual>
       <visual name="base_diffuser"><geometry><mesh><uri>model://holodex_description/meshes/visual/base_diffuser.stl</uri></mesh></geometry><material><diffuse>0.97 0.98 1 0.6</diffuse><ambient>0.97 0.98 1 0.6</ambient><specular>0.3 0.3 0.3 1</specular></material></visual>
-      <collision name="chassis"><pose>0 0 0.007 0 0 0</pose><geometry><box><size>0.49 0.29 0.118</size></box></geometry></collision>
+      <collision name="chassis"><pose>0.0015 0 0.007 0 0 0</pose><geometry><box><size>0.549 0.29 0.118</size></box></geometry></collision>
       <collision name="livox"><pose>0.005 0 0.156 0 0 0</pose><geometry><cylinder><radius>0.0325</radius><length>0.06</length></cylinder></geometry></collision>
       <collision name="livox_riser"><pose>0.005 0 0.096 0 0 0</pose><geometry><box><size>0.06 0.06 0.06</size></box></geometry></collision>
       <collision name="orbbec"><pose>0.214 0 0.1 0 0 0</pose><geometry><box><size>0.04 0.165 0.04</size></box></geometry></collision>

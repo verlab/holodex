@@ -35,12 +35,12 @@
     <visual name="base_gold"><geometry><mesh filename="package://holodex_description/meshes/visual/base_gold.stl"/></geometry><material name="gold"/></visual>
     <visual name="base_led"><geometry><mesh filename="package://holodex_description/meshes/visual/base_led.stl"/></geometry><material name="led"/></visual>
     <visual name="base_diffuser"><geometry><mesh filename="package://holodex_description/meshes/visual/base_diffuser.stl"/></geometry><material name="diffuser"/></visual>
-    <collision name="chassis"><origin xyz="0 0 0.007"/><geometry><box size="0.49 0.29 0.118"/></geometry></collision>
+    <collision name="chassis"><origin xyz="0.0015 0 0.007"/><geometry><box size="0.549 0.29 0.118"/></geometry></collision>
     <collision name="livox"><origin xyz="0.005 0 0.156"/><geometry><cylinder radius="0.0325" length="0.06"/></geometry></collision>
     <collision name="livox_riser"><origin xyz="0.005 0 0.096"/><geometry><box size="0.06 0.06 0.06"/></geometry></collision>
     <collision name="orbbec"><origin xyz="0.214 0 0.1"/><geometry><box size="0.04 0.165 0.04"/></geometry></collision>
     <inertial><origin xyz="0 0 0.005"/><mass value="12.9"/>
-      <inertia ixx="0.105376" ixy="0" ixz="0" iyy="0.273076" iyz="0" izz="0.348515"/></inertial>
+      <inertia ixx="0.105376" ixy="0" ixz="0" iyy="0.338974" iyz="0" izz="0.414414"/></inertial>
   </link>
 
   <link name="imu_link"/>
