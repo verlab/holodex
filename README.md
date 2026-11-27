@@ -36,6 +36,18 @@ Developed for a **4WD Mecanum wheeled robot** equipped with an **Orbbec Astra Pr
 
 ---
 
+## Robot model & simulation (Nov/2026 hardware upgrade)
+
+| | |
+|---|---|
+| ![HoloDex model](docs/media/holodex_render.png) | **[`description/holodex_description`](description/holodex_description)** — URDF/xacro with the Fusion 360 meshes, frames for the Orbbec Astra Pro, Livox Mid-360 and IMU, RViz launch. One YAML generates the URDF, the MuJoCo/Genesis MJCF and the Gazebo SDF ([docs](docs/robot_description.md)).<br><br>**[`sim/`](sim/)** — the robot with 56 passive mecanum rollers and the firmware kinematics in **[MuJoCo](docs/sim_mujoco.md)**, **[Genesis](docs/sim_genesis.md)** and **[Gazebo Harmonic](docs/sim_gazebo.md)** (same ROS 2 topics as the real robot).<br><br>**[`hardware/upgrade-2026-11`](hardware/upgrade-2026-11)** — upgrade report, ACM cut templates (DXF), K1C print files and CAD sources. |
+
+| MuJoCo | Gazebo Harmonic | Genesis |
+|---|---|---|
+| ![MuJoCo](docs/media/mujoco_demo.gif) | ![Gazebo](docs/media/gazebo_demo.gif) | ![Genesis](docs/media/genesis_demo.gif) |
+
+---
+
 ## 1. System Architecture
 
 The software architecture is modularized into composable ROS 2 components and hardware-accelerated binaries:
