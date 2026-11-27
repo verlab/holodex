@@ -36,3 +36,8 @@ map_output.xyz
 
 # ROS log directories
 .ros/
+
+# Simulation outputs (videos/logs go to docs/media only when curated)
+sim/**/*.mp4
+sim/**/*.csv
+description/holodex_description/build/

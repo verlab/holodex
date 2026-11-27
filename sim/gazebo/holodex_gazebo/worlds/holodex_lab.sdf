@@ -1,0 +1,74 @@
+<?xml version="1.0"?>
+<!-- HoloDex lab world for Gazebo Harmonic (gz-sim 8). Same obstacles as sim/mujoco/scene.xml. -->
+<sdf version="1.9">
+  <world name="holodex_lab">
+    <physics name="1ms" type="dart">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <gravity>0 0 -9.81</gravity>
+    <scene>
+      <ambient>0.55 0.55 0.55 1</ambient>
+      <background>0.72 0.8 0.88 1</background>
+      <grid>false</grid>
+    </scene>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.85 0.85 0.85 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.4 0.2 -0.9</direction>
+    </light>
+
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>20 20</size></plane></geometry>
+          <material><ambient>0.78 0.78 0.76 1</ambient><diffuse>0.8 0.8 0.78 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="crate_1"><static>true</static><pose>2.2 0.9 0.2 0 0 0</pose>
+      <link name="l"><collision name="c"><geometry><box><size>0.4 0.4 0.4</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.4 0.4 0.4</size></box></geometry><material><diffuse>0.75 0.55 0.3 1</diffuse><ambient>0.75 0.55 0.3 1</ambient></material></visual></link></model>
+    <model name="crate_2"><static>true</static><pose>2.0 -1.2 0.25 0 0 0</pose>
+      <link name="l"><collision name="c"><geometry><box><size>0.5 0.5 0.5</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.5 0.5 0.5</size></box></geometry><material><diffuse>0.75 0.55 0.3 1</diffuse><ambient>0.75 0.55 0.3 1</ambient></material></visual></link></model>
+    <model name="pillar"><static>true</static><pose>-1.6 1.4 0.6 0 0 0</pose>
+      <link name="l"><collision name="c"><geometry><cylinder><radius>0.15</radius><length>1.2</length></cylinder></geometry></collision>
+        <visual name="v"><geometry><cylinder><radius>0.15</radius><length>1.2</length></cylinder></geometry><material><diffuse>0.55 0.6 0.68 1</diffuse><ambient>0.55 0.6 0.68 1</ambient></material></visual></link></model>
+    <model name="wall_n"><static>true</static><pose>0 3.5 0.4 0 0 0</pose>
+      <link name="l"><collision name="c"><geometry><box><size>8 0.1 0.8</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>8 0.1 0.8</size></box></geometry><material><diffuse>0.55 0.6 0.68 1</diffuse><ambient>0.55 0.6 0.68 1</ambient></material></visual></link></model>
+    <model name="wall_e"><static>true</static><pose>4 0 0.4 0 0 0</pose>
+      <link name="l"><collision name="c"><geometry><box><size>0.1 7 0.8</size></box></geometry></collision>
+        <visual name="v"><geometry><box><size>0.1 7 0.8</size></box></geometry><material><diffuse>0.55 0.6 0.68 1</diffuse><ambient>0.55 0.6 0.68 1</ambient></material></visual></link></model>
+
+    <!-- fixed overview camera used for demo videos (topic: /overview) -->
+    <model name="overview_cam"><static>true</static><pose>-0.9 -1.6 1.5 0 0.54 0.93</pose>
+      <link name="l"><sensor name="overview" type="camera"><always_on>1</always_on><update_rate>30</update_rate><topic>overview</topic>
+        <camera><horizontal_fov>1.05</horizontal_fov><image><width>1280</width><height>720</height><format>R8G8B8</format></image>
+          <clip><near>0.1</near><far>30</far></clip></camera></sensor></link></model>
+
+    <include>
+      <uri>model://holodex</uri>
+      <name>holodex</name>
+      <pose>0 0 0.005 0 0 0</pose>
+    </include>
+  </world>
+</sdf>

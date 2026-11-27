@@ -1,0 +1,4 @@
+genesis-world>=0.3
+torch            # CPU wheel works; install the CUDA / Metal build for GPU backends
+numpy
+imageio[ffmpeg]
