@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HoloDex tutorials</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='8' width='22' height='16' rx='2' fill='%2324272b'/%3E%3Crect x='13' y='4' width='6' height='6' fill='%23e8701a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html" aria-label="HoloDex home">
+      <img src="assets/verlab-logo.png" alt="VeRLab" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'lab-fallback',textContent:'VeRLab'}))">
+      <span class="wordmark">HoloDex</span>
+    </a>
+    <nav aria-label="Sections">
+      <a href="index.html#robot">The robot</a>
+      <a href="index.html#simulation">Simulation</a>
+      <a href="index.html#tutorials">Tutorials</a>
+      <a href="https://github.com/verlab/holodex">GitHub</a>
+    </nav>
+  </header>
+  <div class="docs-layout">
+    <nav class="docs-nav" aria-label="Tutorials">
+      <h2>Tutorials</h2>
+      <ol id="doc-list"></ol>
+    </nav>
+    <article class="doc" id="doc" aria-live="polite"><p>Loading…</p></article>
+  </div>
+  <footer>
+    <div class="lab"><img src="assets/verlab-logo.png" alt="VeRLab" onerror="this.remove()"><span>VeRLab, Computer Vision and Robotics Laboratory<br>Universidade Federal de Minas Gerais</span></div>
+    <span><a href="https://github.com/verlab/holodex">Source on GitHub</a>, Apache 2.0 license</span>
+  </footer>
+  <script type="module" src="assets/docs.js"></script>
+</body>
+</html>

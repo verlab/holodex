@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HoloDex, an open-source holonomic mecanum robot (VeRLab, UFMG)</title>
+  <meta name="description" content="HoloDex is a low-cost, open-source four-wheel mecanum platform for research and teaching, from VeRLab at UFMG. CAD, robot description, MuJoCo, Genesis and Gazebo simulations.">
+  <meta property="og:title" content="HoloDex — open-source holonomic mecanum robot">
+  <meta property="og:description" content="Low-cost omnidirectional research platform from VeRLab / UFMG, with simulations in MuJoCo, Genesis and Gazebo.">
+  <meta property="og:image" content="docs/media/holodex_render.png">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='8' width='22' height='16' rx='2' fill='%2324272b'/%3E%3Crect x='13' y='4' width='6' height='6' fill='%23e8701a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/style.css">
+  <script type="importmap">
+    { "imports": {
+        "three": "./vendor/three/three.module.js",
+        "three/addons/": "./vendor/three/addons/" } }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="https://www.verlab.dcc.ufmg.br/" aria-label="VeRLab, UFMG">
+      <img src="assets/verlab-logo.png" alt="VeRLab" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'lab-fallback',textContent:'VeRLab'}))">
+      <span class="wordmark">HoloDex</span>
+    </a>
+    <nav aria-label="Sections">
+      <a href="#robot">The robot</a>
+      <a href="#parts">Hardware</a>
+      <a href="#simulation">Simulation</a>
+      <a href="#tutorials">Tutorials</a>
+      <a href="https://github.com/verlab/holodex">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" id="top" aria-label="HoloDex 3D model">
+      <div id="viewer" data-model="assets/holodex.glb" role="img" aria-label="3D model of the HoloDex robot. Drive it with W, A, S, D, Q and E, drag to orbit."></div>
+      <p class="loading" id="viewer-loading">Loading the robot…</p>
+      <span class="part-label" id="part-label" hidden></span>
+
+      <div class="hero-copy">
+        <h1>HoloDex</h1>
+        <p class="lede">An open, low-cost mecanum robot that drives in any direction, built at VeRLab for research and teaching.</p>
+        <div class="actions">
+          <a class="button primary" href="#simulation">Run the simulations</a>
+          <a class="button" href="https://github.com/verlab/holodex">Get the code</a>
+        </div>
+      </div>
+
+      <aside class="drive" aria-labelledby="drive-title">
+        <h3 id="drive-title">Drive it</h3>
+        <p>Hold the keys or the buttons. The wheel speeds below come from the same inverse kinematics as the firmware.</p>
+        <div class="pad" role="group" aria-label="Drive commands">
+          <button type="button" data-axis data-key="KeyQ">Turn left<kbd>Q</kbd></button>
+          <button type="button" data-axis data-key="KeyW">Forward<kbd>W</kbd></button>
+          <button type="button" data-axis data-key="KeyE">Turn right<kbd>E</kbd></button>
+          <button type="button" data-axis data-key="KeyA">Left<kbd>A</kbd></button>
+          <button type="button" data-axis data-key="KeyS">Back<kbd>S</kbd></button>
+          <button type="button" data-axis data-key="KeyD">Right<kbd>D</kbd></button>
+        </div>
+        <div class="wheels" aria-label="Wheel speeds">
+          <div class="wheel-bar" data-wheel="FL"><span>FL</span><span class="track"><span class="fill"></span></span></div>
+          <div class="wheel-bar" data-wheel="FR"><span>FR</span><span class="track"><span class="fill"></span></span></div>
+          <div class="wheel-bar" data-wheel="RL"><span>RL</span><span class="track"><span class="fill"></span></span></div>
+          <div class="wheel-bar" data-wheel="RR"><span>RR</span><span class="track"><span class="fill"></span></span></div>
+        </div>
+        <pre class="ik" id="ik-text" aria-live="off"></pre>
+        <button type="button" class="button" id="reset" style="padding:7px 12px;font-size:.85rem;margin-top:8px">Recentre</button>
+      </aside>
+    </section>
+
+    <section class="section" id="robot">
+      <div class="section-head">
+        <h2>A research base you can build</h2>
+        <p>Aluminium profile, four NEMA 23 steppers and 125 mm mecanum wheels. Everything is documented: CAD, cut templates, firmware, ROS 2 stack and simulators.</p>
+      </div>
+      <div class="about">
+        <div class="text">
+          <p>HoloDex moves forwards, sideways and diagonally, and turns on the spot, because each mecanum wheel pushes at 45°. Mixing the four wheel speeds gives any planar motion, with no steering.</p>
+          <p>It started as a platform for odometry experiments and teaching, published at IEEE LARS 2026, and now carries an onboard computer, an RGB-D camera and a 360° LiDAR for autonomous navigation with ROS 2 and Nav2.</p>
+          <p>The parts cost roughly US$ 500–1000 depending on the sensors, and the body is cut from ACM sheet and printed on a desktop printer.</p>
+        </div>
+        <dl class="specs">
+          <dt>Drive</dt><dd>4 × 125 mm mecanum wheels, 14 rollers each, NEMA 23 + TB6600</dd>
+          <dt>Footprint</dt><dd>490 × 430 mm, 14.8 kg, payload ≈ 10 kg</dd>
+          <dt>Control</dt><dd>ESP32-P4 carrier board, micro-ROS, AS5600 encoders</dd>
+          <dt>Compute</dt><dd>Orange Pi 4 Pro or Jetson Orin Nano (swappable tray)</dd>
+          <dt>Sensors</dt><dd>Livox Mid-360, Orbbec Astra Pro, BNO086 IMU</dd>
+          <dt>Power</dt><dd>Tattu 6S 22 Ah LiPo, external charge port</dd>
+          <dt>Software</dt><dd>ROS 2 Humble, ICP odometry, EKF, Nav2</dd>
+          <dt>License</dt><dd>Apache 2.0</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="section panel" id="parts">
+      <div class="section-head">
+        <h2>What is inside</h2>
+        <p>Select a component to see it on the 3D model above. Internal parts are shown through the body.</p>
+      </div>
+      <ul class="parts">
+        <li><button type="button" data-part="wheels"><span class="name">125 mm mecanum wheels</span><span class="where">Show</span>
+          <span class="desc">Fourteen barrel rollers per wheel, mounted in an O pattern seen from above, on shaft couplers to the NEMA 23 steppers.</span></button></li>
+        <li><button type="button" data-part="lidar"><span class="name">Livox Mid-360</span><span class="where">Show</span>
+          <span class="desc">360° × 59° LiDAR on a printed tower at the robot centre, cable leaving backwards. Used for mapping and ICP odometry.</span></button></li>
+        <li><button type="button" data-part="camera"><span class="name">Orbbec Astra Pro</span><span class="where">Show</span>
+          <span class="desc">RGB-D camera at the front for obstacles close to the robot and for neural segmentation on the NPU.</span></button></li>
+        <li><button type="button" data-part="imu"><span class="name">BNO086 IMU</span><span class="where">Show inside</span>
+          <span class="desc">At the centre, on a printed bracket in the T-slot of the upper cross-member, above the battery. Game rotation vector at 200 Hz.</span></button></li>
+        <li><button type="button" data-part="battery"><span class="name">Tattu 6S 22 Ah battery</span><span class="where">Show inside</span>
+          <span class="desc">In a printed cradle on the central cross-member, keeping the centre of mass low and centred.</span></button></li>
+        <li><button type="button" data-part="electronics"><span class="name">Electronics case</span><span class="where">Show inside</span>
+          <span class="desc">Two printed modules that fit a Creality K1C: the ESP32-P4 carrier board, and a tray that takes either an Orange Pi 4 Pro or a Jetson Orin Nano.</span></button></li>
+        <li><button type="button" data-part="body"><span class="name">Closed ACM body</span><span class="where">Show</span>
+          <span class="desc">Screwed 3 mm ACM panels with no vents, a lit power button and an external charge port. Cut templates are in the repository.</span></button></li>
+      </ul>
+    </section>
+
+    <section class="section" id="stack">
+      <div class="section-head">
+        <h2>Software</h2>
+        <p>The same ROS 2 interface runs on the robot and in every simulator.</p>
+      </div>
+      <div class="stack">
+        <div><h3>Firmware</h3><p>ESP-IDF on the ESP32-P4 with micro-ROS: step/dir control of the four motors, mecanum kinematics, encoders and IMU at 50 Hz.</p></div>
+        <div><h3>Odometry</h3><p>Wheel odometry fused with VGICP point-cloud odometry (small_gicp) and the IMU in an EKF, with dead-reckoning recovery when tracking is lost.</p></div>
+        <div><h3>Perception</h3><p>YOLOv8n-seg in INT8 on the Orange Pi NPU (about 5 ms) to mask dynamic objects before registration.</p></div>
+        <div><h3>Navigation</h3><p>Nav2 with a holonomic controller, and a terminal orchestrator to start the stack, save maps and stop the robot.</p></div>
+        <div><h3>Robot description</h3><p>One YAML file generates the URDF, the MuJoCo/Genesis model and the Gazebo model, with meshes from the Fusion 360 design.</p></div>
+      </div>
+    </section>
+
+    <section class="section panel" id="simulation">
+      <div class="section-head">
+        <h2>Three simulators, one robot</h2>
+        <p>Each wheel has 14 passive rollers, so sideways motion and slip come from contact physics. The wheels follow the firmware kinematics and limits, and every sensor is simulated.</p>
+      </div>
+      <div class="sims">
+        <article class="sim"><figure>
+          <video src="docs/media/mujoco_demo.mp4" poster="assets/poster_mujoco.jpg" controls muted loop playsinline preload="none"></video>
+          <figcaption><h3>MuJoCo</h3><p>Fast iteration and controller tuning. A ROS 2 bridge publishes the same topics as the real firmware.</p></figcaption>
+        </figure></article>
+        <article class="sim"><figure>
+          <video src="docs/media/genesis_demo.mp4" poster="assets/poster_genesis.jpg" controls muted loop playsinline preload="none"></video>
+          <figcaption><h3>Genesis</h3><p>A textured lab and many robots in parallel on CPU or GPU, for reinforcement learning and dataset generation.</p></figcaption>
+        </figure></article>
+        <article class="sim"><figure>
+          <video src="docs/media/gazebo_demo.mp4" poster="assets/poster_gazebo.jpg" controls muted loop playsinline preload="none"></video>
+          <figcaption><h3>Gazebo Harmonic</h3><p>The full ROS 2 stack against a simulated RGB-D camera, Mid-360 and IMU through ros_gz.</p></figcaption>
+        </figure></article>
+      </div>
+      <table class="compare">
+        <caption>Achieved speed as a share of the command, same 24.5 s command sequence</caption>
+        <thead><tr><th scope="col">Simulator</th><th scope="col">Forward 0.4 m/s</th><th scope="col">Sideways 0.3 m/s</th><th scope="col">Turn 1 rad/s</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">MuJoCo</th><td class="num">99 %</td><td class="num">83 %</td><td class="num">94 %</td></tr>
+          <tr><th scope="row">Genesis</th><td class="num">99 %</td><td class="num">95 %</td><td class="num">99 %</td></tr>
+          <tr><th scope="row">Gazebo</th><td class="num">100 %</td><td class="num">95 %</td><td class="num">99 %</td></tr>
+        </tbody>
+      </table>
+      <p class="note">Sideways slip depends on each contact model. Calibrate the roller friction against a strafe test on the real robot before trusting absolute numbers.</p>
+    </section>
+
+    <section class="section" id="tutorials">
+      <div class="section-head">
+        <h2>Tutorials</h2>
+        <p>From the model to the full navigation stack, in the order most people need them.</p>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3><a href="docs.html?doc=robot_description">Robot description</a></h3>
+          <p>Frames, sensors, wheel geometry and how the URDF, MJCF and SDF are generated from one YAML file.</p>
+          <pre class="cmd">ros2 launch holodex_description display.launch.py</pre>
+        </li>
+        <li>
+          <h3><a href="docs.html?doc=sim_mujoco">Simulate in MuJoCo</a></h3>
+          <p>Drive with the keyboard, record a demo with every sensor, or put the simulator behind the ROS 2 topics of the robot.</p>
+          <pre class="cmd">pip install -r sim/requirements.txt
+python3 sim/mujoco/teleop.py</pre>
+        </li>
+        <li>
+          <h3><a href="docs.html?doc=sim_genesis">Simulate in Genesis</a></h3>
+          <p>The textured lab with camera, LiDAR and IMU, and batched rollouts for learning.</p>
+          <pre class="cmd">python3 sim/genesis/demo.py --record genesis.mp4</pre>
+        </li>
+        <li>
+          <h3><a href="docs.html?doc=sim_gazebo">Simulate in Gazebo with ROS 2</a></h3>
+          <p>Run odometry, EKF and Nav2 against Gazebo Harmonic with the same topics as the robot.</p>
+          <pre class="cmd">ros2 launch holodex_gazebo sim.launch.py</pre>
+        </li>
+        <li>
+          <h3><a href="docs.html?doc=hardware">Build the November 2026 upgrade</a></h3>
+          <p>Report, ACM cut templates, printable parts for a Creality K1C and the CAD sources.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="section panel" id="cite">
+      <div class="cite">
+        <div>
+          <h2>Cite HoloDex</h2>
+          <p style="margin-top:16px">A. Parizoto, M. M. R. Andrade, H. Azpúrua, D. G. Macharet and P. Rezeck, “HoloDex: A Cost-Effective Open-Source Holonomic Mecanum Platform for Research and Education,” IEEE Latin American Robotics Symposium (LARS), 2026.</p>
+        </div>
+        <pre class="cmd">@inproceedings{parizoto2026holodex,
+  title     = {HoloDex: A Cost-Effective Open-Source Holonomic
+               Mecanum Platform for Research and Education},
+  author    = {Parizoto, Alisson and Andrade, Miguel M. R. and
+               Azp{\'u}rua, H{\'e}ctor and Macharet, Douglas G. and
+               Rezeck, Paulo},
+  booktitle = {IEEE Latin American Robotics Symposium (LARS)},
+  year      = {2026}
+}</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="lab">
+      <img src="assets/verlab-logo.png" alt="VeRLab" onerror="this.remove()">
+      <span>VeRLab, Computer Vision and Robotics Laboratory<br>Universidade Federal de Minas Gerais</span>
+    </div>
+    <span><a href="https://github.com/verlab/holodex">Source on GitHub</a>, Apache 2.0 license</span>
+  </footer>
+
+  <script type="module" src="assets/viewer.js"></script>
+</body>
+</html>
