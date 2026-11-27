@@ -41,3 +41,4 @@ map_output.xyz
 sim/**/*.mp4
 sim/**/*.csv
 description/holodex_description/build/
+sim/genesis/assets/cache/

@@ -6,7 +6,10 @@ search or generating odometry datasets.
 
 ![Genesis demo](media/genesis_demo.gif)
 
-Video: [`media/genesis_demo.mp4`](media/genesis_demo.mp4)
+Video: [`media/genesis_demo.mp4`](media/genesis_demo.mp4) — follow camera in a textured lab, with the onboard
+Orbbec Astra Pro (RGB + depth, 0.6–4 m colour scale) rendered from `camera_link`.
+
+![Genesis lab frame](media/genesis_lab_frame.png)
 
 ## 1. Install
 
@@ -26,6 +29,35 @@ python3 sim/genesis/demo.py                              # same command profile 
 python3 sim/genesis/demo.py --record genesis_demo.mp4    # follow camera, 1280x720
 python3 sim/genesis/demo.py --viewer                     # interactive window
 python3 sim/genesis/demo.py --backend gpu                # CUDA / Metal
+```
+
+### The lab scene
+
+`lab_scene.py` builds a 10 × 8 m lab around the robot: polished concrete floor with saw-cut joints, painted walls
+with baseboards, a door, a whiteboard, a pallet of cardboard boxes, a steel shelf, a desk, a concrete pillar and
+traffic cones. All textures are generated procedurally the first time (cached in `sim/genesis/assets/cache/`), so
+nothing is downloaded. Lighting: one shadow-casting directional light, three ceiling point lights and floor
+reflections. Use `--scene plain` for the bare floor.
+
+### Onboard camera
+
+A second camera is attached to `base_link` at the `camera_link` pose (60° × 49.5°, 640 × 480) and rendered every
+frame with RGB and depth, like the Orbbec. In your own code:
+
+```python
+scene, robot, (main_cam, orbbec), idx = build(1, False, True, "cpu")
+orbbec.move_to_attach()
+rgb, depth = orbbec.render(rgb=True, depth=True)[:2]      # depth in metres
+```
+
+### Photorealistic rendering (NVIDIA GPU)
+
+The default renderer is Genesis' rasterizer (works on CPU and Apple silicon, ~0.35 s/frame for both cameras at
+720p on CPU). On a Linux machine with an NVIDIA GPU and Genesis' LuisaRender ray tracer installed, the same demo can
+be path-traced:
+
+```bash
+python3 sim/genesis/demo.py --record genesis_rt.mp4 --renderer raytracer --backend gpu
 ```
 
 ## 3. Parallel environments

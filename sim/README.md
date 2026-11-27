@@ -10,7 +10,7 @@ and the wheels are driven with the **same inverse kinematics and limits as the E
 | Best for | fast iteration, controller tuning, ROS 2 bridge without Gazebo | batched / GPU rollouts, RL, dataset generation | full ROS 2 stack with simulated Orbbec + Mid-360 |
 | Model | `mjcf/holodex.xml` | same MJCF | `models/holodex/model.sdf` |
 | Physics | MuJoCo 3.x, 2 ms, elliptic cones | Genesis rigid solver, 2 ms | DART, 1 ms |
-| Sensors | IMU, encoders, onboard camera | onboard camera | IMU, RGB-D camera, 32-line 360° LiDAR, encoders |
+| Sensors | IMU, encoders, onboard camera | onboard Orbbec RGB + depth, textured lab scene | IMU, RGB-D camera, 32-line 360° LiDAR, encoders |
 | ROS 2 | `ros2_bridge.py` (firmware topics) | — | `holodex_gazebo` package (ros_gz bridge + firmware emulator) |
 | Speed (CPU, this robot) | ~10× real time | ~4× real time (1 env), 6.8× aggregate with 16 envs | ~0.9× real time (~0.4× with all sensors rendering) |
 | Tutorial | [docs/sim_mujoco.md](../docs/sim_mujoco.md) | [docs/sim_genesis.md](../docs/sim_genesis.md) | [docs/sim_gazebo.md](../docs/sim_gazebo.md) |
