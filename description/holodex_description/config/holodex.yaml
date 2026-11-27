@@ -1,0 +1,84 @@
+# HoloDex robot description — single source of truth.
+# Every model (URDF/xacro, MuJoCo MJCF, Genesis, Gazebo SDF) is generated from this file
+# by scripts/generate_models.py. Units: SI (m, kg, rad, s). Frame: base_link = chassis
+# centre at wheel-axle height, x forward, y left, z up (REP-103). base_footprint lies
+# on the floor, wheel_radius below base_link.
+#
+# Source of the geometry: Fusion 360 design "Holodex" (Nov/2026 upgrade).
+# base_link origin in Fusion/CAD coordinates: (217.825, 98.305, 15.32) mm.
+
+robot_name: holodex
+
+base:
+  mass: 12.9                     # kg: 80x20 frame, 4x NEMA23, 4x TB6600, battery 6S 22 Ah (~2.6 kg), ACM, case, sensors
+  com: [0.0, 0.0, 0.005]
+  collision_box:                 # aluminium frame + ACM skins (top 81.3 mm, bottom -36.7 mm in CAD)
+    size: [0.490, 0.290, 0.118]
+    center: [0.0, 0.0, 0.007]
+
+wheels:
+  radius: 0.0625                 # 125 mm mecanum (Hangfa/Nexus style), 14 rollers
+  width: 0.050
+  mass: 0.48                     # hub + side plates + rollers + coupler
+  # wheel centres in base_link [x, y]; z = 0
+  positions:
+    fl: [0.192, 0.215]
+    fr: [0.192, -0.215]
+    rl: [-0.192, 0.215]
+    rr: [-0.192, -0.215]
+  joint_axis: [0, 1, 0]          # positive rotation drives the robot forward on every wheel
+  rollers:
+    count: 14
+    center_radius: 0.0525        # roller axis distance from the wheel axis
+    max_radius: 0.010            # roller barrel radius at the middle
+    half_length: 0.027
+    mass: 0.012
+    # contact-roller angle is read from the CAD (config/mesh_manifest.json -> wheel_geometry)
+  limits:
+    max_velocity: 25.0           # rad/s  (firmware StepDirMotorController max_speed)
+    max_acceleration: 50.0       # rad/s^2
+    effort: 3.0                  # N·m  NEMA23 2.8 A @ TB6600, approximate holding torque at speed
+
+kinematics:                      # what the ESP32-P4 firmware computes (main.cpp: MecanumKinematics)
+  lx: 0.192                      # half wheel base
+  ly: 0.215                      # half track width
+  # FL = (vx - vy - (lx+ly) wz)/r   FR = (vx + vy + (lx+ly) wz)/r
+  # RL = (vx + vy - (lx+ly) wz)/r   RR = (vx - vy + (lx+ly) wz)/r
+
+sensors:
+  imu_link:                      # BMI160 on the HoloDex carrier board (module A of the electronics case) — approximate
+    xyz: [-0.099, -0.060, -0.034]
+    rpy: [0, 0, 0]
+  camera_link:                   # Orbbec Astra Pro, front face of the housing, lens height
+    xyz: [0.233, 0.0, 0.0996]
+    rpy: [0, 0, 0]
+    horizontal_fov: 1.0472       # 60 deg
+    vertical_fov: 0.8238         # 49.5 deg (depth)
+    width: 640
+    height: 480
+    rate: 30
+    range: [0.6, 8.0]
+  livox_frame:                   # Livox Mid-360 optical centre, M12 connector facing backwards
+    xyz: [0.005, 0.0, 0.165]
+    rpy: [0, 0, 0]
+    horizontal_fov: 6.2832       # 360 deg
+    vertical_fov: [-0.1222, 0.9774]  # -7 .. +56 deg
+    samples: 900
+    lines: 32
+    rate: 10
+    range: [0.1, 40.0]
+
+collision_extras:                # simple shapes for sensors sitting above the top plate
+  - name: livox
+    type: cylinder
+    radius: 0.0325
+    length: 0.060
+    xyz: [0.005, 0.0, 0.156]
+  - name: livox_riser
+    type: box
+    size: [0.060, 0.060, 0.060]
+    xyz: [0.005, 0.0, 0.096]
+  - name: orbbec
+    type: box
+    size: [0.040, 0.165, 0.040]
+    xyz: [0.214, 0.0, 0.100]
