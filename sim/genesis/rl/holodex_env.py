@@ -48,6 +48,13 @@ class EnvCfg:
     payload_x: tuple = (-0.20, 0.20)       # payload position in base_link [m]
     payload_y: tuple = (-0.10, 0.10)
     payload_z: tuple = (0.00, 0.12)
+    # rollers: what makes strafing drift on the real robot (forward motion barely spins the rollers, strafing does)
+    # rolling friction is load dependent, so CoM offset -> front/rear imbalance -> yaw while strafing (as on the real
+    # robot). Global coefficient, scaled per env/wheel by the friction factors above. 1e-2: ~4 mm CoM shift gives
+    # 0.27 rad yaw per 2 m of strafe, forward unaffected. Uncalibrated: fit to a strafe test on the real robot.
+    roller_rolling_friction: float = 5e-3  # [m] torque = coef x normal force; 0 = off
+    roller_frictionloss: tuple = (1e-4, 1e-4)  # [N m] bearing friction, sampled per roller (MJCF default 1e-4)
+    roller_damping: tuple = (2e-4, 2e-4)       # [N m s/rad] per roller (MJCF default 2e-4)
     # sensor noise (BNO086 values from holodex.yaml; encoder noise is a guess)
     gyro_noise: float = 0.003
     gyro_bias: float = 0.0005
@@ -70,7 +77,9 @@ class HolodexEnv:
         gs.init(backend=getattr(gs, backend), logging_level="warning", seed=seed)
         self.scene = gs.Scene(
             sim_options=gs.options.SimOptions(dt=cfg.dt),
-            rigid_options=gs.options.RigidOptions(enable_self_collision=False, batch_links_info=True),
+            rigid_options=gs.options.RigidOptions(enable_self_collision=False, batch_links_info=True, batch_dofs_info=True,
+                                                enable_rolling_friction=cfg.roller_rolling_friction > 0,
+                                                enable_torsional_friction=cfg.roller_rolling_friction > 0),
             show_viewer=False)
         self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.01))
         self.robot = self.scene.add_entity(gs.morphs.MJCF(file=MJCF, pos=(0, 0, Z0)))
@@ -82,6 +91,10 @@ class HolodexEnv:
         self.base = rb.get_link("base_link")
         self.roller_links = [[l.idx_local for l in rb.links if l.name.startswith(f"{w}_roller")] for w in WHEELS]
         assert all(len(r) == 14 for r in self.roller_links), "expected 14 rollers per wheel"
+        self.roller_dofs = [rb.get_joint(f"{w}_roller_{i:02d}_joint").dofs_idx_local[0] for w in WHEELS for i in range(14)]
+        if cfg.roller_rolling_friction > 0:
+            geoms = [g.idx for w in self.roller_links for l in w for g in rb.links[l].geoms]
+            self.scene.sim.rigid_solver.set_geoms_friction_rolling(cfg.roller_rolling_friction, geoms)
         self.n_sub = max(1, round(cfg.ctrl_dt / cfg.dt))
         self.max_steps = int(cfg.episode_s / cfg.ctrl_dt)
         self.cmd_steps = int(cfg.cmd_resample_s / cfg.ctrl_dt)
@@ -140,6 +153,8 @@ class HolodexEnv:
         com = (m0 * self.base_com0 + m * p) / (m0 + m)
         self.solver.set_links_mass((m0 + m), [self.base.idx], envs_idx=envs)
         self.solver.set_links_COM(com[:, None, :], [self.base.idx], envs_idx=envs)
+        rb.set_dofs_frictionloss(self._u(c.roller_frictionloss, k, 56), self.roller_dofs, envs_idx=envs)
+        rb.set_dofs_damping(self._u(c.roller_damping, k, 56), self.roller_dofs, envs_idx=envs)
         self.gyro_b[envs] = c.gyro_bias * torch.randn(k, 3, device=self.dev)
         self.wheel_target[envs] = 0.0
         self.action[envs] = 0.0
