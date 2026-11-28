@@ -93,7 +93,22 @@ scene.step()
 robot.get_pos(), robot.get_quat(), robot.get_dofs_velocity(idx)
 ```
 
-## 4. Notes
+## 4. Throughput benchmark (RL)
+
+```bash
+python3 sim/genesis/bench.py                                        # CPU sweep 1..256 envs
+python3 sim/genesis/bench.py --backend gpu --envs 256 1024 4096 8192
+python3 sim/genesis/bench.py --dt 0.005                             # coarser physics step
+```
+
+Control steps per second (policy at 50 Hz) vs number of robots, one process per point; results are appended to
+`sim/genesis/bench_results.csv`. `upright` is the share of robots still on their wheels (sanity check for coarse `dt`).
+Reference, i5-12400F (CPU, 6C/12T): ~370 steps/s at `dt=0.002` saturated from 16 envs (~75 h per 10^8 steps),
+~880 steps/s at `dt=0.005`.
+AMD RX 7600 (`--backend amdgpu`, ROCm 7.2 in WSL2, GPU overclocked to 3 GHz), 4096 envs: ~1,750 steps/s at
+`dt=0.002`, ~4,100 steps/s at `dt=0.005` (~7 h per 10^8 steps).
+
+## 5. Notes
 
 * Wheel velocity control uses Genesis' PD (`set_dofs_kv`, gain 4 N·m·s/rad, ±3 N·m), the same values as the MuJoCo
   velocity actuators.
