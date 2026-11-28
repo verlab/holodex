@@ -105,6 +105,8 @@ Control steps per second (policy at 50 Hz) vs number of robots, one process per 
 `sim/genesis/bench_results.csv`. `upright` is the share of robots still on their wheels (sanity check for coarse `dt`).
 Reference, i5-12400F (CPU, 6C/12T): ~370 steps/s at `dt=0.002` saturated from 16 envs (~75 h per 10^8 steps),
 ~880 steps/s at `dt=0.005`.
+AMD RX 7600 (`--backend amdgpu`, ROCm 7.2 in WSL2, GPU overclocked to 3 GHz), 4096 envs: ~1,750 steps/s at
+`dt=0.002`, ~4,100 steps/s at `dt=0.005` (~7 h per 10^8 steps).
 
 ## 5. Notes
 
