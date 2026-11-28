@@ -1,0 +1,66 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Cell Size: 0.25
+      Plane Cell Count: 16
+      Reference Frame: base_footprint
+      Value: true
+    - Class: rviz_default_plugins/RobotModel
+      Name: RobotModel
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+      Visual Enabled: true
+      Collision Enabled: false
+      Value: true
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Marker Scale: 0.25
+      Show Names: true
+      Frames:
+        All Enabled: false
+        base_link: {Value: true}
+        base_footprint: {Value: true}
+        camera_link: {Value: true}
+        livox_frame: {Value: true}
+        imu_link: {Value: true}
+      Value: true
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Mid-360 (sim)
+      Topic:
+        Value: /livox/points
+      Size (m): 0.02
+      Style: Flat Squares
+      Color Transformer: AxisColor
+      Value: false
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Orbbec depth
+      Topic:
+        Value: /camera/depth/points
+      Size (m): 0.01
+      Value: false
+  Global Options:
+    Background Color: 48; 52; 60
+    Fixed Frame: base_footprint
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/Measure
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 1.6
+      Focal Point: {X: 0, Y: 0, Z: 0.05}
+      Pitch: 0.45
+      Yaw: 0.8
+      Name: Current View
+Window Geometry:
+  Height: 900
+  Width: 1400

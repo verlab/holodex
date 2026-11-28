@@ -1,0 +1,248 @@
+{
+ "battery": {
+  "x0": 177.3,
+  "x1": 268.3,
+  "y0": -4.694999999999993,
+  "y1": 201.305,
+  "z0": -13.7,
+  "z1": 52.3
+ },
+ "acm": {
+  "L": 490.1,
+  "W": 290.1,
+  "t": 3.0,
+  "top_z": [
+   78.3,
+   81.3
+  ],
+  "bot_z": [
+   -36.7,
+   -33.7
+  ],
+  "holes": 16
+ },
+ "lidar": {
+  "x": 222.8,
+  "y": 98.305,
+  "base_z": 141.3,
+  "optical_z": 180.3,
+  "top_z": 201.3
+ },
+ "orbbec": {
+  "x": 432.0,
+  "y": 98.305,
+  "foot_z": 81.3,
+  "lens_z": 114.9,
+  "front_x": 451.0
+ },
+ "case": {
+  "modA": {
+   "x0": 68.0,
+   "x1": 170.0,
+   "y0": -24.0,
+   "y1": 101.0,
+   "h": 58.5
+  },
+  "modB": {
+   "x0": 61.0,
+   "x1": 170.0,
+   "y0": 125.0,
+   "y1": 222.0,
+   "h": 58.5
+  },
+  "compute": "opi",
+  "dims_A": [
+   109.0,
+   125.0
+  ],
+  "z0": -33.7
+ },
+ "wheel_FR": {
+  "x": 409.83,
+  "y_center": -116.7,
+  "hand": "R"
+ },
+ "wheel_RR": {
+  "x": 25.83,
+  "y_center": -116.7,
+  "hand": "L"
+ },
+ "wheel_FL": {
+  "x": 409.82,
+  "y_center": 313.3,
+  "hand": "L"
+ },
+ "wheel_RL": {
+  "x": 25.82,
+  "y_center": 313.3,
+  "hand": "R"
+ },
+ "ground_z": -47.18,
+ "laterais": {
+  "L": 490.0,
+  "H": 118.0,
+  "t": 3.0,
+  "spacer": 0.0,
+  "holes": 10,
+  "y_dir": [
+   -49.7,
+   -46.7
+  ],
+  "y_esq": [
+   243.4,
+   246.4
+  ]
+ },
+ "frente": {
+  "x": [
+   462.9,
+   465.9
+  ],
+  "y": [
+   -49.7,
+   246.4
+  ],
+  "z": [
+   -36.7,
+   81.3
+  ],
+  "holes": 10
+ },
+ "botao": {
+  "x": 300.0,
+  "z": 25.0,
+  "y_face": 246.4,
+  "modelo": "16 mm antivandalismo, travante, LED anel"
+ },
+ "led": {
+  "lateral_dir": {
+   "L": 493.1,
+   "leds": 29
+  },
+  "lateral_esq": {
+   "L": 493.1,
+   "leds": 29
+  },
+  "frente": {
+   "L": 323.1,
+   "leds": 19
+  },
+  "traseira": {
+   "L": 290.1,
+   "leds": 17
+  },
+  "total_leds": 94
+ },
+ "led_int": {
+  "dir_0": {
+   "L": 150.0,
+   "leds": 9
+  },
+  "esq_0": {
+   "L": 150.0,
+   "leds": 9
+  },
+  "dir_1": {
+   "L": 140.0,
+   "leds": 9
+  },
+  "esq_1": {
+   "L": 140.0,
+   "leds": 9
+  },
+  "frente_0": {
+   "L": 110.0,
+   "leds": 7
+  },
+  "frente_1": {
+   "L": 110.0,
+   "leds": 7
+  },
+  "total_leds": 50
+ },
+ "tampa": {
+  "tipo": "aparafusada",
+  "L": 490.1,
+  "W": 290.1,
+  "furos_M5": 14,
+  "gasket": "EPDM 10x4 adesivo"
+ },
+ "carga": {
+  "x": 252.0,
+  "z": 8.0,
+  "recorte": [
+   38.0,
+   16.0
+  ],
+  "face_y": 246.4
+ },
+ "impressao": {
+  "caseA_holodex": {
+   "x": 102.0,
+   "y": 125.0,
+   "z": 56.0,
+   "cabe_K1C": true
+  },
+  "caseA_tampa": {
+   "x": 102.0,
+   "y": 125.0,
+   "z": 5.5,
+   "cabe_K1C": true
+  },
+  "caseB_computador": {
+   "x": 109.0,
+   "y": 97.0,
+   "z": 56.0,
+   "cabe_K1C": true
+  },
+  "caseB_tampa": {
+   "x": 109.0,
+   "y": 97.0,
+   "z": 5.5,
+   "cabe_K1C": true
+  },
+  "bandeja_OrangePi": {
+   "x": 99.0,
+   "y": 89.0,
+   "z": 8.0,
+   "cabe_K1C": true
+  },
+  "bandeja_JetsonOrinNano": {
+   "x": 99.0,
+   "y": 89.0,
+   "z": 8.0,
+   "cabe_K1C": true
+  },
+  "berco_bateria": {
+   "x": 101.0,
+   "y": 216.0,
+   "z": 35.0,
+   "cabe_K1C": true
+  },
+  "torre_livox": {
+   "x": 96.0,
+   "y": 96.0,
+   "z": 60.0,
+   "cabe_K1C": true
+  },
+  "flange_plug_carga": {
+   "x": 56.0,
+   "y": 32.0,
+   "z": 3.0,
+   "cabe_K1C": true
+  }
+ },
+ "imu": {
+  "model": "BNO086",
+  "x": 201.0,
+  "y": 98.305,
+  "chip_z": 64.15,
+  "shelf_z": 57.5,
+  "mount": "T-slot M3, rear face of the upper central cross-member"
+ },
+ "livox_cable_hole": {
+  "x": 157.8,
+  "y": 98.305,
+  "d": 30.0
+ }
+}

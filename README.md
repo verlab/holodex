@@ -36,6 +36,20 @@ Developed for a **4WD Mecanum wheeled robot** equipped with an **Orbbec Astra Pr
 
 ---
 
+## Robot model & simulation (Nov/2026 hardware upgrade)
+
+**Project page:** https://verlab.github.io/holodex/ (drivable 3D model, simulations and tutorials; source in [`site/`](site/)).
+
+| | |
+|---|---|
+| ![HoloDex model](docs/media/holodex_render.png) | **[`description/holodex_description`](description/holodex_description)** — URDF/xacro with the Fusion 360 meshes, frames for the Orbbec Astra Pro, Livox Mid-360 and IMU, RViz launch. One YAML generates the URDF, the MuJoCo/Genesis MJCF and the Gazebo SDF ([docs](docs/robot_description.md)).<br><br>**[`sim/`](sim/)** — the robot with 56 passive mecanum rollers and the firmware kinematics in **[MuJoCo](docs/sim_mujoco.md)**, **[Genesis](docs/sim_genesis.md)** and **[Gazebo Harmonic](docs/sim_gazebo.md)** (same ROS 2 topics as the real robot).<br><br>**[`hardware/upgrade-2026-11`](hardware/upgrade-2026-11)** — upgrade report, ACM cut templates (DXF), K1C print files and CAD sources. |
+
+| MuJoCo | Gazebo Harmonic | Genesis |
+|---|---|---|
+| ![MuJoCo](docs/media/mujoco_demo.gif) | ![Gazebo](docs/media/gazebo_demo.gif) | ![Genesis](docs/media/genesis_demo.gif) |
+
+---
+
 ## 1. System Architecture
 
 The software architecture is modularized into composable ROS 2 components and hardware-accelerated binaries:
@@ -349,3 +363,21 @@ This automatically writes:
 
 ## 8. Maintainer & Development Log
 For in-depth explanations of algorithmic edge cases, debugging histories (e.g., keyframe starvation, thermal management, vertical inversion fixes), and the future roadmap, consult [GEMINI.md](file:///home/alisson/orange/GEMINI.md).
+
+## Citation
+
+If HoloDex helps your research or teaching, please cite:
+
+```bibtex
+@inproceedings{parizoto2026holodex,
+  title     = {{HoloDex}: A Cost-Effective Open-Source Holonomic
+               Mecanum Platform for Research and Education},
+  author    = {Parizoto, Alisson and Andrade, Miguel M. R. and
+               Azp{\'u}rua, H{\'e}ctor and Macharet, Douglas G. and
+               Rezeck, Paulo},
+  booktitle = {Proceedings of the IEEE Latin American Robotics
+               Symposium (LARS)},
+  year      = {2026},
+  note      = {Code: https://github.com/verlab/holodex}
+}
+```

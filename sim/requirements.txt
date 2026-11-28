@@ -1,0 +1,12 @@
+# MuJoCo simulation + model generation (Python >= 3.10)
+mujoco>=3.2
+numpy
+pyyaml
+scipy
+imageio[ffmpeg]
+pillow
+matplotlib
+# only for scripts/build_meshes.py (rebuilding meshes from CAD)
+# cadquery
+# trimesh
+# fast-simplification
