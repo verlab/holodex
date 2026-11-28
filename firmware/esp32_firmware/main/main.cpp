@@ -28,7 +28,7 @@ static holodex::StepDirMotorController motor_controller(6400.0f, 25.0f, 50.0f);
 static holodex::As5600MuxEncoder encoder_sensor(i2c_bus);
 static holodex::Bmi160ImuSensor imu_sensor(i2c_bus);
 // Geometria medida do chassi Holodex: Raio=0.05m (50mm), Track=0.39m (2*ly), Wheelbase=0.38m (2*lx)
-static holodex::MecanumKinematics kinematics(0.050f, 0.390f, 0.380f);
+static holodex::MecanumKinematics kinematics(0.0625f, 0.430f, 0.384f);
 static holodex::KalmanYawFilter yaw_filter;
 static holodex::MicroRosBridge& ros_bridge = holodex::MicroRosBridge::getInstance();
 

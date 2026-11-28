@@ -46,8 +46,8 @@ holodex_motion_supervisor:
 
     # Dynamic Collision Interlock (Memória de Submapa 360° + Nuvem Frontal)
     enable_collision_interlock: true
-    robot_half_length: 0.22        # Metade do comprimento do chassi (m)
-    robot_half_width: 0.22         # Metade da largura do chassi (m)
+    robot_half_length: 0.276       # Metade do comprimento do chassi (m)
+    robot_half_width: 0.240        # Metade da largura do chassi (m)
     safety_margin: 0.12            # Margem lateral extra de segurança (m)
     slowdown_distance: 0.45        # Distância onde inicia frenagem suave (m)
     emergency_stop_distance: 0.20  # Distância de intertravamento e corte direcional (m)

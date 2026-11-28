@@ -109,11 +109,10 @@ flowchart TD
 │       ├── main/                     # micro-ROS node (encoders, IMU, steppers, /odom/raw)
 │       ├── launch/                   # micro_ros_agent.launch.py for ROS 2 Humble
 │       └── scripts/                  # Automated setup, udev rules, and flashing scripts
-├── holodex_bringup/                  # Central integration package (TUI orchestrator, URDF, EKF, Nav2)
+├── holodex_bringup/                  # Central integration package (TUI orchestrator, EKF, Nav2)
 │   ├── config/                       # nav2_params.yaml, supervisor.yaml
 │   ├── holodex_bringup/              # holodex_orchestrator Python TUI & supervisor
-│   ├── launch/                       # robot.launch.py, navigation.launch.py, full_system.launch.py
-│   └── urdf/                         # Robot URDF/Xacro description
+│   └── launch/                       # robot.launch.py, navigation.launch.py, full_system.launch.py
 ├── mecanum_wheel_odometry/           # 4WD Mecanum forward kinematics wheel odometry & EKF launch
 │   ├── config/                       # EKF and wheel odometry parameters
 │   ├── launch/                       # Base fusion and wheel odometry launch files

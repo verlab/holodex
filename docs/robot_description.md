@@ -110,21 +110,17 @@ physics, not from a kinematic shortcut.
 | each wheel | 0.48 kg | hub, side plates, coupler (0.31 kg) + 14 rollers × 12 g |
 | **total** | **14.8 kg** | |
 
-## Geometry the rest of the stack still has to adopt
+## Geometry adopted by the rest of the stack
 
-The firmware and the wheel odometry still use the geometry of the old wheels. They are **not** changed in
-this branch so the robot keeps working until the new wheels are mounted:
+The firmware, the wheel odometry, Nav2 and the motion supervisor use this description's geometry, and
+`holodex_bringup` loads `description/holodex_description/urdf/holodex.urdf`:
 
-| Parameter | Old value (firmware `main.cpp`, `mecanum_wheel_odometry/config/params.yaml`) | New (this description) |
+| Parameter | Value | Where |
 |---|---|---|
-| wheel radius | 0.050 m | **0.0625 m** |
-| track width (2·ly) | 0.390 m | **0.430 m** |
-| wheel base (2·lx) | 0.380 m | **0.384 m** |
-
-When the 125 mm wheels are installed, change `MecanumKinematics kinematics(0.0625f, 0.430f, 0.384f)` in
-`firmware/esp32_firmware/main/main.cpp` and the three values in `mecanum_wheel_odometry/config/params.yaml`.
-`holodex_bringup/urdf/holodex.urdf` (used by `rsp.launch.py`) can then be replaced by
-`description/holodex_description/urdf/holodex.urdf`.
+| wheel radius | 0.0625 m | firmware `main.cpp`, `mecanum_wheel_odometry/config/params.yaml` |
+| track width (2·ly) | 0.430 m | same |
+| wheel base (2·lx) | 0.384 m | same |
+| footprint | x −0.273…+0.276 m, y ±0.240 m (body + wheels) | `nav2_params.yaml`, `supervisor.yaml` |
 
 ## View it
 

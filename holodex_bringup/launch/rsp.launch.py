@@ -4,8 +4,7 @@ from launch import LaunchDescription
 from launch_ros.actions import Node
 
 def generate_launch_description():
-    pkg_share = get_package_share_directory('holodex_bringup')
-    urdf_path = os.path.join(pkg_share, 'urdf', 'holodex.urdf')
+    urdf_path = os.path.join(get_package_share_directory('holodex_description'), 'urdf', 'holodex.urdf')
 
     with open(urdf_path, 'r') as f:
         robot_desc = f.read()

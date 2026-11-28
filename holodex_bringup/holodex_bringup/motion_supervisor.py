@@ -73,8 +73,8 @@ class MotionSupervisor(Node):
         self.declare_parameter('max_transverse_jerk', 1.5)
 
         self.declare_parameter('enable_collision_interlock', True)
-        self.declare_parameter('robot_half_length', 0.22)
-        self.declare_parameter('robot_half_width', 0.22)
+        self.declare_parameter('robot_half_length', 0.276)
+        self.declare_parameter('robot_half_width', 0.240)
         self.declare_parameter('safety_margin', 0.12)
         self.declare_parameter('slowdown_distance', 0.45)
         self.declare_parameter('emergency_stop_distance', 0.20)
