@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Self-check of HolodexEnv: shapes, randomization really applied, physics sanity, reset path.
+
+  python sim/genesis/rl/test_env.py                 # CPU, 16 envs
+  python sim/genesis/rl/test_env.py --backend amdgpu --n-envs 256
+"""
+import argparse
+import os
+import sys
+import time
+
+import torch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from holodex_env import EnvCfg, HolodexEnv  # noqa: E402
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--backend", default="cpu")
+    ap.add_argument("--n-envs", type=int, default=16)
+    ap.add_argument("--dt", type=float, default=0.002)
+    a = ap.parse_args()
+    env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt), backend=a.backend)
+    n = env.n
+    obs, priv = env.reset()
+    assert obs.shape == (n, env.num_obs) and priv.shape == (n, env.num_privileged), (obs.shape, priv.shape)
+
+    # randomization reached the solver (per env, not shared)
+    mass = env.solver.get_links_mass([env.base.idx])[:, 0]
+    assert torch.allclose(mass, env.base_mass0 + env.payload_m[:, 0], atol=1e-4), "payload mass not applied"
+    assert env.payload_m.std() > 0 and env.friction.std() > 0, "randomization identical across envs"
+    fr = env.solver.get_geoms_friction_ratio()
+    assert fr.std() > 0, "roller friction ratio not applied"
+
+    # at rest: ~+9.81 on the accelerometer z, no motion
+    zero = torch.zeros(n, 4, device=env.dev)
+    env.cmd[:] = 0.0
+    for _ in range(25):
+        obs, priv, *_ = env.step(zero)
+    acc_z = obs[:, 8].mean().item()
+    assert abs(acc_z - 9.81) < 0.5, f"accel z at rest = {acc_z:.2f}"
+    assert priv[:, -3:].abs().max() < 0.05, "robot moves with zero command"
+
+    # forward command, zero residual (= firmware IK only): it should move forward, slower on low friction
+    env.cmd_steps = 10 ** 9                       # no command resampling during the check
+    env.cmd[:] = torch.tensor([0.3, 0.0, 0.0], device=env.dev)
+    vx = []
+    t0 = time.time()
+    for k in range(100):                          # 2 s
+        obs, priv, rew, done, info = env.step(zero)
+        assert torch.isfinite(obs).all() and torch.isfinite(rew).all()
+        if k >= 50:
+            vx.append(priv[:, -3])
+    el = time.time() - t0
+    vx = torch.stack(vx).mean(0)
+    print(f"vx tracking (cmd 0.30): mean {vx.mean():.3f}  min {vx.min():.3f}  max {vx.max():.3f} m/s")
+    corr = torch.corrcoef(torch.stack([vx, env.friction.min(1).values]))[0, 1].item()
+    print(f"corr(vx, min wheel friction) = {corr:+.2f}   reward/step mean {rew.mean():.4f}")
+    assert vx.mean() > 0.15, "robot does not follow a forward command"
+
+    # reset path: force the timeout on half of the envs
+    env.step_count[: n // 2] = env.max_steps - 1
+    _, _, _, done, info = env.step(zero)
+    assert done[: n // 2].all() and not done[n // 2:].any() and info["time_out"][: n // 2].all()
+    assert (env.step_count[: n // 2] == 0).all()
+    print(f"OK  ({n} envs, {100 * n / el:.0f} env-steps/s during the forward check)")
+
+
+if __name__ == "__main__":
+    main()
