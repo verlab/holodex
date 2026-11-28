@@ -26,9 +26,9 @@ public:
           last_time_(0, 0, RCL_ROS_TIME)
     {
         // 1. Declaração de parâmetros
-        declare_parameter<double>("wheel_radius", 0.050);
-        declare_parameter<double>("track_width", 0.390);
-        declare_parameter<double>("wheel_base", 0.380);
+        declare_parameter<double>("wheel_radius", 0.0625);
+        declare_parameter<double>("track_width", 0.430);
+        declare_parameter<double>("wheel_base", 0.384);
         declare_parameter<double>("ticks_per_rev", 4096.0);
         declare_parameter<bool>("publish_tf", false);
         declare_parameter<std::string>("odom_frame", "odom");
@@ -60,7 +60,7 @@ public:
         std::string ticks_topic = get_parameter("ticks_topic").as_string();
         std::string odom_topic = get_parameter("odom_topic").as_string();
 
-        k_geom_ = (track_width_ + wheel_base_) / 2.0; // Lever arm L = lx + ly (0.385m)
+        k_geom_ = (track_width_ + wheel_base_) / 2.0; // Lever arm L = lx + ly (0.407m)
         rad_per_tick_ = (2.0 * M_PI) / ticks_per_rev_;
 
         // Configuração de covariâncias

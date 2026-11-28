@@ -15,6 +15,7 @@
   <depend>std_srvs</depend>
   <depend>tf2_ros</depend>
 
+  <exec_depend>holodex_description</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>robot_localization</exec_depend>
   <exec_depend>imu_filter_madgwick</exec_depend>

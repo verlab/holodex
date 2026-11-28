@@ -1,9 +1,9 @@
 mecanum_wheel_odometry_node:
   ros__parameters:
     # Parâmetros geométricos da base HoloDex
-    wheel_radius: 0.050        # metros (raio da roda Mecanum = 50 mm)
-    track_width: 0.390         # metros (distância entre centros de rodas esq/dir = 2 * ly)
-    wheel_base: 0.380          # metros (distância entre eixos dianteiro/traseiro = 2 * lx)
+    wheel_radius: 0.0625       # metros (roda Mecanum de 125 mm, holodex.yaml)
+    track_width: 0.430         # metros (distância entre centros de rodas esq/dir = 2 * ly)
+    wheel_base: 0.384          # metros (distância entre eixos dianteiro/traseiro = 2 * lx)
     ticks_per_rev: 4096.0      # Resolução dos encoders magnéticos AS5600 (12 bits)
 
     # Configuração de frames e TF

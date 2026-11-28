@@ -54,8 +54,7 @@ def generate_launch_description():
     )
 
     # 3. Robot State Publisher (URDF: base_footprint -> base_link -> camera_link, imu_link, rodas)
-    bringup_pkg = get_package_share_directory('holodex_bringup')
-    urdf_file = os.path.join(bringup_pkg, 'urdf', 'holodex.urdf')
+    urdf_file = os.path.join(get_package_share_directory('holodex_description'), 'urdf', 'holodex.urdf')
     with open(urdf_file, 'r') as f:
         robot_description = f.read()
 
