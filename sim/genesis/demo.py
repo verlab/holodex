@@ -43,8 +43,8 @@ def ik(vx, vy, wz):
     return np.stack([vx - vy - k, vx + vy + k, vx + vy - k, vx - vy + k], axis=-1) / R
 
 
-def build(n_envs, viewer, record, backend, scene_kind="lab", renderer="rasterizer", res=(1280, 720)):
-    gs.init(backend=gs.gpu if backend == "gpu" else gs.cpu, logging_level="warning")
+def build(n_envs, viewer, record, backend, scene_kind="lab", renderer="rasterizer", res=(1280, 720), dt=0.002):
+    gs.init(backend=getattr(gs, backend), logging_level="warning")   # cpu, gpu, cuda, metal, amdgpu
     kw = {}
     if renderer == "raytracer":
         kw["renderer"] = gs.renderers.RayTracer(
@@ -57,7 +57,7 @@ def build(n_envs, viewer, record, backend, scene_kind="lab", renderer="rasterize
     else:
         vis = gs.options.VisOptions(show_world_frame=False, ambient_light=(0.35, 0.35, 0.35))
     scene = gs.Scene(
-        sim_options=gs.options.SimOptions(dt=0.002),
+        sim_options=gs.options.SimOptions(dt=dt),
         rigid_options=gs.options.RigidOptions(enable_self_collision=False),
         viewer_options=gs.options.ViewerOptions(camera_pos=(-1.5, -1.5, 1.2), camera_lookat=(0.4, 0.3, 0.1), refresh_rate=60),
         vis_options=vis, show_viewer=viewer, **kw)
