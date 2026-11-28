@@ -12,7 +12,7 @@ import time
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from holodex_env import EnvCfg, HolodexEnv  # noqa: E402
+from holodex_env import PRIV, EnvCfg, HolodexEnv  # noqa: E402
 
 
 def main():
@@ -58,6 +58,24 @@ def main():
     corr = torch.corrcoef(torch.stack([vx, env.friction.min(1).values]))[0, 1].item()
     print(f"corr(vx, min wheel friction) = {corr:+.2f}   reward/step mean {rew.mean():.4f}")
     assert vx.mean() > 0.15, "robot does not follow a forward command"
+
+    # stepper torque limit is per env/wheel and falls with speed
+    lo, hi = env.robot.get_dofs_force_range(env.wheel_dofs)
+    assert (hi > 0).all() and hi.std() > 0 and (hi <= env.torque0 + 1e-5).all(), "motor torque limit not applied"
+
+    # strafe with zero residual: heading error must follow the CoM x offset (the real robot's failure mode)
+    env.reset_idx(torch.arange(n, device=env.dev))
+    env.cmd_steps = 10 ** 9
+    env.cmd[:] = torch.tensor([0.0, 0.3, 0.0], device=env.dev)
+    b0 = env.gyro_b.clone()
+    for _ in range(100):                          # 2 s, 0.6 m
+        obs, priv, *_ = env.step(zero)
+    h = priv[:, PRIV["heading_err"]][:, 0]
+    cx = priv[:, PRIV["com_offset"]][:, 0]
+    corr_h = torch.corrcoef(torch.stack([h, cx]))[0, 1].item()
+    print(f"strafe 0.6 m: |heading err| max {h.abs().max():.3f} rad, corr(heading err, CoM x) = {corr_h:+.2f}")
+    assert abs(corr_h) > 0.5, "strafe yaw does not follow the CoM offset"
+    assert (env.gyro_b - b0).abs().max() > 0, "gyro bias does not drift"
 
     # reset path: force the timeout on half of the envs
     env.step_count[: n // 2] = env.max_steps - 1
