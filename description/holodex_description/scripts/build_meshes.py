@@ -3,7 +3,7 @@
 
 Sources
   * Fusion 360 export of the original chassis (one STL per group, world mm):
-      perfil, motor, eixo, encoder, tb6600, suporte_motor, para_choque
+      perfil, motor, eixo, encoder, tb6600, suporte_motor, para_choque (rear), front_bump (front)
     (exported by `tools/fusion_export_chassis.py` running inside Fusion).
   * CadQuery models of the Nov/2026 upgrade (hardware/upgrade-2026-11/cad):
       ACM panels, battery, electronics bay, sensors, LED strip, charge port,
@@ -141,10 +141,14 @@ def main():
         groups[mat].append(to_base(m))
         print(f"fusion {name:14s} -> {mat:10s} {len(m.faces)} faces")
         if name == "para_choque":
-            # front bumper: the same part rotated 180 deg about the robot's vertical axis, 3 mm out for the front ACM
-            front = front_bumper(m)
+            # front bumper: the design's own front_bump (exported from Fusion, already 3 mm out for the front ACM);
+            # if that export is missing, fall back to the rear bumper rotated 180 deg about the vertical axis
+            fp = os.path.join(a.fusion, "front_bump.stl")
+            front = trimesh.load(fp) if os.path.exists(fp) else front_bumper(m)
+            front.merge_vertices()
             groups[mat].append(to_base(front))
             front.export(os.path.join(REPO, "hardware", "upgrade-2026-11", "para_choque_frontal.stl"))
+            print("front bumper:", "Fusion front_bump" if os.path.exists(fp) else "rotated rear bumper", front.bounds[:, 0].round(1))
 
     # ---- upgrade parts (CadQuery), base_link
     sources = [U.battery(), U.electronics_bay("opi"), U.sensors(), U.top_screwed_and_bottom(),

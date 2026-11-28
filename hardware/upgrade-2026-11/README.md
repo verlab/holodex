@@ -11,7 +11,7 @@ renders, dimensions and assembly notes: [`Holodex_upgrade_report_2026-11.pdf`](H
 | Sensors | Orbbec Astra Pro at the front of the top plate; Livox Mid-360 on a 60 mm printed tower at the centre, M12 cable facing backwards through a Ø30 hole 65 mm behind the tower axis. |
 | IMU | **BNO086** breakout (25.4 × 17.8 mm, Adafruit 4754 footprint) on a printed L-bracket (`print_k1c/suporte_imu_bno086.stl`) fixed with two M3 T-nuts in the rear slot of the upper central cross-member; board horizontal, chip up, x forward. Chip at (−16.8, 0, 48.8) mm from `base_link`. I²C/Qwiic to the carrier board. |
 | Body | 3 mm ACM panels, all screwed (top, bottom, both sides, front), no vents. Top plate on 2 mm washers above the TB6600 drivers. |
-| Bumpers | The rear bumper of the original design is now also at the front: the **same part** rotated 180° about the vertical axis, bolted to the profile ends over the front ACM panel ([`para_choque_frontal.stl`](para_choque_frontal.stl), CAD mm). Overall length 549 mm. The front panel lost its two LED slots, which the bumper would hide. |
+| Bumpers | Front and rear bumpers from the original Fusion design (`back_bump`, `front_bump`; the front one has a rectangular opening). The front bumper now sits 3 mm further out, over the front ACM panel ([`para_choque_frontal.stl`](para_choque_frontal.stl), CAD mm). Overall length 549 mm. The front panel lost its two LED slots, which the bumper would hide. |
 | Power / UI | 16 mm latching push-button with LED ring on the left side; external charge port on the left side (panel XT90 + 7-pin JST-XH balance connector, rubber cover); WS2812B strip inside the body (behind the side panels). |
 
 ![BNO086 placement](../../docs/media/imu_bno086_placement.png)
@@ -39,10 +39,9 @@ document.
 
 ## Errata
 
-* Nov 27: front bumper added (same part as the rear one); the front ACM template no longer has LED slots. Not in the Fusion design yet.
+* Nov 28: the front bumper of the Fusion design overlapped the front ACM panel; moved 3 mm forward in Fusion. The front ACM template no longer has LED slots. Fusion now also has the BNO086 bracket, the moved Livox cable hole and the new front panel.
 * Nov 27: the Livox cable hole of the top plate was at the tower axis, right above the upper central cross-member,
-  so the cable could not pass. It moved 65 mm backwards (`acm_cut/ACM_superior.*` regenerated). The Fusion design still
-  has the old hole and does not have the BNO086 yet.
+  so the cable could not pass. It moved 65 mm backwards (`acm_cut/ACM_superior.*` regenerated). Fixed in Fusion on Nov 28.
 
 * The first STEP export of the wheels (`holodex_rodas_couplers.step`, before this branch) had the roller hand
   mirrored. `upgrade.py` now builds the O pattern that matches the firmware kinematics; re-import the wheels in

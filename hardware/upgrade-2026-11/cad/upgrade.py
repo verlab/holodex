@@ -846,7 +846,7 @@ if __name__ == "__main__":
     which = sys.argv[2:] or ["wheels", "battery", "bay", "acm", "sensors"]
     fn = {"wheels": ("holodex_rodas_couplers", wheels_and_couplers), "battery": ("holodex_bateria_berco", battery),
           "bay": ("holodex_case_eletronica", electronics_bay), "bayj": ("holodex_case_eletronica_jetson", lambda: electronics_bay("jetson")), "acm": ("holodex_chapas_ACM", acm_plates),
-          "sensors": ("holodex_sensores", sensors), "sides": ("holodex_laterais_ACM", side_panels), "front": ("holodex_frente_botao", front_and_button), "led": ("holodex_fita_led", led_strip), "ledint": ("holodex_fita_led_interna", led_strip_internal), "lid": ("holodex_tampa_inferior", top_lid_and_bottom), "chg": ("holodex_plug_carga", charge_port), "jtray": ("holodex_bandeja_jetson", lambda: jetson_tray_only()), "top": ("holodex_superior_inferior", top_screwed_and_bottom)}
+          "sensors": ("holodex_sensores", sensors), "sides": ("holodex_laterais_ACM", side_panels), "front": ("holodex_frente_botao", front_and_button), "led": ("holodex_fita_led", led_strip), "ledint": ("holodex_fita_led_interna", led_strip_internal), "lid": ("holodex_tampa_inferior", top_lid_and_bottom), "chg": ("holodex_plug_carga", charge_port), "jtray": ("holodex_bandeja_jetson", lambda: jetson_tray_only()), "top": ("holodex_superior_inferior", top_screwed_and_bottom), "imu": ("holodex_imu_bno086", imu_bno086)}
     for k in which:
         if k == "stl":
             export_print_stls(os.path.join(OUT, "impressao_K1C"))
