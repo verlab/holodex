@@ -57,7 +57,7 @@ code, pre { font-family: var(--mono); font-size: 0.88em; }
   border-bottom: 1px solid var(--alu-2);
 }
 .brand { display: flex; align-items: center; gap: 14px; text-decoration: none; color: var(--graphite); }
-.brand img { height: 34px; width: auto; display: block; }
+.brand img { height: 40px; width: auto; display: block; }
 .brand .wordmark { font: 700 1rem/1 var(--display); font-stretch: 110%; }
 .brand .lab-fallback { font: 800 1.05rem/1 var(--display); font-stretch: 90%; padding: 6px 9px; border: 2px solid var(--graphite); border-radius: 3px; }
 .topbar nav { display: flex; gap: clamp(12px, 2.4vw, 28px); flex-wrap: wrap; }

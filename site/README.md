@@ -8,7 +8,7 @@ Static site published to GitHub Pages by `.github/workflows/pages.yml` (https://
 | `docs.html` | renders the Markdown tutorials of `docs/` and `hardware/upgrade-2026-11/README.md` |
 | `assets/viewer.js` | three.js viewer; wheels follow the firmware inverse kinematics, components list drives the camera |
 | `assets/holodex.glb` | web copy of `description/holodex_description/meshes/holodex_full.glb` (lighter, no normals) |
-| `assets/verlab-logo.png` | lab logo (add the official file; a text fallback is shown while it is missing) |
+| `assets/verlab-logo.png` | VeRLab logo (from the lab's GitHub organisation avatar, white made transparent) |
 | `vendor/` | three.js r170 and marked 14 (MIT), served locally so the page has no runtime CDN dependency |
 | `build.sh` | assembles `_site/` (site + tutorials + demo media) |
 
