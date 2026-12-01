@@ -91,7 +91,9 @@ class HolodexEnv:
     num_privileged = 16                # see PRIV
     num_actions = 4
 
-    def __init__(self, n_envs: int, cfg: EnvCfg = EnvCfg(), backend: str = "cpu", seed: int = 0):
+    def __init__(self, n_envs: int, cfg: EnvCfg = EnvCfg(), backend: str = "cpu", seed: int = 0,
+                 camera_res=None, env_spacing=(0.0, 0.0)):
+        """camera_res=(w, h) adds self.cam (debug drawing on) for videos; env_spacing only offsets the rendering."""
         self.cfg, self.n = cfg, n_envs
         gs.init(backend=getattr(gs, backend), logging_level="warning", seed=seed)
         rolling = cfg.roller_rolling_friction > 0
@@ -100,10 +102,11 @@ class HolodexEnv:
             rigid_options=gs.options.RigidOptions(enable_self_collision=False, batch_links_info=True,
                                                 batch_dofs_info=True, enable_rolling_friction=rolling,
                                                 enable_torsional_friction=rolling),   # rolling requires torsional
-            show_viewer=False)
+            vis_options=gs.options.VisOptions(show_world_frame=False), show_viewer=False)
         self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.01))
         self.robot = self.scene.add_entity(gs.morphs.MJCF(file=MJCF, pos=(0, 0, Z0)))
-        self.scene.build(n_envs=n_envs)
+        self.cam = self.scene.add_camera(res=camera_res, fov=40, GUI=False, debug=True) if camera_res else None
+        self.scene.build(n_envs=n_envs, env_spacing=env_spacing, n_envs_per_row=1)   # envs in a column along x
         rb, self.dev = self.robot, gs.device
         self.wheel_dofs = [rb.get_joint(j).dofs_idx_local[0] for j in WHEEL_JOINTS]
         rb.set_dofs_kv(torch.full((4,), 4.0), self.wheel_dofs)          # same PD as demo.py / MuJoCo actuators
