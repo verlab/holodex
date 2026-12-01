@@ -97,6 +97,8 @@ def main():
     buf = {k: torch.zeros(T, N, *s, device=dev) for k, s in
            dict(x=(n_in,), act=(env.num_actions,), mu=(env.num_actions,), logp=(), val=(), rew=(), done=()).items()}
     obs, priv = env.reset()
+    # desync episodes so command switches / resets don't hit all envs at once
+    env.step_count[:] = torch.randint(0, env.max_steps, (N,), device=dev)
     x = torch.cat([obs, priv], -1)
     ep_rew, ep_len = torch.zeros(N, device=dev), torch.zeros(N, device=dev)
     log_f = open(os.path.join(a.out, "log.csv"), "a", newline="")

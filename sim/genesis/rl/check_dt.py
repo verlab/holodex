@@ -33,7 +33,8 @@ def main():
     ap.add_argument("--seconds", type=float, default=3.0)
     ap.add_argument("--policy", default="", help="teacher checkpoint (deterministic mean action)")
     a = ap.parse_args()
-    env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt), backend=a.backend, seed=0)
+    # rolling friction fixed (randomized globally during training) so runs stay comparable
+    env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3)), backend=a.backend, seed=0)
     zero = torch.zeros(env.n, 4, device=env.dev)
     act = lambda obs, priv: zero  # noqa: E731
     if a.policy:

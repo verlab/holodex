@@ -40,7 +40,7 @@ def main():
         obs, priv, *_ = env.step(zero)
     acc_z = obs[:, 8].mean().item()
     assert abs(acc_z - 9.81) < 0.5, f"accel z at rest = {acc_z:.2f}"
-    assert priv[:, -3:].abs().max() < 0.05, "robot moves with zero command"
+    assert priv[:, PRIV["twist"]].abs().max() < 0.05, "robot moves with zero command"
 
     # forward command, zero residual (= firmware IK only): it should move forward, slower on low friction
     env.cmd_steps = 10 ** 9                       # no command resampling during the check
@@ -51,7 +51,7 @@ def main():
         obs, priv, rew, done, info = env.step(zero)
         assert torch.isfinite(obs).all() and torch.isfinite(rew).all()
         if k >= 50:
-            vx.append(priv[:, -3])
+            vx.append(priv[:, PRIV["twist"]][:, 0])
     el = time.time() - t0
     vx = torch.stack(vx).mean(0)
     print(f"vx tracking (cmd 0.30): mean {vx.mean():.3f}  min {vx.min():.3f}  max {vx.max():.3f} m/s")
@@ -75,6 +75,9 @@ def main():
     corr_h = torch.corrcoef(torch.stack([h, cx]))[0, 1].item()
     print(f"strafe 0.6 m: |heading err| max {h.abs().max():.3f} rad, corr(heading err, CoM x) = {corr_h:+.2f}")
     assert abs(corr_h) > 0.5, "strafe yaw does not follow the CoM offset"
+    yaw_gap = (obs[:, -1] - h).abs().max().item()               # BNO086 yaw obs vs true heading error
+    print(f"BNO086 yaw obs vs true heading err after 2 s: max gap {yaw_gap:.4f} rad")
+    assert yaw_gap < 0.02, "yaw observation does not track the heading"
     assert (env.gyro_b - b0).abs().max() > 0, "gyro bias does not drift"
 
     # reset path: force the timeout on half of the envs

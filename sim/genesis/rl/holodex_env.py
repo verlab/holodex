@@ -36,7 +36,7 @@ from demo import K, MAX_DW, MAX_W, MJCF, R, WHEEL_JOINTS, Z0  # noqa: E402  (rob
 WHEELS = ("fl", "fr", "rl", "rr")
 # privileged vector layout
 PRIV = dict(friction=slice(0, 4), payload_kg=slice(4, 5), com_offset=slice(5, 8), torque=slice(8, 12),
-            heading_err=slice(12, 13), twist=slice(13, 16))
+            heading_err=slice(12, 13), twist=slice(13, 16), rolling=slice(16, 17))
 
 
 @dataclass
@@ -55,9 +55,10 @@ class EnvCfg:
     friction_surface: tuple = (0.3, 1.2)   # multiplies roller sliding AND rolling friction, same for the 4 wheels
     friction_wheel: tuple = (0.8, 1.2)     # extra per-wheel factor (worn / dirty rollers)
     # rolling friction is load dependent, so CoM offset -> front/rear imbalance -> yaw while strafing (as on the real
-    # robot). Global coefficient, scaled per env/wheel by the friction factors above. 1e-2: ~4 mm CoM shift gives
-    # 0.27 rad yaw per 2 m of strafe, forward unaffected. Uncalibrated: fit to a strafe test on the real robot.
-    roller_rolling_friction: float = 5e-3  # [m] torque = coef x normal force; 0 = off
+    # robot). 1e-2: ~4 mm CoM shift gives 0.27 rad yaw per 2 m of strafe, forward unaffected. Uncalibrated, so
+    # randomized; Genesis only has a global setter -> one value for all envs, resampled every rolling_resample_s.
+    roller_rolling_friction: tuple = (2e-3, 1e-2)  # [m] torque = coef x normal force; (0, 0) = off
+    rolling_resample_s: float = 10.0
     roller_frictionloss: tuple = (1e-4, 1e-4)  # [N m] bearing friction per roller (MJCF default; barely matters)
     roller_damping: tuple = (2e-4, 2e-4)       # [N m s/rad] per roller (MJCF default)
     com_shift_x: tuple = (-0.03, 0.03)     # battery placement error [m]
@@ -83,12 +84,20 @@ class EnvCfg:
         track_lin=1.0, track_ang=0.5, heading=0.5, action_rate=-0.01, action_l2=-0.001))
     track_sigma_lin: float = 0.02          # (m/s)^2
     track_sigma_ang: float = 0.1           # (rad/s)^2
-    heading_sigma: float = 0.05            # rad^2 (e^-1 at ~0.22 rad of accumulated heading error)
+    heading_sigma: float = 0.005           # rad^2 (e^-1 at ~0.07 rad; 0.05 gave no gradient below ~0.02 rad)
+
+
+def wrap(a):
+    return torch.remainder(a + math.pi, 2 * math.pi) - math.pi
+
+
+def vel_ang_z(robot):
+    return robot.get_ang()[:, 2]   # world yaw rate; = body z rate on flat ground
 
 
 class HolodexEnv:
-    num_obs = 3 + 3 + 3 + 3 + 4 + 4    # cmd, gyro, accel, gravity, wheel vel, last action
-    num_privileged = 16                # see PRIV
+    num_obs = 3 + 3 + 3 + 3 + 4 + 4 + 1  # cmd, gyro, accel, gravity, wheel vel, last action, BNO086 yaw - heading ref
+    num_privileged = 17                # see PRIV
     num_actions = 4
 
     def __init__(self, n_envs: int, cfg: EnvCfg = EnvCfg(), backend: str = "cpu", seed: int = 0,
@@ -96,7 +105,7 @@ class HolodexEnv:
         """camera_res=(w, h) adds self.cam (debug drawing on) for videos; env_spacing only offsets the rendering."""
         self.cfg, self.n = cfg, n_envs
         gs.init(backend=getattr(gs, backend), logging_level="warning", seed=seed)
-        rolling = cfg.roller_rolling_friction > 0
+        rolling = max(cfg.roller_rolling_friction) > 0
         self.scene = gs.Scene(
             sim_options=gs.options.SimOptions(dt=cfg.dt),
             rigid_options=gs.options.RigidOptions(enable_self_collision=False, batch_links_info=True,
@@ -114,9 +123,9 @@ class HolodexEnv:
         self.roller_links = [[l.idx_local for l in rb.links if l.name.startswith(f"{w}_roller")] for w in WHEELS]
         assert all(len(r) == 14 for r in self.roller_links), "expected 14 rollers per wheel"
         self.roller_dofs = [rb.get_joint(f"{w}_roller_{i:02d}_joint").dofs_idx_local[0] for w in WHEELS for i in range(14)]
-        if rolling:
-            geoms = [g.idx for w in self.roller_links for l in w for g in rb.links[l].geoms]
-            self.scene.sim.rigid_solver.set_geoms_friction_rolling(cfg.roller_rolling_friction, geoms)
+        self.roller_geoms = [g.idx for w in self.roller_links for l in w for g in rb.links[l].geoms]
+        self.rolling_steps = max(1, int(cfg.rolling_resample_s / cfg.ctrl_dt))
+        self.rolling, self.global_step = 0.0, 0
         self.n_sub = max(1, round(cfg.ctrl_dt / cfg.dt))
         self.max_steps = int(cfg.episode_s / cfg.ctrl_dt)
         self.cmd_steps = int(cfg.cmd_resample_s / cfg.ctrl_dt)
@@ -132,9 +141,10 @@ class HolodexEnv:
         self.cmd, self.action, self.last_action, self.wheel_target = z(3), z(4), z(4), z(4)
         self.friction, self.payload_m, self.com_offset, self.torque0 = z(4), z(1), z(3), z(4)
         self.gyro_b, self.gyro_k = z(3), z(1)
-        self.last_vel, self.acc_w, self.heading_ref = z(3), z(3), z()
+        self.last_vel, self.acc_w, self.heading_ref, self.yaw_est = z(3), z(3), z(), z()
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
+        self._resample_rolling()
         self.reset_idx(torch.arange(n_envs, device=self.dev))
 
     # ------------------------------------------------------------------ helpers
@@ -148,6 +158,11 @@ class HolodexEnv:
                            self._u((-c.cmd_wz, c.cmd_wz), k)], -1)
         cmd[torch.rand(k, device=self.dev) < c.cmd_zero_prob] = 0.0
         self.cmd[envs] = cmd
+
+    def _resample_rolling(self):
+        self.rolling = self._u(self.cfg.roller_rolling_friction, 1).item()
+        if self.rolling > 0:
+            self.solver.set_geoms_friction_rolling(self.rolling, self.roller_geoms)
 
     def yaw(self):
         w, x, y, z = self.robot.get_quat().T
@@ -178,8 +193,9 @@ class HolodexEnv:
         self.torque0[envs] = self._u(c.motor_torque, k, 4)
         self.gyro_b[envs] = c.gyro_bias * torch.randn(k, 3, device=self.dev)
         self.gyro_k[envs] = self._u(c.gyro_scale, k, 1)
-        for t in (self.wheel_target, self.action, self.last_action, self.last_vel, self.acc_w, self.heading_ref):
-            t[envs] = 0.0                    # heading_ref = 0 = yaw of qpos0
+        for t in (self.wheel_target, self.action, self.last_action, self.last_vel, self.acc_w, self.heading_ref,
+                  self.yaw_est):
+            t[envs] = 0.0                    # heading_ref = yaw_est = 0 = yaw of qpos0
         self.step_count[envs] = 0
         self._sample_cmd(envs)
 
@@ -207,6 +223,11 @@ class HolodexEnv:
         self.last_vel = vel_w
         self.heading_ref += self.cmd[:, 2] * c.ctrl_dt            # heading the command asks for
         self.gyro_b += c.gyro_bias_walk * math.sqrt(c.ctrl_dt) * torch.randn_like(self.gyro_b)
+        # BNO086 game rotation vector yaw (no magnetometer): integrated gyro, so it inherits bias and scale error
+        self.yaw_est += (self.gyro_k[:, 0] * vel_ang_z(self.robot) + self.gyro_b[:, 2]) * c.ctrl_dt
+        self.global_step += 1
+        if self.global_step % self.rolling_steps == 0:
+            self._resample_rolling()
 
         obs, priv = self.observe()
         rew, terms = self._reward(priv)
@@ -234,9 +255,12 @@ class HolodexEnv:
         accel = accel + c.accel_noise * torch.randn_like(accel)
         wheel_vel = self.robot.get_dofs_velocity(self.wheel_dofs)
         wheel_vel = wheel_vel + c.wheel_vel_noise * torch.randn_like(wheel_vel)
-        heading_err = torch.remainder(self.yaw() - self.heading_ref + math.pi, 2 * math.pi) - math.pi
-        obs = torch.cat([self.cmd, gyro, accel, gravity, wheel_vel, self.action], -1)
-        priv = torch.cat([self.friction, self.payload_m, self.com_offset, self.torque0, heading_err[:, None], twist], -1)
+        heading_err = wrap(self.yaw() - self.heading_ref)
+        yaw_obs = wrap(self.yaw_est - self.heading_ref)
+        obs = torch.cat([self.cmd, gyro, accel, gravity, wheel_vel, self.action, yaw_obs[:, None]], -1)
+        rolling = torch.full((self.n, 1), self.rolling * 100, device=self.dev)   # x100: O(1) for the network
+        priv = torch.cat([self.friction, self.payload_m, self.com_offset, self.torque0, heading_err[:, None], twist,
+                          rolling], -1)
         return obs, priv
 
     def _reward(self, priv):
