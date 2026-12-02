@@ -274,6 +274,23 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   inclusive parado (−2.4 → −3.0° em ~3 s). Único problema visto: a deriva do giro, que o usuário reconhece vir do
   sensor.
 
+### Vídeo IK × aluno C v4 (2026-12-02 14:35, `docs/media/ik_vs_student.mp4`, ~90 min de render no PC)
+* Sessão única sem reset, CoM +3 cm, atrito 0.7, escala do giro fixa em 1.01. Erro vs a referência integrada:
+
+  | fim de | IK \|e\| | IK direção | aluno C \|e\| | aluno C direção |
+  |---|---|---|---|---|
+  | 3 quadrados (24 s) | 24.0 cm | +15.4° | **47.1 cm** | +2.3° |
+  | 3 oitos (63 s) | 36.0 cm | +24.9° | **86.0 cm** | +1.0° |
+  | frente/trás ×2 (79 s) | 39.5 cm | +25.1° | **93.3 cm** | +3.8° |
+
+* **O aluno segura a direção, mas deriva em posição o dobro do IK.** Nos quadros: cada quadrado do aluno sai
+  ~15 cm deslocado para a direita do robô (−y), e os oitos ficam deformados e arrastados no mesmo sentido. O IK
+  gira (+25°) mas mantém a forma. Coerente com o eval de 3 s (strafe_l vy 0.269 vs strafe_r 0.301, |e| no strafe
+  ~17 cm vs 6.6 do professor), que num cenário isolado parecia pequeno: acumulado, domina.
+* Próximo: o vídeo professor × aluno (em render) mostra se o professor também deriva assim ou se é da destilação.
+  Candidatos se for do aluno: recompensa/rótulo de posição não chega ao aluno (ele não vê pos_err; só a odometria
+  dá isso), assimetria esquerda/direita aprendida. Os alunos com odometria (varredura) devem resolver.
+
 ### Odometria externa para o aluno (2026-12-02, decisão com o usuário)
 * Contexto (usuário): o robô já tem odometria por scan matching com small_gicp. Na Orange Pi roda a 30 Hz, ~30% de
   CPU (até 70% em movimentos bruscos ou tracking lost). Testado movendo a câmera com o braço; velocidade máxima
