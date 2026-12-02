@@ -20,6 +20,8 @@ import glob
 import math
 import os
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import torch
 import torch.nn as nn
@@ -158,8 +160,21 @@ class Shards:
         return [torch.cat(x) for x in (cur, prev, lab, scene, pitch, prior)]
 
 
-def prep(sh, rows, dcfg, dev, flip=False):
-    cur, prev, y, scene, pitch, prior = sh.batch(rows)
+def prefetch(sh, batches, pin):
+    """Yields (rows, sh.batch(rows)), gathering the next batch on a CPU thread while the GPU works on this one."""
+    get = (lambda b: [x.pin_memory() for x in sh.batch(b)]) if pin else sh.batch
+    with ThreadPoolExecutor(1) as ex:
+        fut = ex.submit(get, batches[0])
+        for i, b in enumerate(batches):
+            data = fut.result()
+            if i + 1 < len(batches):
+                fut = ex.submit(get, batches[i + 1])
+            yield b, data
+
+
+def prep(sh, rows, dcfg, dev, flip=False, data=None):
+    """data: sh.batch(rows) already gathered (prefetch)."""
+    cur, prev, y, scene, pitch, prior = sh.batch(rows) if data is None else data
     cur, prev, y = sensor_model(cur.to(dev).float(), dcfg), sensor_model(prev.to(dev).float(), dcfg), y.to(dev)
     prior = prior.to(dev)
     if flip:   # mirror left-right: camera on the symmetry plane, so vy and wz flip sign
@@ -195,6 +210,23 @@ def evaluate(net, sh, dcfg, dev, bs=512, max_n=20000, fn=None):
     return res
 
 
+def bench(n, train, bs, dev, fns):
+    """Samples/s and CPU cores busy (process CPU time / wall) of each stage over n batches. fns: batches -> generator
+    of per-batch results (consumed one at a time, nothing kept)."""
+    sync = torch.cuda.synchronize if dev.type == "cuda" else (lambda: None)
+    for name, fn in fns.items():
+        bat = train[torch.randperm(len(train))[:(n + 1) * bs]].split(bs)
+        for _ in fn(bat[:1]):
+            sync()
+        t, c = time.perf_counter(), time.process_time()
+        for _ in fn(bat[1:]):
+            pass
+        sync()
+        t, c = time.perf_counter() - t, time.process_time() - c
+        print(f"bench {name}: {n * bs / t:,.0f} samples/s, {t / n * 1e3:.1f} ms/batch, {c / t:.1f} CPU cores",
+              flush=True)
+
+
 def fmt(res):
     return " | ".join(f"{k} " + " ".join(f"{v:.3f}" for v in vals) for k, vals in res.items())
 
@@ -213,9 +245,14 @@ def main():
     ap.add_argument("--s2d", type=int, default=0, help="4 = XFeat-like space-to-depth stem")
     ap.add_argument("--prior", action="store_true", help="twist head also gets the IMU + wheel prior")
     ap.add_argument("--resume", action="store_true", help="continue from OUT/last.pt (model, optimizer, schedule)")
+    ap.add_argument("--bench", type=int, default=0, help="time N batches of the data path and of the train step, exit")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     dev = torch.device(a.device)
+    if dev.type == "cuda":
+        # the CPU only gathers fp16 rows: 4 threads gather ~5 ms/batch; all 20 OpenMP threads next to a busy core
+        # (Genesis on the same box) stall each other at the barriers (~550 ms/batch, every core at 100%)
+        torch.set_num_threads(min(4, torch.get_num_threads()))
     sh = Shards(a.data, a.gap)
     dcfg = DepthCfg(**{k: v for k, v in sh.s[0]["meta"]["dcfg"].items() if k in DepthCfg.__dataclass_fields__})
     net = MotionNet(sh.res, a.s2d, a.prior).to(dev)
@@ -232,17 +269,32 @@ def main():
         net.load_state_dict(ck["model"]), opt.load_state_dict(ck["opt"]), sched.load_state_dict(ck["sched"])
         it, ep0 = ck["it"], ck["epoch"] + 1
         print(f"resumed {path} after epoch {ck['epoch']} (it {it})", flush=True)
+
+    def step(b, data=None):
+        x, y, _, _, prior = prep(sh, b, dcfg, dev, flip=True, data=data)
+        _, mu, lv = net(x, prior)
+        loss = nll(mu, lv, y)
+        opt.zero_grad()
+        loss.backward()
+        nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+        opt.step()
+        sched.step()
+        return loss
+
+    pin = dev.type == "cuda"
+    if a.bench:
+        net.train()
+        pf = lambda bat: prefetch(sh, bat, pin)   # noqa: E731
+        return bench(a.bench, train, a.bs, dev, dict(
+            batch=lambda bat: (sh.batch(b) for b in bat),
+            prep_serial=lambda bat: (prep(sh, b, dcfg, dev, flip=True) for b in bat),
+            prep_prefetch=lambda bat: (prep(sh, b, dcfg, dev, flip=True, data=d) for b, d in pf(bat)),
+            step_serial=lambda bat: (step(b) for b in bat),
+            step_prefetch=lambda bat: (step(b, d) for b, d in pf(bat))))
     for ep in range(ep0, a.epochs):
         net.train()
-        for b in train[torch.randperm(len(train))].split(a.bs):
-            x, y, _, _, prior = prep(sh, b, dcfg, dev, flip=True)
-            _, mu, lv = net(x, prior)
-            loss = nll(mu, lv, y)
-            opt.zero_grad()
-            loss.backward()
-            nn.utils.clip_grad_norm_(net.parameters(), 1.0)
-            opt.step()
-            sched.step()
+        for b, d in prefetch(sh, train[torch.randperm(len(train))].split(a.bs), pin):
+            loss = step(b, d)
             it += 1
             if it % 200 == 0:
                 print(f"it {it} loss {loss.item():.3f}", flush=True)

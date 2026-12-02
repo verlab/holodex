@@ -353,6 +353,16 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   primeiras convs com stride). Checagem em `runs/motion_arch_check.py`. Ablação enfileirada depois da varredura
   (`/draft-nvme/alls/run_motion_ablate.sh` → `runs/motion_ablate.txt`, fim ABLATEDONE): prior; s2d + prior;
   s2d + prior + intervalo 240 ms (`--gap 4`). Resolução maior fica para depois de escolher a arquitetura.
+* **Gargalo de CPU do `train_motion.py` (2026-12-02 15:00, agente)**: a causa não era o mmap nem o loop por shard,
+  e sim as 20 threads OpenMP do torch no indexamento fp16 (`depth[t, n]`): com um núcleo ocupado pelo Genesis,
+  as threads travam umas às outras nas barreiras. Medido no bb8 (`--bench 200`, lote 256, aluno rodando ao lado):
+  montar o lote `Shards.batch` levava 544 ms com 18.7 núcleos a 100% (471 amostras/s); com 4 threads, 5.5 ms com
+  3.6 núcleos (~46 k amostras/s, ~100×). Mudanças: `torch.set_num_threads(4)` quando `--device cuda`, e o próximo
+  lote é montado numa thread em memória pinned enquanto a GPU treina o atual (`prefetch`); `--bench N` mede
+  montagem, prep (+ modelo de sensor na GPU) e passo de treino, com e sem prefetch. Prep com prefetch: 16.6 k
+  amostras/s (15 ms/lote, já limitado pela GPU dividida com o aluno a 100%). O passo completo não coube nos ~650 MB
+  livres da GPU, fica para medir com a GPU livre. Equivalência: 400 iters em CPU, mesma semente, código velho e
+  novo dão perdas e RMSE idênticos (it 400 −1.585; vx/vy/wz 0.105/0.048/0.363).
 
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
