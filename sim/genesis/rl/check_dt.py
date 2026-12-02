@@ -38,6 +38,7 @@ def load_policy(path, env):
         zero = torch.zeros(env.n, 4, device=env.dev)
         act = lambda obs, priv: zero  # noqa: E731
     elif "arch" in (ck := torch.load(path, map_location=env.dev)):    # distilled student: sees only the obs window
+        env.cfg.action_scale = ck.get("action_scale", 5.0)
         from train_student import Odom, Student, push
         if ck.get("motion"):
             raise SystemExit("student D needs DepthEnv and its encoder: not wired into check_dt yet")
@@ -57,6 +58,7 @@ def load_policy(path, env):
         feat = None
     else:
         from train_teacher import ActorCritic
+        env.cfg.action_scale = ck.get("action_scale", 5.0)     # v4 widened it; older teachers used 5
         ac = ActorCritic(ck["n_in"], ck["n_act"]).to(env.dev)
         ac.load_state_dict(ck["model"])
         n_priv = ck["n_in"] - env.num_obs                    # v2 teachers predate pos_err (appended last)

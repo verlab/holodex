@@ -161,6 +161,7 @@ def main():
     teacher = ActorCritic(tk["n_in"], tk["n_act"]).to(dev)
     teacher.load_state_dict(tk["model"])
     teacher.eval()
+    env.cfg.action_scale = tk.get("action_scale", 5.0)         # the student acts in the teacher's action units
     st = Student(a.arch, n_obs, env.num_actions, H).to(dev)
     groups = [dict(params=st.parameters())] + ([dict(params=motion.parameters(), lr=a.enc_lr)] if motion else [])
     opt = torch.optim.Adam(groups, lr=a.lr)
@@ -168,7 +169,7 @@ def main():
 
     def save(path, it):
         torch.save(dict(model=st.state_dict(), arch=a.arch, hist=H, n_obs=n_obs, n_act=env.num_actions, iter=it,
-                        teacher=a.teacher, dt=a.dt,
+                        teacher=a.teacher, dt=a.dt, action_scale=env.cfg.action_scale,
                         odom=dict(delay=a.odom_delay, noise=a.odom_noise) if a.odom else None,
                         motion=dict(model=motion.state_dict(), ckpt=a.motion, dcfg=dcfg.__dict__) if motion else None),
                    path)

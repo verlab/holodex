@@ -40,6 +40,7 @@ def main():
                  com_shift_x=(a.com_x,) * 2, roller_rolling_friction=(5e-3, 5e-3), com_shift_y=(0.0, 0.0), payload_kg=(0.0, 0.0), motor_torque=(3.0, 3.0))
     env = HolodexEnv(2, cfg, backend=a.backend, camera_res=(1280, 720), env_spacing=(-2.4, 0.0))   # IK on top, teacher below
     ck = torch.load(a.policy, map_location=env.dev)
+    env.cfg.action_scale = ck.get("action_scale", 5.0)
     ac = ActorCritic(ck["n_in"], ck["n_act"]).to(env.dev)
     ac.load_state_dict(ck["model"])
     off = np.asarray(env.scene.envs_offset)                   # render-only offset of each env
