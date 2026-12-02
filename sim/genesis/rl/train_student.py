@@ -19,6 +19,7 @@ drives a fraction beta of the steps, annealed to 0.
 """
 import argparse
 import csv
+import math
 import os
 import sys
 import time
@@ -75,15 +76,48 @@ def push(hist, obs, done):
 
 
 class Odom:
-    """obs + the true body twist, delayed and noisy: what Mid-360 ICP odometry would give (the bound for D)."""
+    """obs + external odometry, delayed and noisy (the bound for D). twist only (default): the true body twist.
+    pose=True also gives what a scan-matching odometry (small_gicp on the Orbbec/Mid-360) lets the robot compute: heading
+    error and position error vs the commanded reference, plus a valid flag. Modelled: update rate (sample and hold),
+    latency, white noise, a slow random-walk drift of the pose, and tracking loss (valid 0, values zeroed for
+    lost_s seconds, then a jump of the pose offset: the re-localized map is not the old one)."""
 
-    def __init__(self, delay, noise):
-        self.delay, self.noise, self.ring = delay, noise, None
+    def __init__(self, delay, noise, pose=False, hz=50.0, pose_noise=0.005, drift=0.0, lost_p=0.0, lost_s=(0.5, 3.0),
+                 jump=0.02, ctrl_dt=0.02):
+        self.delay, self.noise, self.pose, self.ring = delay, noise, pose, None
+        self.every = max(1, round(1.0 / (hz * ctrl_dt)))     # shortcut: 30 Hz rounds to every 2 steps = 25 Hz
+        self.pose_noise, self.drift, self.lost_p, self.jump, self.dt = pose_noise, drift, lost_p, jump, ctrl_dt
+        self.lost_steps = tuple(round(s / ctrl_dt) for s in lost_s)
+        self.dim = 3 + 4 * pose
+        self.k = 0
 
     def __call__(self, obs, priv, done):
         tw = priv[:, PRIV["twist"]]
-        self.ring = tw[:, None].repeat(1, self.delay + 1, 1) if self.ring is None else push(self.ring, tw, done)
-        return torch.cat([obs, self.ring[:, 0] + self.noise * torch.randn_like(tw)], -1)
+        if not self.pose:
+            self.ring = tw[:, None].repeat(1, self.delay + 1, 1) if self.ring is None else push(self.ring, tw, done)
+            return torch.cat([obs, self.ring[:, 0] + self.noise * torch.randn_like(tw)], -1)
+        n, dev = len(obs), obs.device
+        if self.ring is None:
+            self.off = torch.zeros(n, 3, device=dev)            # drift of (heading, pos x, pos y)
+            self.lost = torch.zeros(n, dtype=torch.long, device=dev)
+            self.held = torch.zeros(n, self.dim, device=dev)
+        self.off[done], self.lost[done] = 0.0, 0
+        self.off += self.drift * math.sqrt(self.dt) * torch.randn_like(self.off)
+        start = (self.lost == 0) & (torch.rand(n, device=dev) < self.lost_p * self.dt)   # lost_p: events per second
+        self.lost[start] = torch.randint(*self.lost_steps, (int(start.sum()),), device=dev)
+        back = self.lost == 1
+        self.off[back] += self.jump * torch.randn(int(back.sum()), 3, device=dev)
+        self.lost = (self.lost - 1).clamp(min=0)
+        pose = torch.cat([priv[:, PRIV["heading_err"]], priv[:, PRIV["pos_err"]]], -1) + self.off
+        x = torch.cat([tw, pose], -1)
+        self.ring = x[:, None].repeat(1, self.delay + 1, 1) if self.ring is None else push(self.ring, x, done)
+        y = self.ring[:, 0] + torch.cat([self.noise * torch.randn_like(tw), self.pose_noise * torch.randn_like(pose)], -1)
+        ok = self.lost == 0
+        y = torch.cat([torch.where(ok[:, None], y, 0.0), ok[:, None].float()], -1)
+        upd = done | (self.k % self.every == 0) | ~ok         # loss shows at once (the tracker reports it)
+        self.held = torch.where(upd[:, None], y, self.held)
+        self.k += 1
+        return torch.cat([obs, self.held], -1)
 
 
 class DepthFeat:
@@ -129,6 +163,11 @@ def main():
     ap.add_argument("--odom", action="store_true", help="C + ideal odometry baseline (with --arch tf)")
     ap.add_argument("--odom-delay", type=int, default=2, help="control steps (2 = 40 ms)")
     ap.add_argument("--odom-noise", type=float, default=0.02, help="std, m/s and rad/s")
+    ap.add_argument("--odom-pose", action="store_true", help="odometry also gives heading/position error + valid flag")
+    ap.add_argument("--odom-hz", type=float, default=50.0)
+    ap.add_argument("--odom-pose-noise", type=float, default=0.005, help="std, rad and m")
+    ap.add_argument("--odom-drift", type=float, default=0.0, help="pose random walk, rad and m per sqrt(s)")
+    ap.add_argument("--odom-lost", type=float, default=0.0, help="tracking-loss events per second")
     ap.add_argument("--motion", default="", help="tfd: stage-1 motion encoder checkpoint (train_motion.py)")
     ap.add_argument("--freeze-enc", type=int, default=50, help="tfd: encoder frozen for these iters")
     ap.add_argument("--aux-w", type=float, default=0.1, help="tfd: weight of the auxiliary twist NLL")
@@ -154,9 +193,12 @@ def main():
         feat = DepthFeat(env, motion)
     else:
         env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt), backend=a.backend, seed=a.seed)
-        feat = Odom(a.odom_delay, a.odom_noise) if a.odom else (lambda obs, priv, done: obs)
+        okw = dict(delay=a.odom_delay, noise=a.odom_noise)
+        if a.odom_pose:
+            okw.update(pose=True, hz=a.odom_hz, pose_noise=a.odom_pose_noise, drift=a.odom_drift, lost_p=a.odom_lost)
+        feat = Odom(**okw) if a.odom else (lambda obs, priv, done: obs)
     dev, N, T, H = env.dev, env.n, a.steps, a.hist
-    n_obs = env.num_obs + 3 * a.odom                    # normalized part; tfd appends token + age after it
+    n_obs = env.num_obs + (feat.dim if a.odom else 0)                   # normalized part; tfd appends token + age after it
     tk = torch.load(a.teacher, map_location=dev)
     teacher = ActorCritic(tk["n_in"], tk["n_act"]).to(dev)
     teacher.load_state_dict(tk["model"])
@@ -170,7 +212,7 @@ def main():
     def save(path, it):
         torch.save(dict(model=st.state_dict(), arch=a.arch, hist=H, n_obs=n_obs, n_act=env.num_actions, iter=it,
                         teacher=a.teacher, dt=a.dt, action_scale=env.cfg.action_scale,
-                        odom=dict(delay=a.odom_delay, noise=a.odom_noise) if a.odom else None,
+                        odom=okw if a.odom else None,
                         motion=dict(model=motion.state_dict(), ckpt=a.motion, dcfg=dcfg.__dict__) if motion else None),
                    path)
 
