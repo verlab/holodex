@@ -118,6 +118,32 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   (`/draft-nvme/alls/after_v3.sh` → `runs/eval_v3.txt`), seguido do primeiro teste do D em CUDA
   (`runs/d_smoke.txt`).
 
+* **Eval v3 (2026-12-02 01:30, `runs/eval_v3.txt`)**, parado no iter 650. Erro de posição |e| (cm) e
+  |direção| (rad), CoM sorteado / CoM fixo +3 cm:
+
+  | cenário | v2 it200 | v3 it150 | v3 it300 | v3 it500 | v3 it650 |
+  |---|---|---|---|---|---|
+  | strafe_l \|e\| | 23.6 / 27.0 | 24.0 / 27.0 | 23.6 / 26.8 | 22.8 / 26.3 | 23.0 / 26.2 |
+  | strafe_l \|head\| | 0.016 / 0.019 | 0.029 / 0.044 | 0.022 / 0.018 | 0.027 / 0.024 | 0.022 / 0.031 |
+  | diagonal \|e\| | 18.1 / 19.5 | 18.4 / 19.9 | 16.6 / 17.5 | 16.2 / 16.4 | **15.5** / 16.8 |
+  | spin \|head\| | **0.003** / 0.004 | 0.024 / 0.020 | 0.035 / 0.033 | 0.032 / 0.031 | 0.024 / 0.023 |
+  | fwd_turn_l \|e\| | 8.8 / 9.5 | 2.5 / 2.5 | 4.3 / 4.7 | 2.9 / 2.6 | **1.9** / 2.0 |
+  | fwd_turn_l \|head\| | **0.004** / 0.005 | 0.023 / 0.020 | 0.025 / 0.023 | 0.032 / 0.032 | 0.020 / 0.020 |
+  | stand \|e\| | 1.7 / 1.7 | 1.0 / 1.0 | 1.0 / 1.1 | 0.8 / 0.9 | **0.7** / 0.9 |
+  | square \|e\| | 7.3 / 8.4 | **3.5 / 3.2** | 4.8 / 6.4 | 6.7 / 8.4 | 5.1 / 6.0 |
+
+  Conclusões:
+  1. A posição melhorou onde o robô consegue obedecer: andar girando 8.8 → 1.9 cm, parado 1.7 → 0.7 cm,
+     quadrado 7.3 → 3.5–5.1 cm.
+  2. **O strafe não mudou (0.242–0.244 m/s em todos)**, e o motivo é de atuação, não de recompensa: medido no
+     strafe, 59% (v2) e 65% (v3) das ações estão no limite |a| > 0.98, e a roda chega no teto IK + residual =
+     4.8 + 5 = 9.8 rad/s. Para frente, só 8–21% saturam. Com ~49% de eficiência no strafe (IK puro faz 0.146 de
+     0.3), 0.3 m/s pede ~10 rad/s: o `action_scale` de 5 rad/s não deixa.
+  3. A direção piorou em troca: giro 0.003 → 0.024 rad, andar girando 0.004 → 0.020, strafe 0.016 → 0.022. A
+     recompensa de posição disputa com a de direção.
+  4. Melhor equilíbrio: it650 (andar girando, parado e diagonal melhores; quadrado 5.1 cm). it150 tem o melhor
+     quadrado, mas a pior direção no strafe com CoM fixo (0.044).
+
 ## Alunos (DAgger, só veem as últimas 16 obs = 0.32 s)
 
 ### a partir do professor v2 it200 (2026-12-01, bb8, 8192 envs, 400 iters)
@@ -225,6 +251,17 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   capturam no mesmo passo; sombra IR simétrica (no Astra real é de um lado só); pernas finas (1–3 cm) quase somem
   nos buracos de borda a essa resolução.
 * Risco: strafe a 0.3 m/s em 120 ms = 3.6 cm ≈ 1.5 px a 3 m e 128 px; cenas distantes podem não bastar.
+
+### Primeiro teste do D em CUDA (2026-12-02 01:40, bb8)
+* `test_depth.py` passa em CUDA (depois de corrigir um bug do teste: tensores em dispositivos diferentes).
+* BatchRenderer funciona: 1024 robôs a 128×96 com profundidade a 16.7 Hz = 24 200 passos/s (8 066 quadros/s),
+  mais rápido que o treino do professor com 8192 robôs. 4096 robôs: CUDA OOM (o Madrona ocupa a placa). O D usa
+  1024 (talvez 2048).
+* Imagens de exemplo (`runs/depth_samples.png`): chão em gradiente, caixas, parede e uma "pessoa" aparecem certos,
+  com ruído e pixels perdidos. **Problema: as cenas são vazias demais.** Metade de cima é inválida (nada a menos
+  de 8 m acima do horizonte), a faixa de baixo é chão a menos de 0.6 m, e o que sobra é quase só chão plano, que
+  não muda com o movimento. Uma sala real tem paredes em volta. Correção: sala fechada com tamanho sorteado
+  (3–10 m) e mais objetos, para quase todo quadro ter estrutura.
 
 ## Decisões e ideias em aberto
 * Na implantação: com comando zero, zerar o residual da política (os motores de passo seguram o robô). Combinado

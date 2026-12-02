@@ -69,7 +69,7 @@ def check_env(backend, n):
     assert d.shape == (n, 48, 64)
     # empty floor: tilting down shows more floor (pixels nearer than far)
     floor = (d < c.range[1]).float().mean((1, 2))
-    r = torch.corrcoef(torch.stack([floor, env.cam_pitch.cpu()]))[0, 1].item()
+    r = torch.corrcoef(torch.stack([floor.cpu(), env.cam_pitch.cpu()]))[0, 1].item()
     assert r > 0.9, r
     print(f"tilt ok: corr(pitch, floor share) = {r:.3f}")
     # a reset moves the obstacles and the robot; the next render must already see that
