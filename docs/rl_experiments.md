@@ -314,6 +314,14 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   OneCycle (lr máximo ~época 6); a ver nas épocas finais. Se não melhorar: translação não observável nesse setup
   (3.6 cm em 120 ms a 128 px com o ruído do sensor) → intervalo maior, câmera inclinada (10°/20° vêm a seguir),
   ou resolução maior.
+* Épocas 10–15: vx 0.301, 0.235, 0.260, 0.148, 0.265, **0.112**; vy 0.095 … **0.069**; wz ~0.135–0.149. A
+  translação começa a aprender, mas a validação salta muito entre épocas (o treino não): suspeita de BatchNorm.
+* **bb8 caiu às 11:57** (reboot sem desligamento limpo; usuário suspeita de queda de energia; o técnico entrou às
+  12:20 sem rodar nada). O treino parou na época 15. Meu relançamento às 12:57 sobrescreveu o `last.pt` da época
+  15 e o log, então a inclinação 0° recomeça do zero (12:59, `/draft-nvme/alls/run_d_stage1b.sh`, só treino +
+  export; os dados de 48 GB sobreviveram). `train_motion.py --resume` agora retoma de modelo, otimizador e
+  agenda (commit cbeffcd), e o script usa isso, então pode ser relançado após outra queda. Docker rootless
+  reiniciado à mão (tmux `dockerd`, `bash -x /usr/bin/dockerd-rootless.sh` com o docker-env.sh).
 
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
