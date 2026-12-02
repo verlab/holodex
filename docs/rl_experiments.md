@@ -217,6 +217,31 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   confirmou que vêm do professor (com o CoM +3 cm do teleop). Na média com CoM sorteado o professor v2 vai bem em
   fwd_turn (0.004), então são vieses de um CoM específico.
 
+### a partir do professor v4 it400 (2026-12-02 madrugada, bb8, 8192 envs, 400 iters)
+* `runs/student4_{mlp,gru,tf,tf_odom}`, eval em `runs/eval_students4.txt`.
+* MLP: loss 0.23 / gap 0.39 (do v2: 0.35 / 0.48), recompensa no rollout 41.8 (do v2: 33.9). Mas o erro de
+  direção no fim do episódio fica de novo em ~0.038 assim que o aluno dirige sozinho (com beta 0.8 era 0.0045).
+* **Por que o patamar de direção (~0.038) é igual para MLP/GRU/TF, do v2 e do v4: é o piso do sensor.** O aluno só
+  vê o yaw do BNO086 (giro integrado), o professor vê o erro verdadeiro. Medido (`runs/yaw_gap.py`, 256 robôs,
+  IK, comandos sorteados), |yaw obs − erro de direção verdadeiro|:
+
+  | modelo do giro | 5 s | 10 s | 20 s (fim do ep.) |
+  |---|---|---|---|
+  | padrão (escala ±2%, viés 5e-4 rad/s + passeio) | 0.014 | 0.022 | **0.034** (p90 0.073) |
+  | escala = 1 | 0.006 | 0.009 | 0.015 |
+  | escala = 1, sem viés | 0.006 | 0.008 | 0.009 |
+
+  1. O aluno já está praticamente no piso (0.038 vs 0.034): a destilação não é o problema, a informação é.
+     Comparar alunos pela direção no fim do episódio não separa arquiteturas; usar posição/velocidade e o
+     quadrado.
+  2. O maior termo é o erro de escala do giro: ±2% × rotação líquida do episódio (~4 rad com comandos sorteados).
+     É um chute (não medido). **Medir no robô real**: girar N voltas no lugar e comparar o yaw do BNO086 com a
+     volta física; se for < 0.5%, estreitar a faixa no sim.
+  3. Os 0.009 que sobram sem escala e sem viés são artefato do sim: `yaw_est` integra a velocidade angular
+     instantânea a 50 Hz (Euler); o BNO real integra a ~400 Hz. Corrigir integrando a variação do yaw verdadeiro
+     entre passos (não mexi com os alunos treinando, muda as obs).
+  4. Reforça o D: só uma referência externa (profundidade/LiDAR) corrige a deriva do giro.
+
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
   posição reais; o aluno só tem IMU e encoders, e os motores de passo em malha aberta deixam o encoder cego ao
