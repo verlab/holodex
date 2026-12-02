@@ -269,6 +269,51 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      (strafe 0.036 / 0.067 com CoM +3 cm, quadrado 0.034). Hipótese: confia no twist da odometria (ruído 0.02,
      40 ms) e deixa de usar o yaw do BNO; a ver.
   5. A etapa 1 do D começou às 11:12 (`/draft-nvme/alls/run_d_stage1.sh` → `runs/d_stage1.txt`).
+* Teleop do C v4 (usuário, 2026-12-02 ~11:30, CoM +3 cm, atrito 0.7): "melhorou MUITO" no ir para trás/frente
+  durante o strafe. Direção ao fim de cada comando: < 1° no início (IK 10–22°), depois foi acumulando até −3° a −5°,
+  inclusive parado (−2.4 → −3.0° em ~3 s). Único problema visto: a deriva do giro, que o usuário reconhece vir do
+  sensor.
+
+### Odometria externa para o aluno (2026-12-02, decisão com o usuário)
+* Contexto (usuário): o robô já tem odometria por scan matching com small_gicp. Na Orange Pi roda a 30 Hz, ~30% de
+  CPU (até 70% em movimentos bruscos ou tracking lost). Testado movendo a câmera com o braço; velocidade máxima
+  aguentada é desconhecida. Ideia dele: usar a saída da CNN do D como chute inicial do GICP (evita tracking lost),
+  e talvez LiDAR/RGB depois. Manter a CNN do D de qualquer forma: testar todo mundo, e o D é o caso ponta a ponta
+  para o paper.
+* Minha leitura: o erro que sobra no aluno é informação (deriva do giro), então uma referência externa ataca a raiz.
+  Recomendação de arquitetura no robô: odometria (GICP + IMU + roda, CNN opcional como chute) → pose/velocidade →
+  política; o D fica como ablação ponta a ponta. No strafe a roda escorrega ~50%, então o chute por roda é ruim
+  justamente no caso difícil; a CNN só ajuda se aprender translação (ver etapa 1).
+* Implementado (commit 4a22764): `train_student.py --odom --odom-pose`, o aluno recebe twist + erro de direção +
+  erro de posição (vs a referência do comando, que o robô sabe calcular com a pose) + flag de validade, com taxa
+  (sample and hold), latência, ruído, deriva em passeio aleatório e perda de tracking (zera e marca inválido por
+  0.5–3 s, depois salto do offset). Autoteste em `runs/odom_check.py`.
+* Varredura enfileirada para depois da etapa 1 do D (`/draft-nvme/alls/run_odom_sweep.sh`, tf, 250 iters cada,
+  eval em `runs/eval_odom_sweep.txt`, fim = SWEEPDONE):
+
+  | nome | taxa | latência | ruído pose | deriva | perdas de tracking |
+  |---|---|---|---|---|---|
+  | good | 30 Hz (25 no sim) | 40 ms | 5 mm / 0.005 rad | 0 | 0 |
+  | real | 30 Hz | 60 ms | 5 mm / 0.005 rad | 0.005 /√s | 1 a cada 20 s |
+  | bad | 10 Hz | 100 ms | 2 cm / 0.02 rad | 0.02 /√s | 1 a cada 5 s |
+
+### Etapa 1 do D, treino do codificador (2026-12-02 11:24, inclinação 0°)
+* Dados: 3 inclinações × 20 shards × 32 capturas × 1024 robôs, ~3 000 quadros/s, 16 GB cada, 610 k pares.
+* O treino usa os 20 núcleos da CPU (montagem dos lotes por índice aleatório nos shards mapeados) com a GPU quase
+  parada; ~2 min por época. Usuário: deixar assim, não vamos retreinar muito essa parte.
+* RMSE na validação (desvio do rótulo: vx 0.200, vy 0.083, wz 0.435):
+
+  | época | vx | vy | wz |
+  |---|---|---|---|
+  | 0 | 0.200 | 0.083 | 0.243 |
+  | 4 | 0.147 | 0.082 | 0.158 |
+  | 6 | 0.308 | 0.095 | 0.163 |
+  | 9 | 0.225 | 0.084 | 0.140 |
+
+  wz aprende (−68%). vx oscila e às vezes fica pior que prever a média; vy não aprende nada. Pode ser o pico do
+  OneCycle (lr máximo ~época 6); a ver nas épocas finais. Se não melhorar: translação não observável nesse setup
+  (3.6 cm em 120 ms a 128 px com o ruído do sensor) → intervalo maior, câmera inclinada (10°/20° vêm a seguir),
+  ou resolução maior.
 
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
