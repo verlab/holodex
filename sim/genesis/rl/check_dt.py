@@ -75,12 +75,15 @@ def main():
     ap.add_argument("--dt", type=float, default=0.002)
     ap.add_argument("--n-envs", type=int, default=1024)
     ap.add_argument("--seconds", type=float, default=3.0)
+    ap.add_argument("--com-x", type=float, default=None, help="fix the CoM x offset [m] (teleop uses 0.03)")
     ap.add_argument("--policy", default="", help="teacher checkpoint (deterministic mean action)")
     a = ap.parse_args()
     # rolling friction fixed (randomized globally during training) so runs stay comparable
-    env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3), pos_err_max=1e9), backend=a.backend, seed=0)
+    env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3), pos_err_max=1e9,
+                                   **({} if a.com_x is None else dict(com_shift_x=(a.com_x,) * 2, com_shift_y=(0.0, 0.0)))), backend=a.backend, seed=0)
     act = load_policy(a.policy, env)
-    print(f"dt={a.dt} n={env.n} {a.seconds:.0f}s per scenario ({a.policy or 'IK only'})")
+    print(f"dt={a.dt} n={env.n} {a.seconds:.0f}s per scenario ({a.policy or 'IK only'})"
+          + ("" if a.com_x is None else f", CoM x fixed at {a.com_x:+.3f} m"))
     print(f"{'scenario':10s} {'vx':>6s} {'vy':>6s} {'wz':>6s} | {'|head| mean':>11s} {'max':>6s} "
           f"{'d head/d com_x':>15s} {'d head/d com_y':>15s} {'|v err|':>8s} | pos err {'x':>6s} {'y':>6s} {'|e|':>6s}  fell")
     for name, legs in SCENARIOS.items():

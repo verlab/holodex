@@ -101,6 +101,22 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   Direção continua melhorando (0.010, melhor que o v2 no mesmo indicador de rollout); posição caiu depois de
   100–149 e está voltando. O std sobe devagar (0.34 → 0.37): vigiar, foi o começo da degradação do v2. O rollout
   não decide o melhor checkpoint; a decisão vem do eval completo (quadrado, strafe, CoM fixo) de 150/300/último.
+* 2026-12-02 ~00:45, iters 300–578:
+
+  | iters | recompensa | erro direção | termo posição | termo vel. fina | std |
+  |---|---|---|---|---|---|
+  | 300–349 | 46.3 | 0.0104 | 0.224 | 0.509 | 0.375 |
+  | 350–399 | 44.4 | 0.0110 | 0.174 | 0.438 | 0.401 |
+  | 400–449 | 43.1 | 0.0101 | 0.162 | 0.424 | 0.427 |
+  | 450–499 | 46.6 | 0.0102 | 0.270 | 0.527 | 0.465 |
+  | 500–549 | 47.0 | 0.0104 | 0.289 | 0.493 | 0.508 |
+  | 550–578 | 46.0 | 0.0107 | **0.295** | 0.472 | **0.551** |
+
+  O std sobe sem parar (0.37 → 0.55), como antes da degradação do v2, mas aqui a posição melhora junto (melhor
+  bloco até agora) e a direção fica estável. Decisão: parar no iter 650 e avaliar 150/300/500/650 + v2, com CoM
+  sorteado e com CoM fixo +3 cm (`check_dt.py --com-x 0.03`, igual ao teleop). Automatizado na bb8
+  (`/draft-nvme/alls/after_v3.sh` → `runs/eval_v3.txt`), seguido do primeiro teste do D em CUDA
+  (`runs/d_smoke.txt`).
 
 ## Alunos (DAgger, só veem as últimas 16 obs = 0.32 s)
 
