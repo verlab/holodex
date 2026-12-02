@@ -291,6 +291,21 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   Candidatos se for do aluno: recompensa/rótulo de posição não chega ao aluno (ele não vê pos_err; só a odometria
   dá isso), assimetria esquerda/direita aprendida. Os alunos com odometria (varredura) devem resolver.
 
+### Vídeo professor v4 × aluno C v4 (2026-12-02 19:50, `docs/media/teacher_vs_student.mp4`, Linux nativo)
+* Primeiro render no Fedora com a RX 7600 (backend amdgpu, OpenGL nativo): 6.4 min para os 80 s, contra ~90 min
+  no WSL com llvmpipe. Receita: venv `~/venvs/holodex-genesis` (Python 3.12, torch 2.14.1+rocm7.2, Genesis 1.5.0),
+  `ROCM_PATH=/usr/lib64/rocm`, `runs/rec_full.sh`.
+* |e| acumulado no fim de cada fase (mesma sessão), direção:
+
+  | fase | professor | aluno C |
+  |---|---|---|
+  | 3 quadrados | 6.2 cm, −0.1° | 27.9 cm, +0.4° |
+  | 3 oitos | 8.3 cm, 0.0° | 62.4 cm, +6.2° |
+  | frente/trás ×2 | 14.6 cm, −0.2° | 67.4 cm, +9.4° |
+
+* O professor quase não acumula erro em 80 s (vê a pose privilegiada); o aluno deriva em posição e, nos oitos, em
+  direção. Usuário: o professor ficou muito bom, o foco agora são os alunos.
+
 ### Odometria externa para o aluno (2026-12-02, decisão com o usuário)
 * Contexto (usuário): o robô já tem odometria por scan matching com small_gicp. Na Orange Pi roda a 30 Hz, ~30% de
   CPU (até 70% em movimentos bruscos ou tracking lost). Testado movendo a câmera com o braço; velocidade máxima
@@ -417,6 +432,9 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   * Falta saber quanto disso é a visão: wz vem quase direto do giroscópio. Próximo passo: o mesmo treino com a
     imagem zerada (só prior) como piso; se ficar perto, a CNN não está agregando.
   * O tempo por época caiu de ~2 min para 20–40 s com a correção do gargalo de CPU (GPU livre agora).
+* **Piso só prior (`--blind`, s2d 4 + prior, imagem zerada, 2026-12-02 19:40)**: vx 0.067, vy 0.030, wz 0.104.
+  Com imagem: 0.037 / 0.025 / 0.037. A visão agrega em vx (−45%) e wz (−64%), mas em vy só −17%: o strafe vem quase
+  todo de IMU + rodas. Melhorar vy pela visão continua em aberto (inclinação 10°/20°, resolução maior).
 
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
