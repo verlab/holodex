@@ -3,11 +3,19 @@
 
 All students get the same input, the last H observations (cmd, IMU, wheel speeds, last action, BNO086 yaw),
 so the ablation only changes the architecture:  mlp = A (windowed MLP), gru = B, tf = C (causal Transformer).
+Two more, which add an input:
+  * tf --odom: C + ideal odometry, the true body twist with noise and latency (stand-in for Mid-360 ICP). No camera;
+    the upper bound D is compared against.
+  * tfd = D: C + the depth motion token. Each 50 Hz step's token is proj(proprio) + proj(latest motion token) + an
+    embedding of the frame's age (control steps since capture; one bucket for "no valid pair"). The encoder comes from
+    train_motion.py, frozen for --freeze-enc iters, then fine-tuned with the auxiliary twist NLL kept.
 The student drives (DAgger); the teacher's mean action on the same state is the label. Early on the teacher still
 drives a fraction beta of the steps, annealed to 0.
 
   python sim/genesis/rl/train_student.py --backend cuda --arch tf --teacher runs/teacher2b/model_00200.pt \
       --n-envs 8192 --iters 400 --out runs/student_tf
+  python sim/genesis/rl/train_student.py ... --arch tf --odom --out runs/student_odom
+  python sim/genesis/rl/train_student.py ... --arch tfd --motion runs/motion/last.pt --n-envs 1024 --out runs/student_d
 """
 import argparse
 import csv
@@ -22,18 +30,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from holodex_env import PRIV, EnvCfg, HolodexEnv  # noqa: E402
 from train_teacher import ActorCritic, Normalizer, mlp  # noqa: E402
 
+TOKEN, MAX_AGE = 128, 15        # motion token size (train_motion.TOKEN); age bucket MAX_AGE = no valid depth pair
+
 
 class Student(nn.Module):
     def __init__(self, arch, n_obs, n_act, hist, d=128):
         super().__init__()
-        self.arch, self.norm = arch, Normalizer(n_obs)
+        self.arch, self.n_obs, self.norm = arch, n_obs, Normalizer(n_obs)
         if arch == "mlp":
             self.net = mlp(n_obs * hist, n_act, (512, 256, 128))
         elif arch == "gru":
             self.gru = nn.GRU(n_obs, d, batch_first=True)
             self.head = mlp(d, n_act, (128,))
-        elif arch == "tf":
+        elif arch in ("tf", "tfd"):
             self.inp = nn.Linear(n_obs, d)
+            if arch == "tfd":                               # h carries [obs, token, age] per step
+                self.tok, self.age = nn.Linear(TOKEN, d), nn.Embedding(MAX_AGE + 1, d)
             self.pos = nn.Parameter(torch.zeros(hist, d))
             layer = nn.TransformerEncoderLayer(d, 4, 2 * d, dropout=0.0, batch_first=True, norm_first=True)
             self.tf = nn.TransformerEncoder(layer, 2, enable_nested_tensor=False)
@@ -43,13 +55,16 @@ class Student(nn.Module):
         else:
             raise ValueError(arch)
 
-    def forward(self, h):                                   # h: (B, H, n_obs), oldest first
-        x = self.norm(h)
+    def forward(self, h):                                   # h: (B, H, n_obs [+ TOKEN + 1]), oldest first
+        x = self.norm(h[..., :self.n_obs])
         if self.arch == "mlp":
             return self.net(x.flatten(1))
         if self.arch == "gru":
             return self.head(self.gru(x)[0][:, -1])
-        z = self.tf(self.inp(x) + self.pos, mask=self.mask, is_causal=True)
+        e = self.inp(x) + self.pos
+        if self.arch == "tfd":
+            e = e + self.tok(h[..., self.n_obs:-1]) + self.age(h[..., -1].long())
+        z = self.tf(e, mask=self.mask, is_causal=True)
         return self.head(z[:, -1])
 
 
@@ -59,9 +74,45 @@ def push(hist, obs, done):
     return torch.where(done[:, None, None], obs[:, None].expand_as(hist), new)
 
 
+class Odom:
+    """obs + the true body twist, delayed and noisy: what Mid-360 ICP odometry would give (the bound for D)."""
+
+    def __init__(self, delay, noise):
+        self.delay, self.noise, self.ring = delay, noise, None
+
+    def __call__(self, obs, priv, done):
+        tw = priv[:, PRIV["twist"]]
+        self.ring = tw[:, None].repeat(1, self.delay + 1, 1) if self.ring is None else push(self.ring, tw, done)
+        return torch.cat([obs, self.ring[:, 0] + self.noise * torch.randn_like(tw)], -1)
+
+
+class DepthFeat:
+    """obs + motion token of the newest delivered depth pair + its age (DepthEnv). The token is recomputed only
+    when a new frame is delivered; envs without a valid pair get a zero token and age bucket MAX_AGE."""
+
+    def __init__(self, env, motion, chunk=1024):
+        from train_motion import enc_input
+        self.env, self.motion, self.chunk, self.key, self.enc_input = env, motion, chunk, None, enc_input
+
+    def x(self, cur, prev):
+        return self.enc_input(cur, prev, self.env.dcfg.range[0])
+
+    def __call__(self, obs, priv, done):
+        cur, prev, lab, valid, age = self.env.motion_pair()
+        key = (self.env.n_cap, age - self.env.since_cap)
+        if key != self.key:
+            with torch.no_grad():
+                self.tok = torch.cat([self.motion(self.x(c, p))[0] for c, p in zip(cur.split(self.chunk),
+                                                                                  prev.split(self.chunk))])
+            self.key = key
+        self.last = cur, prev, lab, valid
+        a = torch.where(valid, min(age, MAX_AGE - 1), MAX_AGE).float()
+        return torch.cat([obs, self.tok * valid[:, None], a[:, None]], -1)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arch", choices=["mlp", "gru", "tf"], required=True)
+    ap.add_argument("--arch", choices=["mlp", "gru", "tf", "tfd"], required=True)
     ap.add_argument("--teacher", required=True)
     ap.add_argument("--backend", default="cpu")
     ap.add_argument("--dt", type=float, default=0.005)
@@ -74,30 +125,64 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save-every", type=int, default=50)
-    ap.add_argument("--n-mb", type=int, default=8, help="minibatches per epoch (raise for gru/tf: VRAM)")
+    ap.add_argument("--n-mb", type=int, default=8, help="minibatches per epoch (raise for gru/tf: VRAM; tfd ~32)")
+    ap.add_argument("--odom", action="store_true", help="C + ideal odometry baseline (with --arch tf)")
+    ap.add_argument("--odom-delay", type=int, default=2, help="control steps (2 = 40 ms)")
+    ap.add_argument("--odom-noise", type=float, default=0.02, help="std, m/s and rad/s")
+    ap.add_argument("--motion", default="", help="tfd: stage-1 motion encoder checkpoint (train_motion.py)")
+    ap.add_argument("--freeze-enc", type=int, default=50, help="tfd: encoder frozen for these iters")
+    ap.add_argument("--aux-w", type=float, default=0.1, help="tfd: weight of the auxiliary twist NLL")
+    ap.add_argument("--enc-lr", type=float, default=1e-4)
+    ap.add_argument("--renderer", default="batch", choices=["batch", "raster"])
+    ap.add_argument("--pitch", type=float, nargs=2, default=(0.0, 0.0), help="tfd: camera tilt range, deg down")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    assert (a.arch == "tfd") == bool(a.motion) and not (a.odom and a.arch != "tf"), "tfd needs --motion; --odom is tf"
 
-    env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt), backend=a.backend, seed=a.seed)
-    dev, N, T, H, n_obs = env.dev, env.n, a.steps, a.hist, env.num_obs
+    nodone = torch.zeros(a.n_envs, dtype=torch.bool)
+    motion = dcfg = None
+    if a.arch == "tfd":
+        import math
+        from depth_env import DepthCfg, DepthEnv
+        from train_motion import load_motion, nll
+        motion, mck = load_motion(a.motion, "cpu")
+        dcfg = DepthCfg(res=tuple(mck["res"]), pair_gap=mck["gap"], renderer=a.renderer,
+                        pitch=tuple(math.radians(p) for p in a.pitch))
+        env = DepthEnv(a.n_envs, EnvCfg(dt=a.dt), dcfg, backend=a.backend, seed=a.seed)
+        assert env.every == mck["every"], "capture period differs from the motion encoder's data"
+        motion = motion.to(env.dev)                     # stays in eval(): BatchNorm statistics frozen
+        feat = DepthFeat(env, motion)
+    else:
+        env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt), backend=a.backend, seed=a.seed)
+        feat = Odom(a.odom_delay, a.odom_noise) if a.odom else (lambda obs, priv, done: obs)
+    dev, N, T, H = env.dev, env.n, a.steps, a.hist
+    n_obs = env.num_obs + 3 * a.odom                    # normalized part; tfd appends token + age after it
     tk = torch.load(a.teacher, map_location=dev)
     teacher = ActorCritic(tk["n_in"], tk["n_act"]).to(dev)
     teacher.load_state_dict(tk["model"])
     teacher.eval()
     st = Student(a.arch, n_obs, env.num_actions, H).to(dev)
-    opt = torch.optim.Adam(st.parameters(), lr=a.lr)
+    groups = [dict(params=st.parameters())] + ([dict(params=motion.parameters(), lr=a.enc_lr)] if motion else [])
+    opt = torch.optim.Adam(groups, lr=a.lr)
     print(f"student {a.arch}: {sum(p.numel() for p in st.parameters()):,} params, window {H}")
 
     def save(path, it):
         torch.save(dict(model=st.state_dict(), arch=a.arch, hist=H, n_obs=n_obs, n_act=env.num_actions, iter=it,
-                        teacher=a.teacher, dt=a.dt), path)
+                        teacher=a.teacher, dt=a.dt,
+                        odom=dict(delay=a.odom_delay, noise=a.odom_noise) if a.odom else None,
+                        motion=dict(model=motion.state_dict(), ckpt=a.motion, dcfg=dcfg.__dict__) if motion else None),
+                   path)
 
     obs, priv = env.reset()
     env.step_count[:] = torch.randint(0, env.max_steps, (N,), device=dev)  # desync, as in the teacher run
-    hist = obs[:, None].expand(N, H, n_obs).clone()
+    f = feat(obs, priv, nodone.to(dev))
+    hist = f[:, None].expand(N, H, f.shape[-1]).clone()
     ep_rew = torch.zeros(N, device=dev)
-    buf_h = torch.zeros(T, N, H, n_obs, device=dev)
+    buf_h = torch.zeros(T, N, H, f.shape[-1], device=dev)
     buf_y = torch.zeros(T, N, env.num_actions, device=dev)
+    if motion is not None:   # the delivered pair behind each window's newest token, for the aux loss / fine-tuning
+        buf_p = torch.zeros(T, N, 2, *env.frames.shape[-2:], device=dev, dtype=torch.float16)
+        buf_l, buf_v = torch.zeros(T, N, 3, device=dev), torch.zeros(T, N, dtype=torch.bool, device=dev)
     log_f = open(os.path.join(a.out, "log.csv"), "w", newline="")
     log = csv.writer(log_f)
     log.writerow(["iter", "wall_s", "beta", "loss", "act_gap", "ep_rew", "ep_end_heading_err", "fell"])
@@ -106,6 +191,8 @@ def main():
         t0 = time.time()
         beta = max(0.0, 1.0 - it / a.beta_iters)
         st.eval()
+        if motion is not None and it == a.freeze_enc:
+            print(f"it {it}: motion encoder unfrozen (aux twist loss on)", flush=True)
         ep_stats = torch.zeros(4, device=dev)               # n_done, sum rew, sum |head|, fell
         gap = torch.zeros((), device=dev)
         with torch.no_grad():
@@ -114,6 +201,9 @@ def main():
                 s = st(hist)
                 act = torch.where(torch.rand(N, 1, device=dev) < beta, y, s)
                 buf_h[t], buf_y[t] = hist, y
+                if motion is not None:
+                    cur, prev, buf_l[t], buf_v[t] = feat.last
+                    buf_p[t] = torch.stack([cur, prev], 1)
                 gap += (s - y).abs().mean()
                 head = priv[:, PRIV["heading_err"]][:, 0].abs()
                 obs, priv, rew, done, info = env.step(act)
@@ -121,14 +211,26 @@ def main():
                 df = done.float()
                 ep_stats += torch.stack([df.sum(), (ep_rew * df).sum(), (head * df).sum(), info["fell"].float().sum()])
                 ep_rew.masked_fill_(done, 0.0)
-                hist = push(hist, obs, done)
+                hist = push(hist, feat(obs, priv, done), done)
         # ------------------------------------------------------------ supervised update on this rollout
         st.train()
-        st.norm.update(buf_h.flatten(0, 2))
+        st.norm.update(buf_h[..., :n_obs].flatten(0, 2))
         xh, xy = buf_h.flatten(0, 1), buf_y.flatten(0, 1)
+        tune = motion is not None and it >= a.freeze_enc
+        if tune:
+            xp, xl, xv = buf_p.flatten(0, 1), buf_l.flatten(0, 1), buf_v.flatten(0, 1)
         for _ in range(2):
             for mb in torch.randperm(xh.shape[0], device=dev).chunk(a.n_mb):
-                loss = ((st(xh[mb]) - xy[mb]) ** 2).mean()
+                h = xh[mb]
+                aux = torch.zeros((), device=dev)
+                if tune:   # newest token with grad; older ones in the window stay as rolled out (truncated backprop)
+                    v = xv[mb]
+                    tok, mu, lv = motion(feat.x(xp[mb, 0], xp[mb, 1]))
+                    h = h.clone()
+                    h[:, -1, n_obs:-1] = tok * v[:, None]
+                    if v.any():
+                        aux = nll(mu[v], lv[v], xl[mb][v])
+                loss = ((st(h) - xy[mb]) ** 2).mean() + a.aux_w * aux
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(st.parameters(), 1.0)

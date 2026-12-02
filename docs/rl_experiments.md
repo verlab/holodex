@@ -189,6 +189,27 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
     montagem real.
   * Implementação delegada a um agente (Opus) em 2026-12-02 madrugada; revisar antes do commit.
 
+### Setup do D implementado (2026-12-02, agente Opus, testado só em CPU)
+* `depth_env.py` (DepthEnv): 23 obstáculos fixos (8 caixas, 8 pernas, 4 pessoas, 3 paredes) reposicionados por
+  robô a cada reset; cenas clutter/parede/vazia 80/10/10%; nada a menos de 0.8 m do robô; câmera na montagem do
+  demo.py + inclinação por robô; captura a 16.7 Hz, entrega 1 passo depois; sensor: 0.6–8 m, ruído
+  0.5 mm + 2e-3·d², quantização, pixels perdidos, buracos em descontinuidade (2ª diferença da profundidade
+  inversa, zero em qualquer plano; a 1ª versão apagava o chão).
+* `gen_motion_data.py` (dataset da etapa 1, profundidade limpa em fp16; ruído aplicado no treino, novo a cada
+  época), `train_motion.py` (CNN 5 estágios conv-BN-ReLU stride 2, 862k parâmetros, ~0.1 GMAC a 128×96; entrada
+  profundidade inversa + máscara dos 2 quadros, 120 ms entre eles; NLL gaussiana em vx, vy, wz; erro por eixo, por
+  tipo de cena e por inclinação), `export_motion.py` (ONNX só com Conv/Relu/Flatten/Gemm, INT8 por PTQ),
+  `train_student.py --arch tfd` (D) e `--arch tf --odom` (C + odometria ideal, 40 ms, ruído 0.02).
+* Testes (CPU): obstáculos nunca a menos de 0.8 m em 20 000 sorteios; ruído a 1 m 2.63 mm; corr(inclinação,
+  fração de chão) 0.994; rótulo de velocidade bate com a média real (0.283 m/s a 0.3); smoke de todos os scripts.
+  `test_env.py` continua passando (o env do professor só ganhou ganchos vazios).
+* Não testado: BatchRenderer/gs_madrona em CUDA (primeira coisa a rodar na bb8), vazão de renderização, INT8 num
+  modelo treinado (0.53% de erro do token num modelo sem treino não diz nada).
+* Decisões a revisar: obstáculos sem colisão (o robô atravessa; quadros viram inválidos <0.6 m); todos os robôs
+  capturam no mesmo passo; sombra IR simétrica (no Astra real é de um lado só); pernas finas (1–3 cm) quase somem
+  nos buracos de borda a essa resolução.
+* Risco: strafe a 0.3 m/s em 120 ms = 3.6 cm ≈ 1.5 px a 3 m e 128 px; cenas distantes podem não bastar.
+
 ## Decisões e ideias em aberto
 * Na implantação: com comando zero, zerar o residual da política (os motores de passo seguram o robô). Combinado
   como útil, não implementado.

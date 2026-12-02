@@ -113,17 +113,18 @@ class HolodexEnv:
         self.cfg, self.n = cfg, n_envs
         gs.init(backend=getattr(gs, backend), logging_level="warning", seed=seed)
         rolling = max(cfg.roller_rolling_friction) > 0
-        self.scene = gs.Scene(
+        self.scene = gs.Scene(**{**dict(
             sim_options=gs.options.SimOptions(dt=cfg.dt),
             rigid_options=gs.options.RigidOptions(enable_self_collision=False, batch_links_info=True,
                                                 batch_dofs_info=True, enable_rolling_friction=rolling,
                                                 enable_torsional_friction=rolling),   # rolling requires torsional
             vis_options=gs.options.VisOptions(show_world_frame=False), show_viewer=viewer,
             viewer_options=gs.options.ViewerOptions(camera_pos=(-2.0, -2.5, 1.8), camera_lookat=(-0.6, 0.0, 0.1),
-                                                    refresh_rate=30))
+                                                    refresh_rate=30)), **self._scene_opts()})
         self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.01))
         self.robot = self.scene.add_entity(gs.morphs.MJCF(file=MJCF, pos=(0, 0, Z0)))
         self.cam = self.scene.add_camera(res=camera_res, fov=40, GUI=False, debug=True) if camera_res else None
+        self._add_entities()
         self.scene.build(n_envs=n_envs, env_spacing=env_spacing, n_envs_per_row=1)   # envs in a column along x
         rb, self.dev = self.robot, gs.device
         self.wheel_dofs = [rb.get_joint(j).dofs_idx_local[0] for j in WHEEL_JOINTS]
@@ -154,8 +155,19 @@ class HolodexEnv:
         self.pos_ref = z(2)
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
+        self._post_build()
         self._resample_rolling()
         self.reset_idx(torch.arange(n_envs, device=self.dev))
+
+    # ------------------------------------------------------------------ subclass hooks (depth_env.py); no-ops here
+    def _scene_opts(self):
+        return {}            # overrides of the gs.Scene kwargs (renderer, vis_options)
+
+    def _add_entities(self):
+        pass                 # extra entities / cameras, before scene.build
+
+    def _post_build(self):
+        pass                 # extra state, before the first reset_idx
 
     # ------------------------------------------------------------------ helpers
     def _u(self, rng, *shape):

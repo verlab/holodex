@@ -38,17 +38,23 @@ def load_policy(path, env):
         zero = torch.zeros(env.n, 4, device=env.dev)
         act = lambda obs, priv: zero  # noqa: E731
     elif "arch" in (ck := torch.load(path, map_location=env.dev)):    # distilled student: sees only the obs window
-        from train_student import Student, push
+        from train_student import Odom, Student, push
+        if ck.get("motion"):
+            raise SystemExit("student D needs DepthEnv and its encoder: not wired into check_dt yet")
         st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"]).to(env.dev).eval()
         st.load_state_dict(ck["model"])
         nodone = torch.zeros(env.n, dtype=torch.bool, device=env.dev)
         hist = None
 
         def act(obs, priv):
-            nonlocal hist
-            hist = obs[:, None].repeat(1, ck["hist"], 1) if act.fresh else push(hist, obs, nodone)
+            nonlocal hist, feat
+            if act.fresh:
+                feat = Odom(**ck["odom"]) if ck.get("odom") else (lambda o, p, d: o)   # C + odometry: obs + twist
+            f = feat(obs, priv, nodone)
+            hist = f[:, None].repeat(1, ck["hist"], 1) if act.fresh else push(hist, f, nodone)
             act.fresh = False
             return st(hist)
+        feat = None
     else:
         from train_teacher import ActorCritic
         ac = ActorCritic(ck["n_in"], ck["n_act"]).to(env.dev)

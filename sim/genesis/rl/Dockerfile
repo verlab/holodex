@@ -8,5 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libegl1 
  && cd /usr/lib/x86_64-linux-gnu && ln -s libGL.so.1 libGL.so && ln -s libEGL.so.1 libEGL.so
 # no X server: pyglet (imported by genesis) must use EGL
 ENV PYGLET_HEADLESS=1
+# gs-madrona: Genesis' BatchRenderer (depth for student D). genesis-world 1.5.0 already requires it on Linux x86_64;
+# pinned so a missing wheel fails the build, not the run. onnx/onnxruntime: export_motion.py.
 RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cu128 \
- && pip install --no-cache-dir genesis-world==1.5.0 numpy imageio
+ && pip install --no-cache-dir genesis-world==1.5.0 gs-madrona==0.0.10 numpy imageio onnx onnxruntime
