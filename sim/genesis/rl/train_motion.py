@@ -163,6 +163,7 @@ def main():
     ap.add_argument("--bs", type=int, default=256)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--eval-n", type=int, default=20000)
+    ap.add_argument("--resume", action="store_true", help="continue from OUT/last.pt (model, optimizer, schedule)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     dev = torch.device(a.device)
@@ -175,8 +176,14 @@ def main():
     train = sh.idx[~sh.val]
     steps = max(1, len(train) // a.bs) * a.epochs if not a.iters else a.iters
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps)
-    it = 0
-    for ep in range(a.epochs):
+    it, ep0 = 0, 0
+    path = os.path.join(a.out, "last.pt")
+    if a.resume and os.path.exists(path):
+        ck = torch.load(path, map_location=dev)
+        net.load_state_dict(ck["model"]), opt.load_state_dict(ck["opt"]), sched.load_state_dict(ck["sched"])
+        it, ep0 = ck["it"], ck["epoch"] + 1
+        print(f"resumed {path} after epoch {ck['epoch']} (it {it})", flush=True)
+    for ep in range(ep0, a.epochs):
         net.train()
         for b in train[torch.randperm(len(train))].split(a.bs):
             x, y, *_ = prep(sh, b, dcfg, dev, flip=True)
@@ -195,7 +202,8 @@ def main():
         net.eval()
         res = evaluate(net, sh, dcfg, dev, max_n=a.eval_n)
         print(f"epoch {ep} RMSE vx vy wz: {fmt(res)}", flush=True)
-        torch.save(dict(model=net.state_dict(), res=sh.res, gap=a.gap, every=sh.every, dcfg=sh.s[0]["meta"]["dcfg"],
+        torch.save(dict(model=net.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(), epoch=ep, it=it,
+                        res=sh.res, gap=a.gap, every=sh.every, dcfg=sh.s[0]["meta"]["dcfg"],
                         eval=res), os.path.join(a.out, "last.pt"))
         if it >= steps:
             break
