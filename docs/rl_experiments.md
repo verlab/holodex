@@ -340,6 +340,19 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
 * Varredura de odometria começou às 13:34. Primeiro aluno (good: 25 Hz, 40 ms, sem deriva/perda): loss 0.019–0.022
   e gap 0.11–0.12 (C sem odometria: 0.21 / 0.39; C + só twist: 0.156 / 0.318), erro de direção no fim do episódio
   0.005–0.007, **igual ao professor** (C sem odometria ~0.037). Com pose externa boa, a destilação fecha a lacuna.
+* Por que vy é o pior eixo (discussão com o usuário, que esperava o strafe como o mais fácil): com câmera de
+  profundidade olhando para frente, andar para frente aparece direto no valor de cada pixel (sem casar nada),
+  enquanto o strafe só aparece como deslocamento lateral da imagem: ~1.8 cm em 120 ms (strafe real ~0.15 m/s nos
+  dados, a roda escorrega) ≈ 0.75 px a 3 m e 128 px, e o giro típico desloca ~7 px no mesmo sentido. Separar os
+  dois exige paralaxe; chão plano e parede de frente não mudam com strafe. A 1ª camada com stride 2 ainda joga fora
+  a informação sub-pixel. Usuário: GICP deve ser bem mais preciso que essa CNN (concordo, quando rastreia); NPU
+  rodou YOLOv8n a ~100 Hz em 480p, então dá para subir a resolução.
+* Mudanças (ideias do usuário): `train_motion.py --prior` (a cabeça recebe a média de giro e rodas no intervalo,
+  da janela de obs já gravada: a CNN refina IMU + rodas; o token continua só visão) e `--s2d 4` (tronco tipo
+  XFeat: space-to-depth 4×4 vira 64 canais, como conv one-hot congelada = só Conv para a NPU, no lugar das duas
+  primeiras convs com stride). Checagem em `runs/motion_arch_check.py`. Ablação enfileirada depois da varredura
+  (`/draft-nvme/alls/run_motion_ablate.sh` → `runs/motion_ablate.txt`, fim ABLATEDONE): prior; s2d + prior;
+  s2d + prior + intervalo 240 ms (`--gap 4`). Resolução maior fica para depois de escolher a arquitetura.
 
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a

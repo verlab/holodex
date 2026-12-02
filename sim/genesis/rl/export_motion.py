@@ -62,7 +62,7 @@ def main():
         torch.manual_seed(0)
         fp = evaluate(net, sh, dcfg, "cpu", max_n=a.eval_n)
         torch.manual_seed(0)                            # same sensor noise draw for both
-        q = evaluate(net, sh, dcfg, "cpu", max_n=a.eval_n, fn=lambda x: net.head(qenc(x)).chunk(2, -1)[0])
+        q = evaluate(net, sh, dcfg, "cpu", max_n=a.eval_n, fn=lambda x, p: net.twist(qenc(x), p)[0])
         x = prep(sh, sh.idx[sh.val][:256], dcfg, "cpu")[0]
         with torch.no_grad():
             t, tq = net.enc(x), qenc(x)

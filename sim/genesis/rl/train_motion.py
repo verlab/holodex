@@ -34,14 +34,34 @@ def cbr(i, o, s):
     return [nn.Conv2d(i, o, 3, s, 1, bias=False), nn.BatchNorm2d(o), nn.ReLU(inplace=True)]
 
 
-class MotionEncoder(nn.Module):
-    """(B, 4, H, W) -> (B, TOKEN). NPU part: 5 stride-2 stages, ~0.9 M params, ~0.1 GMAC at 128x96."""
+def space_to_depth(c, k):
+    """XFeat-style lossless downsampling: each k x k block becomes k*k channels (sub-pixel position kept in the
+    channels instead of dropped by a stride). Built as a frozen one-hot strided conv: plain Conv for the NPU."""
+    conv = nn.Conv2d(c, c * k * k, k, k, bias=False)
+    w = torch.zeros(c * k * k, c, k, k)
+    for ci in range(c):
+        for i in range(k):
+            for j in range(k):
+                w[ci * k * k + i * k + j, ci, i, j] = 1.0
+    conv.weight.data.copy_(w)
+    conv.weight.requires_grad_(False)
+    return conv
 
-    def __init__(self, res=(128, 96)):
+
+class MotionEncoder(nn.Module):
+    """(B, 4, H, W) -> (B, TOKEN). NPU part: 5 stride-2 stages, ~0.9 M params, ~0.1 GMAC at 128x96.
+    s2d=k: stem = space-to-depth by k (k=4 replaces the first two stride-2 stages), the rest unchanged."""
+
+    def __init__(self, res=(128, 96), s2d=0):
         super().__init__()
         w, h = res
-        self.conv = nn.Sequential(*cbr(4, 32, 2), *cbr(32, 32, 1), *cbr(32, 64, 2), *cbr(64, 64, 1),
-                                  *cbr(64, 128, 2), *cbr(128, 128, 2), *cbr(128, 128, 2))
+        if s2d:
+            assert s2d == 4, "s2d 4 replaces exactly two stride-2 stages"
+            self.conv = nn.Sequential(space_to_depth(4, 4), *cbr(64, 64, 1), *cbr(64, 64, 1),
+                                      *cbr(64, 128, 2), *cbr(128, 128, 2), *cbr(128, 128, 2))
+        else:
+            self.conv = nn.Sequential(*cbr(4, 32, 2), *cbr(32, 32, 1), *cbr(32, 64, 2), *cbr(64, 64, 1),
+                                      *cbr(64, 128, 2), *cbr(128, 128, 2), *cbr(128, 128, 2))
         n = self.conv(torch.zeros(1, 4, h, w)).numel()      # flatten keeps where things are: motion is spatial
         self.fc = nn.Sequential(nn.Flatten(), nn.Linear(n, 256), nn.ReLU(inplace=True), nn.Linear(256, TOKEN))
 
@@ -49,16 +69,38 @@ class MotionEncoder(nn.Module):
         return self.fc(self.conv(x))
 
 
-class MotionNet(nn.Module):
-    def __init__(self, res=(128, 96)):
-        super().__init__()
-        self.enc = MotionEncoder(res)
-        self.head = nn.Sequential(nn.ReLU(), nn.Linear(TOKEN, 64), nn.ReLU(), nn.Linear(64, 6))
+N_PRIOR = 7   # interval mean of gyro (3) and wheel speeds / 10 (4), from the proprio obs window (CPU side)
 
-    def forward(self, x):
+
+def proprio_prior(obs_win, steps):
+    """(B, T, num_obs) obs window ending at the newest frame -> (B, 7): mean of the last `steps` gyro and wheel
+    speeds, what the IMU and encoders say about the same interval (the CNN then refines it)."""
+    w = obs_win[:, -steps:].float()
+    return torch.cat([w[..., 3:6].mean(1), w[..., 12:16].mean(1) / 10.0], -1)
+
+
+class MotionNet(nn.Module):
+    """prior=True: the twist head also sees the proprio prior (IMU + wheels over the pair interval); the token
+    stays vision-only (the student sees the raw obs anyway)."""
+
+    def __init__(self, res=(128, 96), s2d=0, prior=False):
+        super().__init__()
+        self.enc = MotionEncoder(res, s2d)
+        self.n_prior = N_PRIOR if prior else 0
+        self.head = nn.Sequential(nn.Linear(TOKEN + self.n_prior, 128), nn.ReLU(), nn.Linear(128, 64), nn.ReLU(),
+                                  nn.Linear(64, 6))
+
+    def twist(self, tok, prior=None):
+        if self.n_prior:
+            prior = torch.zeros(len(tok), self.n_prior, device=tok.device) if prior is None else prior
+            tok = torch.cat([tok, prior], -1)
+        mu, logvar = self.head(torch.relu(tok)).chunk(2, -1)
+        return mu, logvar.clamp(-12.0, 4.0)
+
+    def forward(self, x, prior=None):
+        # shortcut: train_student (tfd aux loss) passes no prior -> zeros; wire the obs window in when D uses it
         tok = self.enc(x)
-        mu, logvar = self.head(tok).chunk(2, -1)
-        return tok, mu, logvar.clamp(-12.0, 4.0)
+        return (tok, *self.twist(tok, prior))
 
 
 def enc_input(cur, prev, range_min):
@@ -77,7 +119,7 @@ def nll(mu, logvar, y):
 
 def load_motion(path, device):
     ck = torch.load(path, map_location=device)
-    net = MotionNet(tuple(ck["res"])).to(device)
+    net = MotionNet(tuple(ck["res"]), ck.get("s2d", 0), ck.get("prior", False)).to(device)
     net.load_state_dict(ck["model"])
     return net.eval(), ck
 
@@ -103,7 +145,7 @@ class Shards:
         self.val = self.idx[:, 2] % 8 == 0
 
     def batch(self, rows):
-        cur, prev, lab, scene, pitch = [], [], [], [], []
+        cur, prev, lab, scene, pitch, prior = [], [], [], [], [], []
         for i in rows[:, 0].unique().tolist():
             r = rows[rows[:, 0] == i]
             s, t, n = self.s[i], r[:, 1], r[:, 2]
@@ -112,28 +154,33 @@ class Shards:
             lab.append((s["cum"][t, n] - s["cum"][t - self.gap, n]) / (self.gap * self.every))
             scene.append(s["scene"][t, n])
             pitch.append(s["pitch"][t, n])
-        return [torch.cat(x) for x in (cur, prev, lab, scene, pitch)]
+            prior.append(proprio_prior(s["obs"][t, n], self.gap * self.every))
+        return [torch.cat(x) for x in (cur, prev, lab, scene, pitch, prior)]
 
 
 def prep(sh, rows, dcfg, dev, flip=False):
-    cur, prev, y, scene, pitch = sh.batch(rows)
+    cur, prev, y, scene, pitch, prior = sh.batch(rows)
     cur, prev, y = sensor_model(cur.to(dev).float(), dcfg), sensor_model(prev.to(dev).float(), dcfg), y.to(dev)
+    prior = prior.to(dev)
     if flip:   # mirror left-right: camera on the symmetry plane, so vy and wz flip sign
         f = torch.rand(len(y), device=dev) < 0.5
         cur, prev = torch.where(f[:, None, None], cur.flip(-1), cur), torch.where(f[:, None, None], prev.flip(-1), prev)
         y = torch.where(f[:, None], y * torch.tensor([1.0, -1.0, -1.0], device=dev), y)
-    return enc_input(cur, prev, dcfg.range[0]), y, scene, pitch
+        # prior under the mirror: gyro x, z flip; left/right wheels swap (FL, FR, RL, RR -> FR, FL, RR, RL)
+        pm = torch.cat([prior[:, :3] * torch.tensor([-1.0, 1.0, -1.0], device=dev), prior[:, [4, 3, 6, 5]]], -1)
+        prior = torch.where(f[:, None], pm, prior)
+    return enc_input(cur, prev, dcfg.range[0]), y, scene, pitch, prior
 
 
 @torch.no_grad()
 def evaluate(net, sh, dcfg, dev, bs=512, max_n=20000, fn=None):
     """RMSE per axis on held-out envs, overall / by scene / by tilt. fn: a replacement forward (INT8 check)."""
-    fn = fn or (lambda x: net(x)[1])
+    fn = fn or (lambda x, p: net(x, p)[1])
     rows = sh.idx[sh.val][:max_n]
     err, ys, sc, pt = [], [], [], []
     for b in rows.split(bs):
-        x, y, scene, pitch = prep(sh, b, dcfg, dev)
-        err.append((fn(x) - y).cpu())
+        x, y, scene, pitch, prior = prep(sh, b, dcfg, dev)
+        err.append((fn(x, prior) - y).cpu())
         ys.append(y.cpu()), sc.append(scene), pt.append(pitch)
     err, ys, sc, pt = torch.cat(err), torch.cat(ys), torch.cat(sc), torch.cat(pt)
     rms = lambda e: e.pow(2).mean(0).sqrt().tolist()   # noqa: E731
@@ -163,13 +210,15 @@ def main():
     ap.add_argument("--bs", type=int, default=256)
     ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--eval-n", type=int, default=20000)
+    ap.add_argument("--s2d", type=int, default=0, help="4 = XFeat-like space-to-depth stem")
+    ap.add_argument("--prior", action="store_true", help="twist head also gets the IMU + wheel prior")
     ap.add_argument("--resume", action="store_true", help="continue from OUT/last.pt (model, optimizer, schedule)")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     dev = torch.device(a.device)
     sh = Shards(a.data, a.gap)
     dcfg = DepthCfg(**{k: v for k, v in sh.s[0]["meta"]["dcfg"].items() if k in DepthCfg.__dataclass_fields__})
-    net = MotionNet(sh.res).to(dev)
+    net = MotionNet(sh.res, a.s2d, a.prior).to(dev)
     print(f"motion net: {sum(p.numel() for p in net.enc.parameters()):,} encoder params, res {sh.res}, "
           f"{len(sh.idx):,} pairs ({int(sh.val.sum()):,} val), interval {a.gap * sh.every} control steps")
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -186,8 +235,8 @@ def main():
     for ep in range(ep0, a.epochs):
         net.train()
         for b in train[torch.randperm(len(train))].split(a.bs):
-            x, y, *_ = prep(sh, b, dcfg, dev, flip=True)
-            _, mu, lv = net(x)
+            x, y, _, _, prior = prep(sh, b, dcfg, dev, flip=True)
+            _, mu, lv = net(x, prior)
             loss = nll(mu, lv, y)
             opt.zero_grad()
             loss.backward()
@@ -202,7 +251,7 @@ def main():
         net.eval()
         res = evaluate(net, sh, dcfg, dev, max_n=a.eval_n)
         print(f"epoch {ep} RMSE vx vy wz: {fmt(res)}", flush=True)
-        torch.save(dict(model=net.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(), epoch=ep, it=it,
+        torch.save(dict(model=net.state_dict(), opt=opt.state_dict(), sched=sched.state_dict(), epoch=ep, it=it, s2d=a.s2d, prior=a.prior,
                         res=sh.res, gap=a.gap, every=sh.every, dcfg=sh.s[0]["meta"]["dcfg"],
                         eval=res), os.path.join(a.out, "last.pt"))
         if it >= steps:
