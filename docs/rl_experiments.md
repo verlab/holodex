@@ -86,6 +86,21 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
 
   A atenção: depois do iter ~125 posição e velocidade fina caem enquanto a direção melhora (std estável em 0.34,
   não é a explosão do v2). A ver se é ruído ou troca de objetivo. Candidatos: model_00100/00150.
+* 2026-12-02 00:07, médias por bloco de 50 iters (o rollout mistura comandos sorteados, então é ruidoso):
+
+  | iters | recompensa | erro direção | termo posição | termo vel. fina | std |
+  |---|---|---|---|---|---|
+  | 0–49 | 19.8 | 0.189 | 0.151 | 0.300 | 0.515 |
+  | 50–99 | 41.8 | 0.039 | 0.191 | 0.485 | 0.400 |
+  | 100–149 | 47.8 | 0.014 | **0.284** | **0.553** | 0.350 |
+  | 150–199 | 45.8 | 0.013 | 0.192 | 0.425 | 0.342 |
+  | 200–249 | 44.5 | 0.010 | 0.183 | 0.448 | 0.346 |
+  | 250–299 | 43.8 | 0.011 | 0.157 | 0.439 | 0.356 |
+  | 300–341 | 46.2 | **0.010** | 0.233 | 0.529 | 0.373 |
+
+  Direção continua melhorando (0.010, melhor que o v2 no mesmo indicador de rollout); posição caiu depois de
+  100–149 e está voltando. O std sobe devagar (0.34 → 0.37): vigiar, foi o começo da degradação do v2. O rollout
+  não decide o melhor checkpoint; a decisão vem do eval completo (quadrado, strafe, CoM fixo) de 150/300/último.
 
 ## Alunos (DAgger, só veem as últimas 16 obs = 0.32 s)
 
@@ -121,6 +136,32 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   entre os lados; parado ~1.4° contra ~0.3° do professor. Os dois alunos têm os mesmos defeitos e o usuário
   confirmou que vêm do professor (com o CoM +3 cm do teleop). Na média com CoM sorteado o professor v2 vai bem em
   fwd_turn (0.004), então são vieses de um CoM específico.
+
+## Aluno D (depth), plano (2026-12-02)
+* Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
+  posição reais; o aluno só tem IMU e encoders, e os motores de passo em malha aberta deixam o encoder cego ao
+  escorregamento do rolete. O movimento da cena na câmera de profundidade mostra o deslocamento real, então o D
+  deveria fechar justamente a parte de velocidade/posição (strafe curto, drift) que os outros não fecham.
+* Requisito que muda o ambiente: **o chão plano atual não serve**. A profundidade de um plano liso é a mesma
+  parado ou andando, então não carrega informação de movimento. O D precisa de cena com estrutura: paredes e
+  caixas sorteadas por robô, a distâncias compatíveis com o Orbbec (alcance ~0.6–8 m).
+* Sensor real: Orbbec Astra Pro, depth 640×480 a 30 Hz. Para o aluno: imagem reduzida (ex. 64×48 ou 80×60),
+  ruído que cresce com a distância, buracos (pixels sem leitura), latência, e taxa de ~15–30 Hz contra 50 Hz da
+  propriocepção (repete o último quadro entre leituras).
+* Arquitetura: o aluno C mais um token por quadro: CNN pequena gera um token de profundidade, intercalado com os
+  tokens de propriocepção no Transformer causal. Orçamento do robô: ~15 M parâmetros a ~30 Hz na CPU do Orange Pi
+  (medido pelo usuário).
+* Linha de base obrigatória para a comparação ser honesta: **C + odometria** (velocidade estimada por ICP do
+  Mid-360/small_gicp, que o robô já vai ter), simulada como a velocidade real com ruído e atraso. Se o D não
+  superar isso, a profundidade aprendida não se paga para seguir velocidade (ainda pode servir para navegação).
+* Etapas:
+  1. Benchmark de renderização em lote na bb8: `BatchRenderer` (gs_madrona, só CUDA/Linux; o PC não roda) com
+     1024–8192 robôs a 64×48. Decide quantos robôs o DAgger do D usa; DAgger precisa de bem menos amostras que
+     o PPO, então 512–1024 robôs bastam se for o limite.
+  2. Cena com obstáculos sorteados por robô e o modelo de ruído do sensor.
+  3. Aluno "C + odometria" (barato, sem câmera) e aluno D, ambos a partir do professor v3.
+  4. Avaliação: os cenários atuais, mais o quadrado e o caso fora da distribuição (atrito/CoM além da faixa).
+* Nada disso é necessário para o v3 terminar; a única dependência é o professor final, que gera os rótulos.
 
 ## Decisões e ideias em aberto
 * Na implantação: com comando zero, zerar o residual da política (os motores de passo seguram o robô). Combinado
