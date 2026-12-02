@@ -152,12 +152,14 @@ class HolodexEnv:
         lo, hi = rng
         return lo + (hi - lo) * torch.rand(*shape, device=self.dev, dtype=gs.tc_float)
 
-    def _sample_cmd(self, envs):
-        c, k = self.cfg, len(envs)
+    def _new_cmd(self, k):
+        c = self.cfg
         cmd = torch.stack([self._u((-c.cmd_vx, c.cmd_vx), k), self._u((-c.cmd_vy, c.cmd_vy), k),
                            self._u((-c.cmd_wz, c.cmd_wz), k)], -1)
-        cmd[torch.rand(k, device=self.dev) < c.cmd_zero_prob] = 0.0
-        self.cmd[envs] = cmd
+        return cmd * (torch.rand(k, 1, device=self.dev) >= c.cmd_zero_prob)
+
+    def _sample_cmd(self, envs):
+        self.cmd[envs] = self._new_cmd(len(envs))
 
     def _resample_rolling(self):
         self.rolling = self._u(self.cfg.roller_rolling_friction, 1).item()
@@ -236,8 +238,8 @@ class HolodexEnv:
         time_out = self.step_count >= self.max_steps
         done = fell | time_out
         resample = (self.step_count % self.cmd_steps == 0) & ~done
-        self._sample_cmd(resample.nonzero().flatten())
-        envs = done.nonzero().flatten()
+        self.cmd.copy_(torch.where(resample[:, None], self._new_cmd(self.n), self.cmd))  # masked: no host sync
+        envs = done.nonzero().flatten()                           # the one sync left: Genesis setters need indices
         if len(envs):
             self.reset_idx(envs)
             obs, priv = self.observe()                            # first obs of the new episodes

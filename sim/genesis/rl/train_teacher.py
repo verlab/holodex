@@ -56,7 +56,11 @@ class ActorCritic(nn.Module):
         self.log_std = nn.Parameter(torch.full((n_act,), -0.5))
 
     def dist(self, x):
-        return torch.distributions.Normal(self.actor(self.norm(x)), self.log_std.exp())
+        return torch.distributions.Normal(self.actor(self.norm(x)), self.std())
+
+    def std(self):
+        # actions are clamped to [-1, 1] by the env: a wider std costs nothing, so entropy alone would inflate it
+        return self.log_std.clamp(max=0.0).exp()
 
     def value(self, x):
         return self.critic(self.norm(x))[:, 0]
@@ -75,7 +79,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save-every", type=int, default=50)
     a = ap.parse_args()
-    gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.005, 0.01
+    gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.001, 0.01
 
     os.makedirs(a.out, exist_ok=True)
     env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt), backend=a.backend, seed=a.seed)
@@ -106,7 +110,7 @@ def main():
     t_start = time.time()
     for it in range(it0, a.iters):
         t0 = time.time()
-        done_rew, done_len, done_head, fell = [], [], [], 0
+        ep_stats = torch.zeros(5, device=dev)                  # n_done, sum rew, sum len, sum |head|, fell
         terms_sum = {}
         # ---------------------------------------------------------------- rollout
         with torch.no_grad():
@@ -120,14 +124,15 @@ def main():
                 rew = rew + gamma * v * info["time_out"].float()
                 buf["x"][t], buf["act"][t], buf["mu"][t], buf["logp"][t] = x, act, d.mean, d.log_prob(act).sum(-1)
                 buf["val"][t], buf["rew"][t], buf["done"][t] = v, rew, done.float()
+                # episode stats stay on the GPU (no .item()/bool indexing): every host sync stalls the kernel queue
                 for k, val in info["rew_terms"].items():
-                    terms_sum[k] = terms_sum.get(k, 0.0) + val.mean().item()
+                    terms_sum[k] = terms_sum.get(k, 0.0) + val.mean()
                 ep_rew += rew
                 ep_len += 1
-                if done.any():
-                    done_rew.append(ep_rew[done]), done_len.append(ep_len[done]), done_head.append(head[done])
-                    fell += int(info["fell"].sum())
-                    ep_rew[done], ep_len[done] = 0.0, 0.0
+                df = done.float()
+                ep_stats += torch.stack([df.sum(), (ep_rew * df).sum(), (ep_len * df).sum(), (head * df).sum(),
+                                         info["fell"].float().sum()])
+                ep_rew.masked_fill_(done, 0.0), ep_len.masked_fill_(done, 0.0)
                 x = torch.cat([obs, priv], -1)
             last_v = ac.value(x)
             # GAE
@@ -143,7 +148,7 @@ def main():
         t_roll = time.time() - t0
         # ---------------------------------------------------------------- update
         flat = {k: v.flatten(0, 1) for k, v in buf.items()}
-        old_std = ac.log_std.detach().exp().clone()
+        old_std = ac.std().detach().clone()
         adv_f, ret_f = adv.flatten(), ret.flatten()
         adv_f = (adv_f - adv_f.mean()) / (adv_f.std() + 1e-8)
         M = adv_f.shape[0]
@@ -176,12 +181,11 @@ def main():
         total += T * N
         # ---------------------------------------------------------------- log
         dt_it = time.time() - t0
-        if done_rew:
-            r, l, h = torch.cat(done_rew).mean().item(), torch.cat(done_len).mean().item(), torch.cat(done_head).mean().item()
-        else:
-            r = l = h = float("nan")
-        terms = {k: v / T for k, v in terms_sum.items()}
-        row = [it, total, round(time.time() - t_start), r, l, h, fell, vf.item(), kl, lr, ac.log_std.exp().mean().item(),
+        n_done, s_rew, s_len, s_head, fell = ep_stats.tolist()
+        r, l, h = (s_rew / n_done, s_len / n_done, s_head / n_done) if n_done else (float("nan"),) * 3
+        fell = int(fell)
+        terms = {k: v.item() / T for k, v in terms_sum.items()}
+        row = [it, total, round(time.time() - t_start), r, l, h, fell, vf.item(), kl, lr, ac.std().mean().item(),
                *[terms[k] for k in sorted(terms)]]
         if it == 0 and not a.resume:
             log.writerow(["iter", "steps", "wall_s", "ep_rew", "ep_len", "ep_end_heading_err", "fell", "value_loss",
@@ -191,7 +195,7 @@ def main():
         if it % 10 == 0:
             print(f"it {it:5d} | {total:.3g} steps | {T * N / dt_it:,.0f} st/s (roll {t_roll / dt_it:.0%}) | "
                   f"ep_rew {r:7.3f} len {l:5.0f} |head| {h:.3f} fell {fell} | track_lin {terms['track_lin']:.3f} "
-                  f"heading {terms['heading']:.3f} | std {ac.log_std.exp().mean():.3f} lr {lr:.1e}", flush=True)
+                  f"heading {terms['heading']:.3f} | std {ac.std().mean():.3f} lr {lr:.1e}", flush=True)
         if it % a.save_every == 0:
             save(os.path.join(a.out, f"model_{it:05d}.pt"), it)
         save(os.path.join(a.out, "last.pt"), it)
