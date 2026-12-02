@@ -162,6 +162,23 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   3. Aluno "C + odometria" (barato, sem câmera) e aluno D, ambos a partir do professor v3.
   4. Avaliação: os cenários atuais, mais o quadrado e o caso fora da distribuição (atrito/CoM além da faixa).
 * Nada disso é necessário para o v3 terminar; a única dependência é o professor final, que gera os rótulos.
+* Decisões de 2026-12-02 (com o usuário):
+  * Sensor: só o Orbbec por enquanto. O Mid-360 é de qualidade duvidosa; um aluno Orbbec + LiDAR fica para depois.
+  * Ambiente alvo: interno, com objetos no chão (cadeiras, caixas, pessoas); tarefas diversas, talvez competições.
+    A cena de treino sorteia caixas, pernas finas (cadeira/pessoa), cilindros altos (pessoa) e paredes, e também
+    cenas pobres (só uma parede, chão aberto) para o aluno aprender quando a profundidade não informa.
+  * Como a CNN vê movimento: recebe **dois quadros juntos** (atual e ~100–150 ms antes, como canais), não um
+    token por quadro: comparar pixel a pixel desde a primeira camada preserva o deslocamento de 1–2 px que um
+    token resumido perderia. Saída: token de movimento + previsão (vx, vy, wz) com incerteza, supervisionada pela
+    velocidade real do simulador (perda auxiliar: aprendizado forte, odometria medível isoladamente, e a
+    incerteza ensina a desconfiar da câmera diante de parede lisa).
+  * Duas etapas: (1) CNN sozinha em dataset gerado (robôs com comandos aleatórios, física sorteada); (2) aluno D =
+    aluno C + token de movimento + "idade" do último quadro, DAgger do professor v3, CNN carregada da etapa 1.
+  * Risco principal: strafe é o pior caso para profundidade (só desloca bordas: 3 cm a 2 m ≈ 1 px a 64×48), então
+    resolução (96×72 padrão, testar 64×48–128×96) e intervalo entre quadros são medidos na etapa 1. RGB/IR do
+    Astra veem a textura do chão e resolveriam área aberta: opção futura.
+  * Comparações: C, C + odometria ideal (teto), C + ICP clássico na profundidade, D; D + LiDAR depois.
+  * Implementação delegada a um agente (Opus) em 2026-12-02 madrugada; revisar antes do commit.
 
 ## Decisões e ideias em aberto
 * Na implantação: com comando zero, zerar o residual da política (os motores de passo seguram o robô). Combinado
