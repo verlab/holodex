@@ -144,6 +144,16 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   4. Melhor equilíbrio: it650 (andar girando, parado e diagonal melhores; quadrado 5.1 cm). it150 tem o melhor
      quadrado, mas a pior direção no strafe com CoM fixo (0.044).
 
+### v4 (2026-12-02 04:10, bb8, `runs/teacher4_bb8`, commit ac43713), em treino
+* Mudanças sobre o v3: `action_scale` 5 → 10 rad/s (o residual pode levar a roda a IK + 10, ainda dentro do
+  clip de 25 do firmware e da rampa de aceleração) e peso da direção 0.5 → 1.0. Do zero (a escala da ação mudou).
+  `--action-scale 10 --reward heading=1.0`; a escala fica salva no checkpoint e os carregadores (check_dt,
+  train_student, record_compare) a aplicam no env (checkpoints antigos: 5).
+* Motor (usuário, 2026-12-02): NEMA 23, anda bem mais rápido do que o testado; o risco de perder passo é mais
+  aceleração do que velocidade máxima. A rampa do firmware já limita a aceleração no sim.
+* Plano: parar no patamar, avaliar ~1 a cada 3 checkpoints (CoM sorteado e +3 cm) em `runs/eval_v4.txt`
+  (`/draft-nvme/alls/after_v4.sh`), escolher o melhor, refazer os alunos A/B/C + C com odometria a partir dele.
+
 ## Alunos (DAgger, só veem as últimas 16 obs = 0.32 s)
 
 ### a partir do professor v2 it200 (2026-12-01, bb8, 8192 envs, 400 iters)
@@ -262,6 +272,16 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   de 8 m acima do horizonte), a faixa de baixo é chão a menos de 0.6 m, e o que sobra é quase só chão plano, que
   não muda com o movimento. Uma sala real tem paredes em volta. Correção: sala fechada com tamanho sorteado
   (3–10 m) e mais objetos, para quase todo quadro ter estrutura.
+
+### Salas no D (2026-12-02 04:20, commit 77c9700)
+* 80% dos robôs dentro de uma sala retangular sorteada (lados 3–10 m, independentes, giro aleatório, robô a ≥ 0.8 m
+  das paredes); paredes de 10.5 m, que além dos cantos ficam escondidas atrás da parede que cruza. Por cima disso
+  continua o tipo de cena (clutter/parede/vazia). Pool maior: 12 caixas, 12 pernas, colocados a até 5 m (antes 7).
+* Limite conhecido: sem colisão, o robô sai da sala em episódios longos e vê as paredes por fora.
+* Teste do sorteio (CPU): paredes sempre entre 0.9 e 9.1 m do robô, 80% em sala.
+* O renderizador raster (CPU, docker) não desenha obstáculo nenhum (só o chão), então não serve para checar a
+  cena; o Madrona não sobe com o professor ocupando a GPU (CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES). Checagem visual
+  (`runs/room_dbg2.py` → `runs/room_dbg2.png`, fração válida na metade de cima) roda quando o v4 terminar.
 
 ## Decisões e ideias em aberto
 * Na implantação: com comando zero, zerar o residual da política (os motores de passo seguram o robô). Combinado
