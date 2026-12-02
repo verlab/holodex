@@ -153,6 +153,34 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   aceleração do que velocidade máxima. A rampa do firmware já limita a aceleração no sim.
 * Plano: parar no patamar, avaliar ~1 a cada 3 checkpoints (CoM sorteado e +3 cm) em `runs/eval_v4.txt`
   (`/draft-nvme/alls/after_v4.sh`), escolher o melhor, refazer os alunos A/B/C + C com odometria a partir dele.
+* Treino (médias de 50 iters): mesmo desenho do v3, pico de posição em 100–149 (0.24), queda até ~0.15 em
+  250–299 e volta (0.20 em 300). Direção no fim do episódio bem melhor que no v3: 0.0058 no iter 300 (v3 ~0.010).
+  std estável ~0.29 (v3 subia para 0.55). Parado no iter 650 (~1h40).
+* **Eval v4 (2026-12-02 ~06:00, `runs/eval_v4.txt`)**, CoM sorteado / fixo +3 cm. |e| em cm, |head| em rad:
+
+  | cenário | v2 it200 | v3 it650 | v4 it100 | v4 it250 | **v4 it400** | v4 it550 |
+  |---|---|---|---|---|---|---|
+  | strafe_l vy (de 0.3) | 0.242 | 0.244 | 0.278 | 0.287 | **0.308** / 0.302 | 0.297 |
+  | strafe_l \|e\| | 23.6 / 27.0 | 23.0 / 26.2 | 14.5 / 15.3 | 11.4 / 12.3 | **6.6 / 8.1** | 8.7 / 9.4 |
+  | strafe_r \|e\| | 23.7 | — | 12.3 / 13.9 | 9.3 / 10.8 | **5.9 / 7.3** | 7.9 / 9.2 |
+  | strafe_l \|head\| | 0.016 / 0.019 | 0.022 / 0.031 | 0.016 / 0.008 | 0.008 / 0.005 | **0.008 / 0.008** | 0.008 / 0.009 |
+  | diagonal \|e\| | 18.1 / 19.5 | 15.5 / 16.8 | 13.3 | 11.2 | **8.0 / 7.4** | 8.9 / 8.7 |
+  | spin \|head\| | 0.003 / 0.004 | 0.024 / 0.023 | 0.005 | 0.005 | 0.005 / 0.007 | 0.006 / 0.007 |
+  | fwd_turn_l \|e\| | 8.8 / 9.5 | **1.9 / 2.0** | 6.8 | 8.5 | 7.7 / 7.7 | 6.1 / 5.9 |
+  | fwd_turn_l \|head\| | 0.004 | 0.020 | 0.005 | 0.007 | 0.006 / 0.007 | 0.006 / 0.007 |
+  | forward \|head\| | 0.003 | — | 0.012 | 0.008 | 0.004 / 0.003 | 0.003 / 0.003 |
+  | stand \|e\| | 1.7 / 1.7 | 0.7 / 0.9 | 1.2 | 1.1 | 0.9 / 1.1 | 0.9 / 1.0 |
+  | square \|e\| | 7.3 / 8.4 | 5.1 / 6.0 | 7.6 | 6.6 / 5.6 | 7.5 / 7.8 | 7.8 / 6.9 |
+
+  Conclusões:
+  1. **Strafe resolvido**: 0.308 m/s (era 0.244), erro de posição 23 → 6.6 cm em 3 s. Confirma que o limite era
+     a faixa do residual, não a recompensa. O resto do erro (~6 cm) é parecido com o atraso do "forward"
+     (3.6 cm, rampa de aceleração).
+  2. Direção voltou a nível de v2 ou melhor em tudo (strafe 0.008, giro 0.005), com o peso 1.0.
+  3. Perdeu o ganho do v3 em andar girando (1.9 → 7.7 cm, igual ao v2) e o quadrado não melhorou (7.5 cm).
+  4. Escolhido: **it400** (melhor strafe/diagonal, direção boa). Alunos A/B/C + C com odometria lançados dele
+     (`/draft-nvme/alls/run_students4.sh` → `runs/student4_*`, eval em `runs/eval_students4.txt`, fim = ALLDONE).
+  5. A conferir na bancada: a roda chega a IK + 10 rad/s no strafe (~15 rad/s); o NEMA 23 deve aguentar.
 
 ## Alunos (DAgger, só veem as últimas 16 obs = 0.32 s)
 
@@ -282,6 +310,10 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
 * O renderizador raster (CPU, docker) não desenha obstáculo nenhum (só o chão), então não serve para checar a
   cena; o Madrona não sobe com o professor ocupando a GPU (CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES). Checagem visual
   (`runs/room_dbg2.py` → `runs/room_dbg2.png`, fração válida na metade de cima) roda quando o v4 terminar.
+* Resultado em CUDA (8 robôs, 128×96): metade de cima válida 0% sem sala → 98% em sala vazia, 100% com
+  clutter, 96% no padrão (80% em sala). Imagens com paredes, cantos, caixas e pernas. Pegadinha: os renderizadores
+  só sincronizam as poses dos objetos no `step`; render logo após `reset_idx` mostra a cena antiga (o raster em
+  CPU também desenha obstáculos depois de um step; `test_depth.py` agora checa a sala assim e passa).
 
 ## Decisões e ideias em aberto
 * Na implantação: com comando zero, zerar o residual da política (os motores de passo seguram o robô). Combinado
