@@ -178,6 +178,15 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
     resolução (96×72 padrão, testar 64×48–128×96) e intervalo entre quadros são medidos na etapa 1. RGB/IR do
     Astra veem a textura do chão e resolveriam área aberta: opção futura.
   * Comparações: C, C + odometria ideal (teto), C + ICP clássico na profundidade, D; D + LiDAR depois.
+  * Hardware alvo: Orange Pi 4 Pro primeiro (hardware limitado deixa o paper mais interessante); Jetson
+    provável depois; inferência externa só em último caso. A CNN roda na NPU (~3 TOPS, boa para CNN comum, ruim
+    para atenção) e o Transformer/MLP nos Cortex-A76. Por isso a CNN usa só operações amigáveis à NPU (conv,
+    BN, ReLU, pooling, formas estáticas), exporta sozinha para ONNX e precisa ser checada em INT8: estimar
+    movimento exige precisão de sub-pixel, e a quantização pode custar caro.
+  * Resolução: com a CNN na NPU dá para subir; padrão 128×96, até 160×120 (64×48–96×72 ficam para ablação).
+  * Montagem: o Orbbec olha para frente, horizontal; a inclinação é ajustável no robô. O simulador sorteia/fixa a
+    inclinação (0–20° para baixo) e a etapa 1 compara a precisão da odometria por inclinação, para escolher a
+    montagem real.
   * Implementação delegada a um agente (Opus) em 2026-12-02 madrugada; revisar antes do commit.
 
 ## Decisões e ideias em aberto
