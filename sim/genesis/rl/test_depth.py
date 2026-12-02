@@ -78,20 +78,13 @@ def check_sensor():
 def check_env(backend, n):
     c = DepthCfg(renderer="raster", res=(64, 48), scene_p=(0.0, 0.0, 1.0), room_p=0.0, pitch=(0.0, math.radians(25)))
     env = DepthEnv(n, EnvCfg(dt=0.005), c, backend=backend)
-    d = env.render_depth()
+    d = d0 = env.render_depth()
     assert d.shape == (n, 48, 64)
     # empty floor: tilting down shows more floor (pixels nearer than far)
     floor = (d < c.range[1]).float().mean((1, 2))
     r = torch.corrcoef(torch.stack([floor.cpu(), env.cam_pitch.cpu()]))[0, 1].item()
     assert r > 0.9, r
     print(f"tilt ok: corr(pitch, floor share) = {r:.3f}")
-    # a room fills the upper half that the open floor leaves invalid
-    env.dcfg.room_p = 1.0
-    env.reset_idx(torch.arange(n, device=env.dev))
-    up = (env.render_depth()[:, :24] < c.range[1]).float().mean().item()
-    up0 = (d[:, :24] < c.range[1]).float().mean().item()
-    assert up > up0 + 0.2, (up, up0)          # walls beyond 8 m or above the ray stay invalid
-    print(f"room ok: {up:.2f} of the upper half within range (open floor: {up0:.2f})")
     # a reset moves the obstacles and the robot; the next render must already see that
     env.dcfg.scene_p = (1.0, 0.0, 0.0)
     env.reset_idx(torch.arange(n, device=env.dev))
@@ -119,6 +112,14 @@ def check_env(backend, n):
     env.reset_idx(torch.tensor([0], device=env.dev))
     assert not env.motion_pair()[3][0] and env.motion_pair()[3][1:].all()
     print(f"pairs ok: label vx {lab[:, 0].mean():.3f} m/s at 0.3 cmd, age {age} steps, captures every {env.every}")
+    # a room fills the upper half that the open floor leaves invalid
+    env.dcfg.room_p = 1.0
+    env.reset_idx(torch.arange(n, device=env.dev))
+    env.step(torch.zeros(n, 4, device=env.dev))           # renderers sync entity poses on step, not on reset
+    up = (env.render_depth()[:, :24] < c.range[1]).float().mean().item()
+    up0 = (d0[:, :24] < c.range[1]).float().mean().item()
+    assert up > up0 + 0.2, (up, up0)          # walls beyond 8 m or above the ray stay invalid
+    print(f"room ok: {up:.2f} of the upper half within range (open floor: {up0:.2f})")
 
 
 def main():
