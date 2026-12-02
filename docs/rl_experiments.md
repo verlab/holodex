@@ -311,8 +311,28 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   | nome | taxa | latência | ruído pose | deriva | perdas de tracking |
   |---|---|---|---|---|---|
   | good | 30 Hz (25 no sim) | 40 ms | 5 mm / 0.005 rad | 0 | 0 |
-  | real | 30 Hz | 60 ms | 5 mm / 0.005 rad | 0.005 /√s | 1 a cada 20 s |
+  | real | 25 Hz | 60 ms | 5 mm / 0.005 rad | 0.005 /√s | 1 a cada 20 s |
   | bad | 10 Hz | 100 ms | 2 cm / 0.02 rad | 0.02 /√s | 1 a cada 5 s |
+
+* Resultado (2026-12-02 16:10, `runs/eval_odom_sweep.txt`, dt 2 ms, 3 s por cenário, média dos 9 cenários
+  nominais):
+
+  | aluno | \|head\| média | \|head\| pior | \|v err\| | \|e\| pos |
+  |---|---|---|---|---|
+  | C v4 (só BNO086) | 0.019 | 0.107 | 0.027 | 0.101 |
+  | odom good | **0.005** | **0.029** | 0.013 | **0.059** |
+  | odom real | 0.012 | 0.120 | **0.012** | 0.065 |
+  | odom bad | 0.027 | 0.147 | 0.017 | 0.074 |
+
+  * good: direção 4× melhor que o C e no nível do professor; strafe_l, o pior do C (|e| 0.174, vy 0.269), vai a
+    0.093 com vy 0.294. A assimetria esquerda/direita sumiu.
+  * real: a direção média fica no meio do caminho (as perdas de tracking e a deriva custam), mas a velocidade e a
+    posição já ficam quase iguais às do good. Os picos de 0.12 rad são durante perdas de tracking.
+  * bad: a direção fica pior que a do C (confia numa pose ruim), mas a posição ainda melhora. Ou seja, mesmo
+    odometria ruim ajuda na translação; para a direção, abaixo de ~10 Hz com 2 cm de ruído o BNO sozinho é melhor.
+  * Os |e| que sobram (~0.06–0.08 no diagonal e fwd_turn) são atraso de resposta na direção do comando, não deriva.
+  * Ainda falta o teste longo (vídeo de ~80 s) para ver se a deriva de posição do C some; a eval de 3 s não mostra.
+  * Conclusão: vale integrar o GICP, e a 25 Hz com latência de 60 ms já captura quase todo o ganho.
 
 ### Etapa 1 do D, treino do codificador (2026-12-02 11:24, inclinação 0°)
 * Dados: 3 inclinações × 20 shards × 32 capturas × 1024 robôs, ~3 000 quadros/s, 16 GB cada, 610 k pares.
