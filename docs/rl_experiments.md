@@ -241,6 +241,34 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      instantânea a 50 Hz (Euler); o BNO real integra a ~400 Hz. Corrigir integrando a variação do yaw verdadeiro
      entre passos (não mexi com os alunos treinando, muda as obs).
   4. Reforça o D: só uma referência externa (profundidade/LiDAR) corrige a deriva do giro.
+* **Eval dos alunos v4 (2026-12-02 ~11:10, `runs/eval_students4.txt`)**, 3 s por cenário, CoM sorteado (/ +3 cm).
+  vy em m/s, |e| em cm, |head| em rad:
+
+  | cenário | professor it400 | A mlp | B gru | C tf | C tf + odom |
+  |---|---|---|---|---|---|
+  | strafe_l vy | 0.308 | 0.282 | 0.293 | 0.269 | 0.283 |
+  | strafe_l \|e\| | 6.6 / 8.1 | 15.7 / 17.6 | 16.3 / 14.9 | 17.4 / 18.6 | **12.4 / 13.9** |
+  | strafe_r \|e\| | 5.9 / 7.3 | **11.8** / 13.0 | 14.4 / 15.0 | 13.7 / 17.6 | 13.1 / 14.4 |
+  | strafe_l \|head\| | 0.008 | 0.017 | **0.009** | 0.019 | 0.036 / 0.067 |
+  | diagonal \|e\| | 8.0 / 7.4 | 15.0 / 17.1 | 20.4 / 17.2 | 20.0 / 18.1 | **12.1 / 12.4** |
+  | spin \|head\| | 0.005 | 0.026 | 0.030 | 0.030 | **0.009** |
+  | fwd_turn_l \|head\| | 0.006 | 0.028 | 0.029 | 0.031 | **0.014** |
+  | forward \|head\| | 0.004 | 0.005 | 0.024 | **0.004** | 0.013 |
+  | stand \|e\| | 0.9 | 2.0 | 1.9 | **1.4** | **1.4** |
+  | square \|e\| | 7.5 / 7.8 | 11.8 / 8.2 | 14.2 / 15.9 | 12.1 / 15.4 | 10.1 / 11.0 |
+  | square \|head\| | 0.003 | 0.010 | 0.011 | 0.012 | 0.034 |
+
+  Conclusões:
+  1. Os alunos do v4 fazem strafe bem mais rápido que os do v2 (0.27–0.30 vs 0.225–0.236), mas ainda ~2× o erro de
+     posição do professor (12–17 vs 6.6 cm em 3 s).
+  2. Nenhuma arquitetura domina sem odometria (A, B, C se alternam). A janela de 0.32 s de obs não decide.
+  3. **Giro/andar girando: os três ficam em 0.026–0.031 rad, e isso é o erro de escala do giro** (±2% × 3 rad
+     girados em 3 s ≈ 0.03). C + odometria (que vê o wz verdadeiro) cai para 0.009. Consistente com o piso do
+     sensor medido acima.
+  4. C + odometria: melhor posição em strafe/diagonal e direção no giro, mas **pior direção ao transladar**
+     (strafe 0.036 / 0.067 com CoM +3 cm, quadrado 0.034). Hipótese: confia no twist da odometria (ruído 0.02,
+     40 ms) e deixa de usar o yaw do BNO; a ver.
+  5. A etapa 1 do D começou às 11:12 (`/draft-nvme/alls/run_d_stage1.sh` → `runs/d_stage1.txt`).
 
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
