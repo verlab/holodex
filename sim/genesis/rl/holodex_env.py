@@ -1,0 +1,314 @@
+"""Batched Genesis RL environment: track holonomic velocity commands and hold heading under randomized physics.
+
+Teacher–student setup:
+  * obs        — what the real robot has: command, BNO086 gyro/accel, gravity from the fused quaternion,
+                 wheel velocities from the encoders, last action. Single step; students stack history themselves.
+  * privileged — what only the simulator knows (layout in PRIV): friction per wheel, payload mass, CoM offset,
+                 motor torque per wheel, heading error, true body twist.
+
+Action: residual wheel velocities over the firmware IK, in [-1, 1] x action_scale [rad/s]. Zero action = today's
+robot. The result goes through the firmware limits (velocity clip + acceleration ramp) like the ESP32 does.
+
+What is randomized, and why (failure modes of the real robot, see docs in the PR):
+  * surface / per-wheel friction — sliding grip and rolling resistance of the rollers. Genesis takes
+    max(friction_a, friction_b) per contact, so the floor is set to the minimum (0.01) and the surface is modelled
+    by scaling the rollers' friction.
+  * load-dependent roller rolling friction — CoM offset -> front/rear imbalance -> yaw while strafing.
+  * CoM: battery placement error (+ optional payload).
+  * stepper torque: speed-dependent limit per wheel; past it the wheel lags the command (lost steps).
+  * gyro: bias random walk + scale error (the IMU drift that made the heading PID unreliable).
+
+All tensors live on gs.device, shape (n_envs, ...). Done envs are reset inside step().
+"""
+import math
+import os
+import sys
+from dataclasses import dataclass, field
+
+import genesis as gs
+import genesis.utils.geom as gu
+import torch
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+from demo import K, MAX_DW, MAX_W, MJCF, R, WHEEL_JOINTS, Z0  # noqa: E402  (robot constants from holodex.yaml)
+
+WHEELS = ("fl", "fr", "rl", "rr")
+# privileged vector layout
+PRIV = dict(friction=slice(0, 4), payload_kg=slice(4, 5), com_offset=slice(5, 8), torque=slice(8, 12),
+            heading_err=slice(12, 13), twist=slice(13, 16), rolling=slice(16, 17), pos_err=slice(17, 19))
+
+
+@dataclass
+class EnvCfg:
+    dt: float = 0.002                  # physics step [s]; 0.005 is ~2.4x faster, fidelity not yet checked
+    ctrl_dt: float = 0.02              # policy period [s] (firmware control loop, 50 Hz)
+    episode_s: float = 20.0
+    # commands, resampled every cmd_resample_s; within the motion supervisor limits
+    cmd_vx: float = 0.4
+    cmd_vy: float = 0.3
+    cmd_wz: float = 1.0
+    cmd_resample_s: float = 3.0
+    cmd_zero_prob: float = 0.2         # share of "stand still" commands (v2 at 0.1 crept ~6 mm/s standing)
+    action_scale: float = 5.0          # rad/s per unit of residual action
+    # --- domain randomization, sampled at every reset
+    friction_surface: tuple = (0.3, 1.2)   # multiplies roller sliding AND rolling friction, same for the 4 wheels
+    friction_wheel: tuple = (0.8, 1.2)     # extra per-wheel factor (worn / dirty rollers)
+    # rolling friction is load dependent, so CoM offset -> front/rear imbalance -> yaw while strafing (as on the real
+    # robot). 1e-2: ~4 mm CoM shift gives 0.27 rad yaw per 2 m of strafe, forward unaffected. Uncalibrated, so
+    # randomized; Genesis only has a global setter -> one value for all envs, resampled every rolling_resample_s.
+    roller_rolling_friction: tuple = (2e-3, 1e-2)  # [m] torque = coef x normal force; (0, 0) = off
+    rolling_resample_s: float = 10.0
+    roller_frictionloss: tuple = (1e-4, 1e-4)  # [N m] bearing friction per roller (MJCF default; barely matters)
+    roller_damping: tuple = (2e-4, 2e-4)       # [N m s/rad] per roller (MJCF default)
+    com_shift_x: tuple = (-0.03, 0.03)     # battery placement error [m]
+    com_shift_y: tuple = (-0.02, 0.02)
+    payload_kg: tuple = (0.0, 2.0)         # optional point payload on the top plate
+    payload_x: tuple = (-0.20, 0.20)
+    payload_y: tuple = (-0.10, 0.10)
+    payload_z: tuple = (0.00, 0.12)
+    # NEMA 23 + TB6600: torque at standstill per wheel, falling linearly to torque_at_max_w x that at MAX_W
+    # shortcut: a real stepper that loses sync drops torque abruptly; here it just saturates. Upgrade if the new
+    # (stiffer) wheels show stall cascades.
+    motor_torque: tuple = (2.0, 3.5)       # [N m]
+    torque_at_max_w: float = 0.5
+    # sensor noise (BNO086 values from holodex.yaml; encoder noise is a guess)
+    gyro_noise: float = 0.003
+    gyro_bias: float = 0.0005              # initial bias std [rad/s]
+    gyro_bias_walk: float = 2e-4           # bias random walk [rad/s/sqrt(s)] (drift at rest and moving)
+    gyro_scale: tuple = (0.98, 1.02)
+    accel_noise: float = 0.02
+    wheel_vel_noise: float = 0.05
+    tilt_limit: float = 0.5                # rad; beyond this the episode terminates
+    reward_scales: dict = field(default_factory=lambda: dict(
+        track_lin=1.0, track_lin_fine=0.5, track_ang=0.5, heading=0.5, position=0.5, action_rate=-0.01,
+        action_l2=-0.001))
+    track_sigma_lin: float = 0.02          # (m/s)^2
+    track_sigma_ang: float = 0.1           # (rad/s)^2
+    heading_sigma: float = 0.005           # rad^2 (e^-1 at ~0.07 rad; 0.05 gave no gradient below ~0.02 rad)
+    # v2 tracked heading but let velocity slip: strafe at 0.24 of 0.3 m/s, a few cm/s backwards, creep at rest.
+    # So track the position the command asks for too (pos_ref, integrated like heading_ref), plus a narrow speed term.
+    track_sigma_lin_fine: float = 0.001    # (m/s)^2, e^-1 at ~3 cm/s
+    pos_sigma: float = 0.0025              # m^2, e^-1 at 5 cm
+    pos_err_max: float = 0.25              # [m] pos_ref is dragged along beyond this: a big slip stays recoverable
+
+
+def wrap(a):
+    return torch.remainder(a + math.pi, 2 * math.pi) - math.pi
+
+
+def vel_ang_z(robot):
+    return robot.get_ang()[:, 2]   # world yaw rate; = body z rate on flat ground
+
+
+class HolodexEnv:
+    num_obs = 3 + 3 + 3 + 3 + 4 + 4 + 1  # cmd, gyro, accel, gravity, wheel vel, last action, BNO086 yaw - heading ref
+    num_privileged = 19                # see PRIV
+    num_actions = 4
+
+    def __init__(self, n_envs: int, cfg: EnvCfg = EnvCfg(), backend: str = "cpu", seed: int = 0,
+                 camera_res=None, env_spacing=(0.0, 0.0), viewer=False):
+        """camera_res=(w, h) adds self.cam (debug drawing on) for videos; env_spacing only offsets the rendering;
+        viewer=True opens Genesis' interactive window (teleop.py)."""
+        self.cfg, self.n = cfg, n_envs
+        gs.init(backend=getattr(gs, backend), logging_level="warning", seed=seed)
+        rolling = max(cfg.roller_rolling_friction) > 0
+        self.scene = gs.Scene(**{**dict(
+            sim_options=gs.options.SimOptions(dt=cfg.dt),
+            rigid_options=gs.options.RigidOptions(enable_self_collision=False, batch_links_info=True,
+                                                batch_dofs_info=True, enable_rolling_friction=rolling,
+                                                enable_torsional_friction=rolling),   # rolling requires torsional
+            vis_options=gs.options.VisOptions(show_world_frame=False), show_viewer=viewer,
+            viewer_options=gs.options.ViewerOptions(camera_pos=(-2.0, -2.5, 1.8), camera_lookat=(-0.6, 0.0, 0.1),
+                                                    refresh_rate=30)), **self._scene_opts()})
+        self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.01))
+        self.robot = self.scene.add_entity(gs.morphs.MJCF(file=MJCF, pos=(0, 0, Z0)))
+        self.cam = self.scene.add_camera(res=camera_res, fov=40, GUI=False, debug=True) if camera_res else None
+        self._add_entities()
+        self.scene.build(n_envs=n_envs, env_spacing=env_spacing, n_envs_per_row=1)   # envs in a column along x
+        rb, self.dev = self.robot, gs.device
+        self.wheel_dofs = [rb.get_joint(j).dofs_idx_local[0] for j in WHEEL_JOINTS]
+        rb.set_dofs_kv(torch.full((4,), 4.0), self.wheel_dofs)          # same PD as demo.py / MuJoCo actuators
+        self.base = rb.get_link("base_link")
+        self.roller_links = [[l.idx_local for l in rb.links if l.name.startswith(f"{w}_roller")] for w in WHEELS]
+        assert all(len(r) == 14 for r in self.roller_links), "expected 14 rollers per wheel"
+        self.roller_dofs = [rb.get_joint(f"{w}_roller_{i:02d}_joint").dofs_idx_local[0] for w in WHEELS for i in range(14)]
+        self.roller_geoms = [g.idx for w in self.roller_links for l in w for g in rb.links[l].geoms]
+        self.rolling_steps = max(1, int(cfg.rolling_resample_s / cfg.ctrl_dt))
+        self.rolling, self.global_step = 0.0, 0
+        self.n_sub = max(1, round(cfg.ctrl_dt / cfg.dt))
+        self.max_steps = int(cfg.episode_s / cfg.ctrl_dt)
+        self.cmd_steps = int(cfg.cmd_resample_s / cfg.ctrl_dt)
+
+        self.solver = self.scene.sim.rigid_solver
+        self.base_mass0 = self.solver.get_links_mass([self.base.idx])[0, 0].item()
+        self.base_com0 = self.solver.get_links_COM([self.base.idx])[0, 0].clone()
+        self.qpos0 = rb.get_qpos()[0].clone()
+        # firmware IK as a matrix: wheel_w = IK @ (vx, vy, wz)
+        self.IK = torch.tensor([[1, -1, -K], [1, 1, K], [1, 1, -K], [1, -1, K]], device=self.dev, dtype=gs.tc_float) / R
+
+        z = lambda *s: torch.zeros(n_envs, *s, device=self.dev, dtype=gs.tc_float)  # noqa: E731
+        self.cmd, self.action, self.last_action, self.wheel_target = z(3), z(4), z(4), z(4)
+        self.friction, self.payload_m, self.com_offset, self.torque0 = z(4), z(1), z(3), z(4)
+        self.gyro_b, self.gyro_k = z(3), z(1)
+        self.last_vel, self.acc_w, self.heading_ref, self.yaw_est = z(3), z(3), z(), z()
+        self.pos_ref = z(2)
+        self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
+        self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
+        self._post_build()
+        self._resample_rolling()
+        self.reset_idx(torch.arange(n_envs, device=self.dev))
+
+    # ------------------------------------------------------------------ subclass hooks (depth_env.py); no-ops here
+    def _scene_opts(self):
+        return {}            # overrides of the gs.Scene kwargs (renderer, vis_options)
+
+    def _add_entities(self):
+        pass                 # extra entities / cameras, before scene.build
+
+    def _post_build(self):
+        pass                 # extra state, before the first reset_idx
+
+    # ------------------------------------------------------------------ helpers
+    def _u(self, rng, *shape):
+        lo, hi = rng
+        return lo + (hi - lo) * torch.rand(*shape, device=self.dev, dtype=gs.tc_float)
+
+    def _new_cmd(self, k):
+        c = self.cfg
+        cmd = torch.stack([self._u((-c.cmd_vx, c.cmd_vx), k), self._u((-c.cmd_vy, c.cmd_vy), k),
+                           self._u((-c.cmd_wz, c.cmd_wz), k)], -1)
+        return cmd * (torch.rand(k, 1, device=self.dev) >= c.cmd_zero_prob)
+
+    def _sample_cmd(self, envs):
+        self.cmd[envs] = self._new_cmd(len(envs))
+
+    def _resample_rolling(self):
+        self.rolling = self._u(self.cfg.roller_rolling_friction, 1).item()
+        if self.rolling > 0:
+            self.solver.set_geoms_friction_rolling(self.rolling, self.roller_geoms)
+
+    def yaw(self):
+        w, x, y, z = self.robot.get_quat().T
+        return torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+    # ------------------------------------------------------------------ reset / randomization
+    def reset_idx(self, envs):
+        if len(envs) == 0:
+            return
+        c, k, rb = self.cfg, len(envs), self.robot
+        rb.set_qpos(self.qpos0.repeat(k, 1), envs_idx=envs, zero_velocity=True)
+        # friction: surface factor x per-wheel factor, applied to the 14 rollers of each wheel
+        self.friction[envs] = self._u(c.friction_surface, k, 1) * self._u(c.friction_wheel, k, 4)
+        links = [l for w in self.roller_links for l in w]
+        rb.set_friction_ratio(self.friction[envs].repeat_interleave(14, dim=1), links, envs_idx=envs)
+        rb.set_dofs_frictionloss(self._u(c.roller_frictionloss, k, 56), self.roller_dofs, envs_idx=envs)
+        rb.set_dofs_damping(self._u(c.roller_damping, k, 56), self.roller_dofs, envs_idx=envs)
+        # CoM: battery placement error, plus a point payload -> new base mass and CoM
+        # shortcut: payload inertia ignored; add the parallel-axis term if heavy payloads matter
+        m = self._u(c.payload_kg, k, 1)
+        p = torch.stack([self._u(c.payload_x, k), self._u(c.payload_y, k), self._u(c.payload_z, k)], -1)
+        shift = torch.stack([self._u(c.com_shift_x, k), self._u(c.com_shift_y, k), torch.zeros(k, device=self.dev)], -1)
+        m0 = self.base_mass0
+        com = (m0 * (self.base_com0 + shift) + m * p) / (m0 + m)
+        self.solver.set_links_mass(m0 + m, [self.base.idx], envs_idx=envs)
+        self.solver.set_links_COM(com[:, None, :], [self.base.idx], envs_idx=envs)
+        self.payload_m[envs], self.com_offset[envs] = m, com - self.base_com0
+        self.torque0[envs] = self._u(c.motor_torque, k, 4)
+        self.gyro_b[envs] = c.gyro_bias * torch.randn(k, 3, device=self.dev)
+        self.gyro_k[envs] = self._u(c.gyro_scale, k, 1)
+        for t in (self.wheel_target, self.action, self.last_action, self.last_vel, self.acc_w, self.heading_ref,
+                  self.yaw_est):
+            t[envs] = 0.0                    # heading_ref = yaw_est = 0 = yaw of qpos0
+        self.pos_ref[envs] = self.qpos0[:2]
+        self.step_count[envs] = 0
+        self._sample_cmd(envs)
+
+    def reset(self):
+        self.reset_idx(torch.arange(self.n, device=self.dev))
+        return self.observe()
+
+    # ------------------------------------------------------------------ step
+    def step(self, action: torch.Tensor):
+        c = self.cfg
+        self.last_action[:] = self.action
+        self.action[:] = action.clamp(-1.0, 1.0)
+        goal = (self.cmd @ self.IK.T + c.action_scale * self.action).clamp(-MAX_W, MAX_W)
+        dw = MAX_DW * c.ctrl_dt                                   # firmware acceleration ramp
+        self.wheel_target += (goal - self.wheel_target).clamp(-dw, dw)
+        w_now = self.robot.get_dofs_velocity(self.wheel_dofs).abs().clamp(max=MAX_W)
+        tau = self.torque0 * (1 - (1 - c.torque_at_max_w) * w_now / MAX_W)
+        self.robot.set_dofs_force_range(-tau, tau, self.wheel_dofs)
+        self.robot.control_dofs_velocity(self.wheel_target, self.wheel_dofs)
+        for i in range(self.n_sub):
+            self.scene.step(update_visualizer=i == self.n_sub - 1)   # a viewer only needs the last substep
+        self.step_count += 1
+        vel_w = self.robot.get_vel()
+        self.acc_w = (vel_w - self.last_vel) / c.ctrl_dt          # shortcut: 50 Hz finite difference, BNO086 is 200 Hz
+        self.last_vel = vel_w
+        # position the command asks for: body-frame cmd rotated by the commanded heading
+        ch, sh = torch.cos(self.heading_ref), torch.sin(self.heading_ref)
+        self.pos_ref += torch.stack([ch * self.cmd[:, 0] - sh * self.cmd[:, 1],
+                                     sh * self.cmd[:, 0] + ch * self.cmd[:, 1]], -1) * c.ctrl_dt
+        d = self.pos_ref - self.robot.get_pos()[:, :2]
+        self.pos_ref -= d * (1 - c.pos_err_max / d.norm(dim=-1, keepdim=True).clamp(min=c.pos_err_max))
+        self.heading_ref += self.cmd[:, 2] * c.ctrl_dt            # heading the command asks for
+        self.gyro_b += c.gyro_bias_walk * math.sqrt(c.ctrl_dt) * torch.randn_like(self.gyro_b)
+        # BNO086 game rotation vector yaw (no magnetometer): integrated gyro, so it inherits bias and scale error
+        self.yaw_est += (self.gyro_k[:, 0] * vel_ang_z(self.robot) + self.gyro_b[:, 2]) * c.ctrl_dt
+        self.global_step += 1
+        if self.global_step % self.rolling_steps == 0:
+            self._resample_rolling()
+
+        obs, priv = self.observe()
+        rew, terms = self._reward(priv)
+        grav = obs[:, 9:12]
+        fell = grav[:, :2].norm(dim=-1) > 9.81 * math.sin(c.tilt_limit)
+        time_out = self.step_count >= self.max_steps
+        done = fell | time_out
+        resample = (self.step_count % self.cmd_steps == 0) & ~done
+        self.cmd.copy_(torch.where(resample[:, None], self._new_cmd(self.n), self.cmd))  # masked: no host sync
+        envs = done.nonzero().flatten()                           # the one sync left: Genesis setters need indices
+        if len(envs):
+            self.reset_idx(envs)
+            obs, priv = self.observe()                            # first obs of the new episodes
+        return obs, priv, rew, done, dict(time_out=time_out, fell=fell, rew_terms=terms)
+
+    def observe(self):
+        c = self.cfg
+        q = self.robot.get_quat()
+        v = gu.inv_transform_by_quat(self.robot.get_vel(), q)
+        w = gu.inv_transform_by_quat(self.robot.get_ang(), q)
+        twist = torch.cat([v[:, :2], w[:, 2:3]], -1)
+        accel = gu.inv_transform_by_quat(self.acc_w - self.g_world, q)  # specific force, +9.81 z at rest
+        gravity = gu.inv_transform_by_quat(self.g_world.expand(self.n, 3), q)
+        gyro = self.gyro_k * w + self.gyro_b + c.gyro_noise * torch.randn_like(w)
+        accel = accel + c.accel_noise * torch.randn_like(accel)
+        wheel_vel = self.robot.get_dofs_velocity(self.wheel_dofs)
+        wheel_vel = wheel_vel + c.wheel_vel_noise * torch.randn_like(wheel_vel)
+        yaw = self.yaw()
+        heading_err = wrap(yaw - self.heading_ref)
+        e = self.robot.get_pos()[:, :2] - self.pos_ref                 # position error in the body frame
+        cy, sy = torch.cos(yaw), torch.sin(yaw)
+        pos_err = torch.stack([cy * e[:, 0] + sy * e[:, 1], -sy * e[:, 0] + cy * e[:, 1]], -1)
+        yaw_obs = wrap(self.yaw_est - self.heading_ref)
+        obs = torch.cat([self.cmd, gyro, accel, gravity, wheel_vel, self.action, yaw_obs[:, None]], -1)
+        rolling = torch.full((self.n, 1), self.rolling * 100, device=self.dev)   # x100: O(1) for the network
+        priv = torch.cat([self.friction, self.payload_m, self.com_offset, self.torque0, heading_err[:, None], twist,
+                          rolling, pos_err], -1)
+        return obs, priv
+
+    def _reward(self, priv):
+        c, s = self.cfg, self.cfg.reward_scales
+        twist, h = priv[:, PRIV["twist"]], priv[:, PRIV["heading_err"]][:, 0]
+        terms = dict(
+            track_lin=torch.exp(-((twist[:, :2] - self.cmd[:, :2]) ** 2).sum(-1) / c.track_sigma_lin),
+            track_lin_fine=torch.exp(-((twist[:, :2] - self.cmd[:, :2]) ** 2).sum(-1) / c.track_sigma_lin_fine),
+            position=torch.exp(-(priv[:, PRIV["pos_err"]] ** 2).sum(-1) / c.pos_sigma),
+            track_ang=torch.exp(-(twist[:, 2] - self.cmd[:, 2]) ** 2 / c.track_sigma_ang),
+            heading=torch.exp(-h ** 2 / c.heading_sigma),
+            action_rate=((self.action - self.last_action) ** 2).sum(-1),
+            action_l2=(self.action ** 2).sum(-1),
+        )
+        rew = sum(s[k] * v for k, v in terms.items()) * c.ctrl_dt
+        return rew, terms

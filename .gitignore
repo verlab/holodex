@@ -43,3 +43,6 @@ sim/**/*.csv
 description/holodex_description/build/
 sim/genesis/assets/cache/
 _site/
+
+# RL training runs (checkpoints, logs)
+runs/

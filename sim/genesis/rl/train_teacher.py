@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""PPO teacher for HolodexEnv: the policy sees obs + privileged state (friction, payload, CoM, torque, heading error,
+true twist). Students are distilled from it later (DAgger), see project plan.
+
+Plain torch, no RL library (the ROCm venv can't take rsl_rl's deps safely; this also runs unchanged on Colab).
+
+  python sim/genesis/rl/train_teacher.py --backend amdgpu --dt 0.005 --n-envs 4096 --hours 9 --out runs/teacher
+  python sim/genesis/rl/train_teacher.py ... --resume runs/teacher/last.pt     # continue (e.g. Colab on Drive)
+"""
+import argparse
+import csv
+import os
+import sys
+import time
+
+import torch
+import torch.nn as nn
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from holodex_env import PRIV, EnvCfg, HolodexEnv  # noqa: E402
+
+
+class Normalizer(nn.Module):
+    """Running mean/std of the inputs (saved with the policy, frozen at deploy)."""
+
+    def __init__(self, n):
+        super().__init__()
+        self.register_buffer("mean", torch.zeros(n))
+        self.register_buffer("var", torch.ones(n))
+        self.register_buffer("count", torch.tensor(1e-4))
+
+    def update(self, x):
+        m, v, k = x.mean(0), x.var(0, unbiased=False), x.shape[0]
+        d, tot = m - self.mean, self.count + k
+        self.mean += d * k / tot
+        self.var = (self.var * self.count + v * k + d * d * self.count * k / tot) / tot
+        self.count = tot
+
+    def forward(self, x):
+        return ((x - self.mean) / (self.var.sqrt() + 1e-6)).clamp(-5, 5)
+
+
+def mlp(i, o, hidden=(512, 256, 128)):
+    layers = []
+    for h in hidden:
+        layers += [nn.Linear(i, h), nn.ELU()]
+        i = h
+    return nn.Sequential(*layers, nn.Linear(i, o))
+
+
+class ActorCritic(nn.Module):
+    def __init__(self, n_in, n_act):
+        super().__init__()
+        self.norm = Normalizer(n_in)
+        self.actor, self.critic = mlp(n_in, n_act), mlp(n_in, 1)
+        self.log_std = nn.Parameter(torch.full((n_act,), -0.5))
+
+    def dist(self, x):
+        return torch.distributions.Normal(self.actor(self.norm(x)), self.std())
+
+    def std(self):
+        # actions are clamped to [-1, 1] by the env: a wider std costs nothing, so entropy alone would inflate it
+        return self.log_std.clamp(max=0.0).exp()
+
+    def value(self, x):
+        return self.critic(self.norm(x))[:, 0]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--backend", default="cpu")
+    ap.add_argument("--dt", type=float, default=0.005)
+    ap.add_argument("--n-envs", type=int, default=4096)
+    ap.add_argument("--steps", type=int, default=24, help="rollout length per env")
+    ap.add_argument("--iters", type=int, default=10 ** 9)
+    ap.add_argument("--hours", type=float, default=1e9, help="stop after this wall time")
+    ap.add_argument("--out", default="runs/teacher")
+    ap.add_argument("--resume", default="")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--save-every", type=int, default=50)
+    ap.add_argument("--action-scale", type=float, default=5.0, help="rad/s per unit of residual action (saved in ckpt)")
+    ap.add_argument("--reward", nargs="*", default=[], help="reward scale overrides, e.g. heading=1.0")
+    a = ap.parse_args()
+    gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.001, 0.01
+
+    os.makedirs(a.out, exist_ok=True)
+    cfg = EnvCfg(dt=a.dt, action_scale=a.action_scale)
+    cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
+    print("reward scales", cfg.reward_scales, "action_scale", cfg.action_scale)
+    env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)
+    dev, N, T = env.dev, env.n, a.steps
+    n_in = env.num_obs + env.num_privileged
+    ac = ActorCritic(n_in, env.num_actions).to(dev)
+    opt = torch.optim.Adam(ac.parameters(), lr=1e-3)
+    lr, it0, total = 1e-3, 0, 0
+    if a.resume:
+        ck = torch.load(a.resume, map_location=dev)
+        ac.load_state_dict(ck["model"]), opt.load_state_dict(ck["opt"])
+        lr, it0, total = ck["lr"], ck["iter"] + 1, ck["total_steps"]
+        print(f"resumed {a.resume} at iter {it0}, {total:.3g} steps")
+
+    def save(path, it):
+        torch.save(dict(model=ac.state_dict(), opt=opt.state_dict(), lr=lr, iter=it, total_steps=total,
+                        n_in=n_in, n_act=env.num_actions, dt=a.dt,
+                        action_scale=a.action_scale), path)
+
+    buf = {k: torch.zeros(T, N, *s, device=dev) for k, s in
+           dict(x=(n_in,), act=(env.num_actions,), mu=(env.num_actions,), logp=(), val=(), rew=(), done=()).items()}
+    obs, priv = env.reset()
+    # desync episodes so command switches / resets don't hit all envs at once
+    env.step_count[:] = torch.randint(0, env.max_steps, (N,), device=dev)
+    x = torch.cat([obs, priv], -1)
+    ep_rew, ep_len = torch.zeros(N, device=dev), torch.zeros(N, device=dev)
+    log_f = open(os.path.join(a.out, "log.csv"), "a", newline="")
+    log = csv.writer(log_f)
+    t_start = time.time()
+    for it in range(it0, a.iters):
+        t0 = time.time()
+        ep_stats = torch.zeros(5, device=dev)                  # n_done, sum rew, sum len, sum |head|, fell
+        terms_sum = {}
+        # ---------------------------------------------------------------- rollout
+        with torch.no_grad():
+            for t in range(T):
+                d = ac.dist(x)
+                act = d.sample()
+                v = ac.value(x)
+                head = x[:, env.num_obs + PRIV["heading_err"].start].abs()  # before step (pre-reset)
+                obs, priv, rew, done, info = env.step(act)
+                # time-out is not a real terminal: bootstrap with the current value
+                rew = rew + gamma * v * info["time_out"].float()
+                buf["x"][t], buf["act"][t], buf["mu"][t], buf["logp"][t] = x, act, d.mean, d.log_prob(act).sum(-1)
+                buf["val"][t], buf["rew"][t], buf["done"][t] = v, rew, done.float()
+                # episode stats stay on the GPU (no .item()/bool indexing): every host sync stalls the kernel queue
+                for k, val in info["rew_terms"].items():
+                    terms_sum[k] = terms_sum.get(k, 0.0) + val.mean()
+                ep_rew += rew
+                ep_len += 1
+                df = done.float()
+                ep_stats += torch.stack([df.sum(), (ep_rew * df).sum(), (ep_len * df).sum(), (head * df).sum(),
+                                         info["fell"].float().sum()])
+                ep_rew.masked_fill_(done, 0.0), ep_len.masked_fill_(done, 0.0)
+                x = torch.cat([obs, priv], -1)
+            last_v = ac.value(x)
+            # GAE
+            adv = torch.zeros_like(buf["rew"])
+            gae = torch.zeros(N, device=dev)
+            for t in reversed(range(T)):
+                nv = last_v if t == T - 1 else buf["val"][t + 1]
+                nd = 1.0 - buf["done"][t]
+                delta = buf["rew"][t] + gamma * nv * nd - buf["val"][t]
+                gae = delta + gamma * lam * nd * gae
+                adv[t] = gae
+            ret = adv + buf["val"]
+        t_roll = time.time() - t0
+        # ---------------------------------------------------------------- update
+        flat = {k: v.flatten(0, 1) for k, v in buf.items()}
+        old_std = ac.std().detach().clone()
+        adv_f, ret_f = adv.flatten(), ret.flatten()
+        adv_f = (adv_f - adv_f.mean()) / (adv_f.std() + 1e-8)
+        M = adv_f.shape[0]
+        for _ in range(epochs):
+            perm = torch.randperm(M, device=dev)
+            for mb in perm.chunk(n_mb):
+                d = ac.dist(flat["x"][mb])
+                logp = d.log_prob(flat["act"][mb]).sum(-1)
+                ratio = (logp - flat["logp"][mb]).exp()
+                a_mb = adv_f[mb]
+                pg = -torch.min(ratio * a_mb, ratio.clamp(1 - clip, 1 + clip) * a_mb).mean()
+                v = ac.value(flat["x"][mb])
+                v_old = flat["val"][mb]
+                v_clip = v_old + (v - v_old).clamp(-clip, clip)
+                vf = torch.max((v - ret_f[mb]) ** 2, (v_clip - ret_f[mb]) ** 2).mean()
+                ent = d.entropy().sum(-1).mean()
+                loss = pg + 1.0 * vf - ent_coef * ent
+                opt.zero_grad()
+                loss.backward()
+                nn.utils.clip_grad_norm_(ac.parameters(), 1.0)
+                opt.step()
+                with torch.no_grad():                      # adaptive lr on the KL (as rsl_rl)
+                    old = torch.distributions.Normal(flat["mu"][mb], old_std)
+                    kl = torch.distributions.kl_divergence(old, d).sum(-1).mean().item()
+                    lr = max(1e-5, lr / 1.5) if kl > 2 * kl_target else min(1e-2, lr * 1.5) if kl < kl_target / 2 else lr
+                    for g in opt.param_groups:
+                        g["lr"] = lr
+        with torch.no_grad():                              # after the update: stored log-probs must match the norm used
+            ac.norm.update(flat["x"])
+        total += T * N
+        # ---------------------------------------------------------------- log
+        dt_it = time.time() - t0
+        n_done, s_rew, s_len, s_head, fell = ep_stats.tolist()
+        r, l, h = (s_rew / n_done, s_len / n_done, s_head / n_done) if n_done else (float("nan"),) * 3
+        fell = int(fell)
+        terms = {k: v.item() / T for k, v in terms_sum.items()}
+        row = [it, total, round(time.time() - t_start), r, l, h, fell, vf.item(), kl, lr, ac.std().mean().item(),
+               *[terms[k] for k in sorted(terms)]]
+        if it == 0 and not a.resume:
+            log.writerow(["iter", "steps", "wall_s", "ep_rew", "ep_len", "ep_end_heading_err", "fell", "value_loss",
+                          "kl", "lr", "action_std", *sorted(terms)])
+        log.writerow(row)
+        log_f.flush()
+        if it % 10 == 0:
+            print(f"it {it:5d} | {total:.3g} steps | {T * N / dt_it:,.0f} st/s (roll {t_roll / dt_it:.0%}) | "
+                  f"ep_rew {r:7.3f} len {l:5.0f} |head| {h:.3f} fell {fell} | track_lin {terms['track_lin']:.3f} "
+                  f"heading {terms['heading']:.3f} | std {ac.std().mean():.3f} lr {lr:.1e}", flush=True)
+        if it % a.save_every == 0:
+            save(os.path.join(a.out, f"model_{it:05d}.pt"), it)
+        save(os.path.join(a.out, "last.pt"), it)
+        if time.time() - t_start > a.hours * 3600:
+            print(f"time budget reached at iter {it}")
+            break
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,494 @@
+# Diário de experimentos de RL (HoloDex, Genesis)
+
+Registro de cada treino, avaliação e observação, com os números e as conclusões tiradas deles.
+Código em `sim/genesis/rl/`; checkpoints e logs ficam em `runs/` (gitignored, cópias no PC e na bb8).
+Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mudaram ficam riscadas ou com nota.
+
+## Como medir
+
+* `check_dt.py --dt 0.002 [--policy ckpt]`: 1024 robôs com física sorteada (atrito, CoM, carga, torque; atrito de
+  rolamento fixo em 5e-3), comandos fixos por cenário, avaliação a 2 ms (o treino usa 5 ms).
+  Colunas: velocidade alcançada no último 1 s, |erro de direção| (rad) no fim, inclinação do erro de direção vs CoM
+  (rad/m, quanto o CoM ainda influencia), |erro de velocidade|, erro de posição em relação ao ponto onde o comando
+  leva (x frente, y esquerda, referencial do robô; média com sinal mostra viés comum, |e| a dispersão).
+* Cenários (desde 2026-12-02): forward, strafe_l, strafe_r, diagonal, spin, fwd_turn_l/r (0.3 m/s + 1 rad/s),
+  stand, square (4 lados de 0.6 m: esquerda, frente, direita, trás, 2 s cada; |e| = erro de fechamento).
+* `teleop.py`: os dois robôs (IK do firmware e política) lado a lado com o mesmo comando do teclado, CoM +3 cm,
+  atrito 0.7. Física fixa: mostra vieses que a média sobre física sorteada dilui.
+* Referência IK (= robô atual, ação residual zero), 2 ms, física sorteada:
+
+  | cenário | v alcançada | \|head\| | slope CoM_x |
+  |---|---|---|---|
+  | forward | vx 0.285 | 0.006 | 0.01 |
+  | strafe | vy 0.146 de 0.3 | 0.184 | 9.04 |
+  | diagonal | 0.210 / 0.098 | 0.068 | 3.92 |
+  | spin | wz 0.976 | 0.231 | -0.19 |
+
+  O IK perde metade da velocidade lateral e gira até 0.42 rad no strafe; a direção do erro segue o CoM
+  (corr +0.87): é a falha do robô real que o simulador precisa reproduzir.
+
+## Professor (PPO, vê obs + estado privilegiado)
+
+### v1 (2026-11-30, RX 7600, 8 h, 905 iters, 8.9e7 passos)
+* Recompensa de direção exp(-h²/0.05): sem gradiente abaixo de ~0.02 rad. Melhor erro de direção no fim do
+  episódio 0.0164 (iter 333), depois subiu para 0.028.
+* Eval: strafe |head| 0.184 → 0.042, vy 0.146 → 0.243, slope 9.0 → 1.9; spin 0.231 → 0.050.
+
+### v2 (2026-12-01, bb8, `runs/teacher2b_bb8`, melhor = model_00200)
+* Mudanças: heading_sigma 0.05 → 0.005; atrito de rolamento sorteado; episódios dessincronizados; yaw do BNO086
+  (com viés/deriva) na obs.
+* Primeira tentativa: action_std explodiu (0.57 → 2.1) e a recompensa caiu depois do iter ~130. Causa: o env corta
+  a ação em [-1, 1], então o bônus de entropia infla o std de graça. Correção: std ≤ 1, ent_coef 0.005 → 0.001.
+* Platô iters 150–250 (recompensa 38.2, erro de direção 0.0059); piora depois. Parado no iter 506.
+* Eval it200 (2 ms): strafe |head| 0.015, slope 0.66; diagonal 0.009; spin 0.003 (it500: 0.012); ninguém caiu.
+* Eval completo com os cenários novos (2026-12-02, `runs/eval_v2_square.txt`):
+
+  | cenário | v alcançada | \|head\| | \|v err\| | pos x | pos y | \|e\| |
+  |---|---|---|---|---|---|---|
+  | forward | vx 0.302 | 0.003 | 0.008 | -3.6 cm | +0.3 | 4.1 cm |
+  | strafe_l | vy 0.242, vx -0.008 | 0.016 | 0.062 | -2.1 | **-23.0** | 23.6 |
+  | strafe_r | vy -0.242, vx +0.009 | 0.016 | 0.062 | +2.4 | **+23.2** | 23.7 |
+  | diagonal | 0.234 / 0.220 | 0.008 | 0.038 | -9.9 | -14.4 | 18.0 |
+  | spin | wz 1.001 | 0.003 | 0.010 | 0.0 | -0.3 | 2.0 |
+  | fwd_turn_l | 0.302, wz 1.002 | 0.004 | 0.011 | +8.2 | +2.8 | 8.8 |
+  | fwd_turn_r | 0.299, wz -1.002 | 0.003 | 0.013 | +7.8 | -3.2 | 8.7 |
+  | stand | 0 | 0.005 | 0.006 | +0.3 | -0.2 | 1.6 |
+  | square | | 0.004 | | **+6.5** | -1.5 | **7.3** |
+
+  Conclusões:
+  1. A direção está resolvida; a **velocidade lateral não**: strafe a 0.242 de 0.3 m/s (−20%), 23 cm curto em 3 s,
+     simétrico. Para frente faz 0.30. É a "inconsistência de velocidade entre direções" sentida no teleop.
+  2. O quadrado não fecha: 7.3 cm, quase todo em x. Os dois lados laterais curtos se cancelam em y; sobra o
+     componente frente/trás de cada strafe, que inverte com o lado (strafe_l vai para trás, strafe_r para frente),
+     ou seja, depende do CoM.
+  3. Causa: a recompensa de velocidade exp(-e²/0.02) é plana perto de zero (3 cm/s de erro custam ~4%) e nada
+     cobra posição. A política aprendeu a segurar a direção (cobrada com força) e deixou a velocidade escorregar.
+* Teleop (usuário, CoM +3 cm, 2026-12-01): drift parado **sempre para trás**, e strafe puro com componente para
+  trás mantendo a direção certa. Na média com CoM sorteado (stand: 1.6 cm) isso some, então é um viés por CoM,
+  aprendido pelo professor (os alunos copiaram o mesmo sentido), não limite de sensor.
+* Vídeo IK vs v2 (CoM +3 cm, 7 s strafe + 3 s frente): erro de direção final IK +24.4°, professor −0.1°
+  (`docs/media/teacher_vs_ik.mp4`).
+
+### v3 (2026-12-01 23:25, bb8, `runs/teacher3_bb8`, commit 858f115), em treino
+* Mudanças: posição de referência integrada do comando (girada pela direção de referência), erro de posição no
+  referencial do robô no estado privilegiado (arrastada além de 25 cm para um escorregão grande continuar
+  recuperável); recompensa de posição exp(-|e|²/0.0025) (e⁻¹ a 5 cm), termo de velocidade estreito
+  exp(-e²/0.001) (e⁻¹ a 3 cm/s); comandos "parado" 10% → 20%.
+* Progresso (média do rollout):
+
+  | iter | recompensa | erro direção fim ep. | termo posição | termo vel. fina |
+  |---|---|---|---|---|
+  | 50 | 37.0 | 0.091 | 0.13 | 0.34 |
+  | 100 | 46.2 | 0.014 | 0.24 | 0.54 |
+  | 125 | 48.3 | 0.014 | 0.31 | 0.56 |
+  | 150 | 48.3 | 0.014 | 0.24 | 0.43 |
+  | 207 | 43.6 | 0.011 | 0.15 | 0.39 |
+
+  A atenção: depois do iter ~125 posição e velocidade fina caem enquanto a direção melhora (std estável em 0.34,
+  não é a explosão do v2). A ver se é ruído ou troca de objetivo. Candidatos: model_00100/00150.
+* 2026-12-02 00:07, médias por bloco de 50 iters (o rollout mistura comandos sorteados, então é ruidoso):
+
+  | iters | recompensa | erro direção | termo posição | termo vel. fina | std |
+  |---|---|---|---|---|---|
+  | 0–49 | 19.8 | 0.189 | 0.151 | 0.300 | 0.515 |
+  | 50–99 | 41.8 | 0.039 | 0.191 | 0.485 | 0.400 |
+  | 100–149 | 47.8 | 0.014 | **0.284** | **0.553** | 0.350 |
+  | 150–199 | 45.8 | 0.013 | 0.192 | 0.425 | 0.342 |
+  | 200–249 | 44.5 | 0.010 | 0.183 | 0.448 | 0.346 |
+  | 250–299 | 43.8 | 0.011 | 0.157 | 0.439 | 0.356 |
+  | 300–341 | 46.2 | **0.010** | 0.233 | 0.529 | 0.373 |
+
+  Direção continua melhorando (0.010, melhor que o v2 no mesmo indicador de rollout); posição caiu depois de
+  100–149 e está voltando. O std sobe devagar (0.34 → 0.37): vigiar, foi o começo da degradação do v2. O rollout
+  não decide o melhor checkpoint; a decisão vem do eval completo (quadrado, strafe, CoM fixo) de 150/300/último.
+* 2026-12-02 ~00:45, iters 300–578:
+
+  | iters | recompensa | erro direção | termo posição | termo vel. fina | std |
+  |---|---|---|---|---|---|
+  | 300–349 | 46.3 | 0.0104 | 0.224 | 0.509 | 0.375 |
+  | 350–399 | 44.4 | 0.0110 | 0.174 | 0.438 | 0.401 |
+  | 400–449 | 43.1 | 0.0101 | 0.162 | 0.424 | 0.427 |
+  | 450–499 | 46.6 | 0.0102 | 0.270 | 0.527 | 0.465 |
+  | 500–549 | 47.0 | 0.0104 | 0.289 | 0.493 | 0.508 |
+  | 550–578 | 46.0 | 0.0107 | **0.295** | 0.472 | **0.551** |
+
+  O std sobe sem parar (0.37 → 0.55), como antes da degradação do v2, mas aqui a posição melhora junto (melhor
+  bloco até agora) e a direção fica estável. Decisão: parar no iter 650 e avaliar 150/300/500/650 + v2, com CoM
+  sorteado e com CoM fixo +3 cm (`check_dt.py --com-x 0.03`, igual ao teleop). Automatizado na bb8
+  (`/draft-nvme/alls/after_v3.sh` → `runs/eval_v3.txt`), seguido do primeiro teste do D em CUDA
+  (`runs/d_smoke.txt`).
+
+* **Eval v3 (2026-12-02 01:30, `runs/eval_v3.txt`)**, parado no iter 650. Erro de posição |e| (cm) e
+  |direção| (rad), CoM sorteado / CoM fixo +3 cm:
+
+  | cenário | v2 it200 | v3 it150 | v3 it300 | v3 it500 | v3 it650 |
+  |---|---|---|---|---|---|
+  | strafe_l \|e\| | 23.6 / 27.0 | 24.0 / 27.0 | 23.6 / 26.8 | 22.8 / 26.3 | 23.0 / 26.2 |
+  | strafe_l \|head\| | 0.016 / 0.019 | 0.029 / 0.044 | 0.022 / 0.018 | 0.027 / 0.024 | 0.022 / 0.031 |
+  | diagonal \|e\| | 18.1 / 19.5 | 18.4 / 19.9 | 16.6 / 17.5 | 16.2 / 16.4 | **15.5** / 16.8 |
+  | spin \|head\| | **0.003** / 0.004 | 0.024 / 0.020 | 0.035 / 0.033 | 0.032 / 0.031 | 0.024 / 0.023 |
+  | fwd_turn_l \|e\| | 8.8 / 9.5 | 2.5 / 2.5 | 4.3 / 4.7 | 2.9 / 2.6 | **1.9** / 2.0 |
+  | fwd_turn_l \|head\| | **0.004** / 0.005 | 0.023 / 0.020 | 0.025 / 0.023 | 0.032 / 0.032 | 0.020 / 0.020 |
+  | stand \|e\| | 1.7 / 1.7 | 1.0 / 1.0 | 1.0 / 1.1 | 0.8 / 0.9 | **0.7** / 0.9 |
+  | square \|e\| | 7.3 / 8.4 | **3.5 / 3.2** | 4.8 / 6.4 | 6.7 / 8.4 | 5.1 / 6.0 |
+
+  Conclusões:
+  1. A posição melhorou onde o robô consegue obedecer: andar girando 8.8 → 1.9 cm, parado 1.7 → 0.7 cm,
+     quadrado 7.3 → 3.5–5.1 cm.
+  2. **O strafe não mudou (0.242–0.244 m/s em todos)**, e o motivo é de atuação, não de recompensa: medido no
+     strafe, 59% (v2) e 65% (v3) das ações estão no limite |a| > 0.98, e a roda chega no teto IK + residual =
+     4.8 + 5 = 9.8 rad/s. Para frente, só 8–21% saturam. Com ~49% de eficiência no strafe (IK puro faz 0.146 de
+     0.3), 0.3 m/s pede ~10 rad/s: o `action_scale` de 5 rad/s não deixa.
+  3. A direção piorou em troca: giro 0.003 → 0.024 rad, andar girando 0.004 → 0.020, strafe 0.016 → 0.022. A
+     recompensa de posição disputa com a de direção.
+  4. Melhor equilíbrio: it650 (andar girando, parado e diagonal melhores; quadrado 5.1 cm). it150 tem o melhor
+     quadrado, mas a pior direção no strafe com CoM fixo (0.044).
+
+### v4 (2026-12-02 04:10, bb8, `runs/teacher4_bb8`, commit ac43713), em treino
+* Mudanças sobre o v3: `action_scale` 5 → 10 rad/s (o residual pode levar a roda a IK + 10, ainda dentro do
+  clip de 25 do firmware e da rampa de aceleração) e peso da direção 0.5 → 1.0. Do zero (a escala da ação mudou).
+  `--action-scale 10 --reward heading=1.0`; a escala fica salva no checkpoint e os carregadores (check_dt,
+  train_student, record_compare) a aplicam no env (checkpoints antigos: 5).
+* Motor (usuário, 2026-12-02): NEMA 23, anda bem mais rápido do que o testado; o risco de perder passo é mais
+  aceleração do que velocidade máxima. A rampa do firmware já limita a aceleração no sim.
+* Plano: parar no patamar, avaliar ~1 a cada 3 checkpoints (CoM sorteado e +3 cm) em `runs/eval_v4.txt`
+  (`/draft-nvme/alls/after_v4.sh`), escolher o melhor, refazer os alunos A/B/C + C com odometria a partir dele.
+* Treino (médias de 50 iters): mesmo desenho do v3, pico de posição em 100–149 (0.24), queda até ~0.15 em
+  250–299 e volta (0.20 em 300). Direção no fim do episódio bem melhor que no v3: 0.0058 no iter 300 (v3 ~0.010).
+  std estável ~0.29 (v3 subia para 0.55). Parado no iter 650 (~1h40).
+* **Eval v4 (2026-12-02 ~06:00, `runs/eval_v4.txt`)**, CoM sorteado / fixo +3 cm. |e| em cm, |head| em rad:
+
+  | cenário | v2 it200 | v3 it650 | v4 it100 | v4 it250 | **v4 it400** | v4 it550 |
+  |---|---|---|---|---|---|---|
+  | strafe_l vy (de 0.3) | 0.242 | 0.244 | 0.278 | 0.287 | **0.308** / 0.302 | 0.297 |
+  | strafe_l \|e\| | 23.6 / 27.0 | 23.0 / 26.2 | 14.5 / 15.3 | 11.4 / 12.3 | **6.6 / 8.1** | 8.7 / 9.4 |
+  | strafe_r \|e\| | 23.7 | — | 12.3 / 13.9 | 9.3 / 10.8 | **5.9 / 7.3** | 7.9 / 9.2 |
+  | strafe_l \|head\| | 0.016 / 0.019 | 0.022 / 0.031 | 0.016 / 0.008 | 0.008 / 0.005 | **0.008 / 0.008** | 0.008 / 0.009 |
+  | diagonal \|e\| | 18.1 / 19.5 | 15.5 / 16.8 | 13.3 | 11.2 | **8.0 / 7.4** | 8.9 / 8.7 |
+  | spin \|head\| | 0.003 / 0.004 | 0.024 / 0.023 | 0.005 | 0.005 | 0.005 / 0.007 | 0.006 / 0.007 |
+  | fwd_turn_l \|e\| | 8.8 / 9.5 | **1.9 / 2.0** | 6.8 | 8.5 | 7.7 / 7.7 | 6.1 / 5.9 |
+  | fwd_turn_l \|head\| | 0.004 | 0.020 | 0.005 | 0.007 | 0.006 / 0.007 | 0.006 / 0.007 |
+  | forward \|head\| | 0.003 | — | 0.012 | 0.008 | 0.004 / 0.003 | 0.003 / 0.003 |
+  | stand \|e\| | 1.7 / 1.7 | 0.7 / 0.9 | 1.2 | 1.1 | 0.9 / 1.1 | 0.9 / 1.0 |
+  | square \|e\| | 7.3 / 8.4 | 5.1 / 6.0 | 7.6 | 6.6 / 5.6 | 7.5 / 7.8 | 7.8 / 6.9 |
+
+  Conclusões:
+  1. **Strafe resolvido**: 0.308 m/s (era 0.244), erro de posição 23 → 6.6 cm em 3 s. Confirma que o limite era
+     a faixa do residual, não a recompensa. O resto do erro (~6 cm) é parecido com o atraso do "forward"
+     (3.6 cm, rampa de aceleração).
+  2. Direção voltou a nível de v2 ou melhor em tudo (strafe 0.008, giro 0.005), com o peso 1.0.
+  3. Perdeu o ganho do v3 em andar girando (1.9 → 7.7 cm, igual ao v2) e o quadrado não melhorou (7.5 cm).
+  4. Escolhido: **it400** (melhor strafe/diagonal, direção boa). Alunos A/B/C + C com odometria lançados dele
+     (`/draft-nvme/alls/run_students4.sh` → `runs/student4_*`, eval em `runs/eval_students4.txt`, fim = ALLDONE).
+  5. A conferir na bancada: a roda chega a IK + 10 rad/s no strafe (~15 rad/s); o NEMA 23 deve aguentar.
+
+## Alunos (DAgger, só veem as últimas 16 obs = 0.32 s)
+
+### a partir do professor v2 it200 (2026-12-01, bb8, 8192 envs, 400 iters)
+* A = MLP (337k parâmetros), B = GRU (75k, janela, sem estado carregado), C = Transformer causal (2 camadas,
+  d=128, 287k). GRU e TF deram CUDA OOM (Genesis ocupa ~13 GB dos 16): `--n-mb 32`.
+* Os três param no mesmo patamar de imitação (loss ~0.33, diferença média de ação ~0.45, recompensa ~34 vs 38
+  do professor): o limite parece estar na tarefa (informação privilegiada que a janela não recupera), não na
+  arquitetura.
+* Eval 2 ms:
+
+  | | forward \|head\| | strafe vy | strafe vx | strafe \|head\| | slope CoM_x | diagonal \|head\| | spin \|head\| |
+  |---|---|---|---|---|---|---|---|
+  | professor v2 | 0.003 | 0.242 | -0.008 | 0.016 | 0.67 | 0.008 | 0.003 |
+  | A MLP | 0.008 | 0.225 | **-0.029** | 0.031 | 1.43 | 0.021 | 0.030 |
+  | B GRU | 0.017 | 0.233 | -0.003 | 0.026 | 1.14 | 0.020 | 0.027 |
+  | C TF | 0.013 | 0.236 | -0.020 | **0.017** | 0.74 | **0.010** | 0.040 |
+
+  O TF empata com o professor na direção do strafe e diagonal, mas é o pior no giro.
+* Teleop (usuário, CoM +3 cm), erro de direção por comando (graus, média / máximo; IK máximo entre parênteses):
+
+  | comando | C TF | B GRU |
+  |---|---|---|
+  | parado | 1.4 / 4.4 (28) | 1.3 / 3.3 (31) |
+  | strafe vy+ | 0.8 / 2.2 (28) | 0.5 / 1.4 (22) |
+  | strafe vy− | 2.1 / 3.8 (28) | 2.7 / 3.7 (22) |
+  | frente | 1.6 / 7.4 (26) | 1.8 / 4.9 (22) |
+  | frente + giro wz+ | **5.2 / 10.6** (15) | **5.8 / 18.2** (9.5) |
+  | frente + giro wz− | 2.5 / 5.4 (7.5) | 1.5 / 3.5 (5.9) |
+  | strafe + giro | 5.2 / 7.7 (12) | 5.1 / 8.1 (8.2) |
+
+  Conclusões: andar + girar para a esquerda é o pior caso (GRU 18°, pior que o IK); strafe com assimetria 3–5×
+  entre os lados; parado ~1.4° contra ~0.3° do professor. Os dois alunos têm os mesmos defeitos e o usuário
+  confirmou que vêm do professor (com o CoM +3 cm do teleop). Na média com CoM sorteado o professor v2 vai bem em
+  fwd_turn (0.004), então são vieses de um CoM específico.
+
+### a partir do professor v4 it400 (2026-12-02 madrugada, bb8, 8192 envs, 400 iters)
+* `runs/student4_{mlp,gru,tf,tf_odom}`, eval em `runs/eval_students4.txt`.
+* MLP: loss 0.23 / gap 0.39 (do v2: 0.35 / 0.48), recompensa no rollout 41.8 (do v2: 33.9). Mas o erro de
+  direção no fim do episódio fica de novo em ~0.038 assim que o aluno dirige sozinho (com beta 0.8 era 0.0045).
+* **Por que o patamar de direção (~0.038) é igual para MLP/GRU/TF, do v2 e do v4: é o piso do sensor.** O aluno só
+  vê o yaw do BNO086 (giro integrado), o professor vê o erro verdadeiro. Medido (`runs/yaw_gap.py`, 256 robôs,
+  IK, comandos sorteados), |yaw obs − erro de direção verdadeiro|:
+
+  | modelo do giro | 5 s | 10 s | 20 s (fim do ep.) |
+  |---|---|---|---|
+  | padrão (escala ±2%, viés 5e-4 rad/s + passeio) | 0.014 | 0.022 | **0.034** (p90 0.073) |
+  | escala = 1 | 0.006 | 0.009 | 0.015 |
+  | escala = 1, sem viés | 0.006 | 0.008 | 0.009 |
+
+  1. O aluno já está praticamente no piso (0.038 vs 0.034): a destilação não é o problema, a informação é.
+     Comparar alunos pela direção no fim do episódio não separa arquiteturas; usar posição/velocidade e o
+     quadrado.
+  2. O maior termo é o erro de escala do giro: ±2% × rotação líquida do episódio (~4 rad com comandos sorteados).
+     É um chute (não medido). **Medir no robô real**: girar N voltas no lugar e comparar o yaw do BNO086 com a
+     volta física; se for < 0.5%, estreitar a faixa no sim.
+  3. Os 0.009 que sobram sem escala e sem viés são artefato do sim: `yaw_est` integra a velocidade angular
+     instantânea a 50 Hz (Euler); o BNO real integra a ~400 Hz. Corrigir integrando a variação do yaw verdadeiro
+     entre passos (não mexi com os alunos treinando, muda as obs).
+  4. Reforça o D: só uma referência externa (profundidade/LiDAR) corrige a deriva do giro.
+* **Eval dos alunos v4 (2026-12-02 ~11:10, `runs/eval_students4.txt`)**, 3 s por cenário, CoM sorteado (/ +3 cm).
+  vy em m/s, |e| em cm, |head| em rad:
+
+  | cenário | professor it400 | A mlp | B gru | C tf | C tf + odom |
+  |---|---|---|---|---|---|
+  | strafe_l vy | 0.308 | 0.282 | 0.293 | 0.269 | 0.283 |
+  | strafe_l \|e\| | 6.6 / 8.1 | 15.7 / 17.6 | 16.3 / 14.9 | 17.4 / 18.6 | **12.4 / 13.9** |
+  | strafe_r \|e\| | 5.9 / 7.3 | **11.8** / 13.0 | 14.4 / 15.0 | 13.7 / 17.6 | 13.1 / 14.4 |
+  | strafe_l \|head\| | 0.008 | 0.017 | **0.009** | 0.019 | 0.036 / 0.067 |
+  | diagonal \|e\| | 8.0 / 7.4 | 15.0 / 17.1 | 20.4 / 17.2 | 20.0 / 18.1 | **12.1 / 12.4** |
+  | spin \|head\| | 0.005 | 0.026 | 0.030 | 0.030 | **0.009** |
+  | fwd_turn_l \|head\| | 0.006 | 0.028 | 0.029 | 0.031 | **0.014** |
+  | forward \|head\| | 0.004 | 0.005 | 0.024 | **0.004** | 0.013 |
+  | stand \|e\| | 0.9 | 2.0 | 1.9 | **1.4** | **1.4** |
+  | square \|e\| | 7.5 / 7.8 | 11.8 / 8.2 | 14.2 / 15.9 | 12.1 / 15.4 | 10.1 / 11.0 |
+  | square \|head\| | 0.003 | 0.010 | 0.011 | 0.012 | 0.034 |
+
+  Conclusões:
+  1. Os alunos do v4 fazem strafe bem mais rápido que os do v2 (0.27–0.30 vs 0.225–0.236), mas ainda ~2× o erro de
+     posição do professor (12–17 vs 6.6 cm em 3 s).
+  2. Nenhuma arquitetura domina sem odometria (A, B, C se alternam). A janela de 0.32 s de obs não decide.
+  3. **Giro/andar girando: os três ficam em 0.026–0.031 rad, e isso é o erro de escala do giro** (±2% × 3 rad
+     girados em 3 s ≈ 0.03). C + odometria (que vê o wz verdadeiro) cai para 0.009. Consistente com o piso do
+     sensor medido acima.
+  4. C + odometria: melhor posição em strafe/diagonal e direção no giro, mas **pior direção ao transladar**
+     (strafe 0.036 / 0.067 com CoM +3 cm, quadrado 0.034). Hipótese: confia no twist da odometria (ruído 0.02,
+     40 ms) e deixa de usar o yaw do BNO; a ver.
+  5. A etapa 1 do D começou às 11:12 (`/draft-nvme/alls/run_d_stage1.sh` → `runs/d_stage1.txt`).
+* Teleop do C v4 (usuário, 2026-12-02 ~11:30, CoM +3 cm, atrito 0.7): "melhorou MUITO" no ir para trás/frente
+  durante o strafe. Direção ao fim de cada comando: < 1° no início (IK 10–22°), depois foi acumulando até −3° a −5°,
+  inclusive parado (−2.4 → −3.0° em ~3 s). Único problema visto: a deriva do giro, que o usuário reconhece vir do
+  sensor.
+
+### Vídeo IK × aluno C v4 (2026-12-02 14:35, `docs/media/ik_vs_student.mp4`, ~90 min de render no PC)
+* Sessão única sem reset, CoM +3 cm, atrito 0.7, escala do giro fixa em 1.01. Erro vs a referência integrada:
+
+  | fim de | IK \|e\| | IK direção | aluno C \|e\| | aluno C direção |
+  |---|---|---|---|---|
+  | 3 quadrados (24 s) | 24.0 cm | +15.4° | **47.1 cm** | +2.3° |
+  | 3 oitos (63 s) | 36.0 cm | +24.9° | **86.0 cm** | +1.0° |
+  | frente/trás ×2 (79 s) | 39.5 cm | +25.1° | **93.3 cm** | +3.8° |
+
+* **O aluno segura a direção, mas deriva em posição o dobro do IK.** Nos quadros: cada quadrado do aluno sai
+  ~15 cm deslocado para a direita do robô (−y), e os oitos ficam deformados e arrastados no mesmo sentido. O IK
+  gira (+25°) mas mantém a forma. Coerente com o eval de 3 s (strafe_l vy 0.269 vs strafe_r 0.301, |e| no strafe
+  ~17 cm vs 6.6 do professor), que num cenário isolado parecia pequeno: acumulado, domina.
+* Próximo: o vídeo professor × aluno (em render) mostra se o professor também deriva assim ou se é da destilação.
+  Candidatos se for do aluno: recompensa/rótulo de posição não chega ao aluno (ele não vê pos_err; só a odometria
+  dá isso), assimetria esquerda/direita aprendida. Os alunos com odometria (varredura) devem resolver.
+
+### Odometria externa para o aluno (2026-12-02, decisão com o usuário)
+* Contexto (usuário): o robô já tem odometria por scan matching com small_gicp. Na Orange Pi roda a 30 Hz, ~30% de
+  CPU (até 70% em movimentos bruscos ou tracking lost). Testado movendo a câmera com o braço; velocidade máxima
+  aguentada é desconhecida. Ideia dele: usar a saída da CNN do D como chute inicial do GICP (evita tracking lost),
+  e talvez LiDAR/RGB depois. Manter a CNN do D de qualquer forma: testar todo mundo, e o D é o caso ponta a ponta
+  para o paper.
+* Minha leitura: o erro que sobra no aluno é informação (deriva do giro), então uma referência externa ataca a raiz.
+  Recomendação de arquitetura no robô: odometria (GICP + IMU + roda, CNN opcional como chute) → pose/velocidade →
+  política; o D fica como ablação ponta a ponta. No strafe a roda escorrega ~50%, então o chute por roda é ruim
+  justamente no caso difícil; a CNN só ajuda se aprender translação (ver etapa 1).
+* Implementado (commit 4a22764): `train_student.py --odom --odom-pose`, o aluno recebe twist + erro de direção +
+  erro de posição (vs a referência do comando, que o robô sabe calcular com a pose) + flag de validade, com taxa
+  (sample and hold), latência, ruído, deriva em passeio aleatório e perda de tracking (zera e marca inválido por
+  0.5–3 s, depois salto do offset). Autoteste em `runs/odom_check.py`.
+* Varredura enfileirada para depois da etapa 1 do D (`/draft-nvme/alls/run_odom_sweep.sh`, tf, 250 iters cada,
+  eval em `runs/eval_odom_sweep.txt`, fim = SWEEPDONE):
+
+  | nome | taxa | latência | ruído pose | deriva | perdas de tracking |
+  |---|---|---|---|---|---|
+  | good | 30 Hz (25 no sim) | 40 ms | 5 mm / 0.005 rad | 0 | 0 |
+  | real | 30 Hz | 60 ms | 5 mm / 0.005 rad | 0.005 /√s | 1 a cada 20 s |
+  | bad | 10 Hz | 100 ms | 2 cm / 0.02 rad | 0.02 /√s | 1 a cada 5 s |
+
+### Etapa 1 do D, treino do codificador (2026-12-02 11:24, inclinação 0°)
+* Dados: 3 inclinações × 20 shards × 32 capturas × 1024 robôs, ~3 000 quadros/s, 16 GB cada, 610 k pares.
+* O treino usa os 20 núcleos da CPU (montagem dos lotes por índice aleatório nos shards mapeados) com a GPU quase
+  parada; ~2 min por época. Usuário: deixar assim, não vamos retreinar muito essa parte.
+* RMSE na validação (desvio do rótulo: vx 0.200, vy 0.083, wz 0.435):
+
+  | época | vx | vy | wz |
+  |---|---|---|---|
+  | 0 | 0.200 | 0.083 | 0.243 |
+  | 4 | 0.147 | 0.082 | 0.158 |
+  | 6 | 0.308 | 0.095 | 0.163 |
+  | 9 | 0.225 | 0.084 | 0.140 |
+
+  wz aprende (−68%). vx oscila e às vezes fica pior que prever a média; vy não aprende nada. Pode ser o pico do
+  OneCycle (lr máximo ~época 6); a ver nas épocas finais. Se não melhorar: translação não observável nesse setup
+  (3.6 cm em 120 ms a 128 px com o ruído do sensor) → intervalo maior, câmera inclinada (10°/20° vêm a seguir),
+  ou resolução maior.
+* Épocas 10–15: vx 0.301, 0.235, 0.260, 0.148, 0.265, **0.112**; vy 0.095 … **0.069**; wz ~0.135–0.149. A
+  translação começa a aprender, mas a validação salta muito entre épocas (o treino não): suspeita de BatchNorm.
+* **bb8 caiu às 11:57** (reboot sem desligamento limpo; usuário suspeita de queda de energia; o técnico entrou às
+  12:20 sem rodar nada). O treino parou na época 15. Meu relançamento às 12:57 sobrescreveu o `last.pt` da época
+  15 e o log, então a inclinação 0° recomeça do zero (12:59, `/draft-nvme/alls/run_d_stage1b.sh`, só treino +
+  export; os dados de 48 GB sobreviveram). `train_motion.py --resume` agora retoma de modelo, otimizador e
+  agenda (commit cbeffcd), e o script usa isso, então pode ser relançado após outra queda. Docker rootless
+  reiniciado à mão (tmux `dockerd`, `bash -x /usr/bin/dockerd-rootless.sh` com o docker-env.sh).
+* Usuário pediu só a inclinação 0° por enquanto (10°/20° ficam com dados prontos). **Resultado 0° (2026-12-02
+  13:33, 20 épocas, `runs/motion_p0/`)**, RMSE na validação (desvio do rótulo vx 0.200, vy 0.083, wz 0.435):
+
+  | | vx | vy | wz |
+  |---|---|---|---|
+  | época 19 (eval do treino) | 0.085 (−58%) | 0.066 (−20%) | 0.135 (−69%) |
+  | export FP32 (outra amostra, desvio 0.192/0.076/0.430) | 0.072 | 0.059 | 0.104 |
+  | export INT8 (PTQ por tensor) | 0.135 | 0.067 | 0.106 |
+
+  Por cena (FP32): clutter vx 0.064 / wz 0.085, parede 0.096 / 0.178, vazio 0.101 / 0.129.
+  1. Translação aprendeu nas épocas finais (lr baixo): vx −58–62%. vy (strafe) só −20–22%: o pior eixo é
+     justamente o que interessa. A validação oscilava muito no meio (0.10 ↔ 0.31 em vx) e estabilizou no fim.
+  2. INT8 quase dobra o erro de vx (0.072 → 0.135) e muda o token em 17%; vy e wz quase não sofrem. Para a NPU
+     precisa de QAT ou primeira camada em precisão maior.
+  3. A ver: 10°/20° (chão no quadro) devem ajudar vy; intervalo maior entre quadros; resolução maior.
+* Varredura de odometria começou às 13:34. Primeiro aluno (good: 25 Hz, 40 ms, sem deriva/perda): loss 0.019–0.022
+  e gap 0.11–0.12 (C sem odometria: 0.21 / 0.39; C + só twist: 0.156 / 0.318), erro de direção no fim do episódio
+  0.005–0.007, **igual ao professor** (C sem odometria ~0.037). Com pose externa boa, a destilação fecha a lacuna.
+* Por que vy é o pior eixo (discussão com o usuário, que esperava o strafe como o mais fácil): com câmera de
+  profundidade olhando para frente, andar para frente aparece direto no valor de cada pixel (sem casar nada),
+  enquanto o strafe só aparece como deslocamento lateral da imagem: ~1.8 cm em 120 ms (strafe real ~0.15 m/s nos
+  dados, a roda escorrega) ≈ 0.75 px a 3 m e 128 px, e o giro típico desloca ~7 px no mesmo sentido. Separar os
+  dois exige paralaxe; chão plano e parede de frente não mudam com strafe. A 1ª camada com stride 2 ainda joga fora
+  a informação sub-pixel. Usuário: GICP deve ser bem mais preciso que essa CNN (concordo, quando rastreia); NPU
+  rodou YOLOv8n a ~100 Hz em 480p, então dá para subir a resolução.
+* Mudanças (ideias do usuário): `train_motion.py --prior` (a cabeça recebe a média de giro e rodas no intervalo,
+  da janela de obs já gravada: a CNN refina IMU + rodas; o token continua só visão) e `--s2d 4` (tronco tipo
+  XFeat: space-to-depth 4×4 vira 64 canais, como conv one-hot congelada = só Conv para a NPU, no lugar das duas
+  primeiras convs com stride). Checagem em `runs/motion_arch_check.py`. Ablação enfileirada depois da varredura
+  (`/draft-nvme/alls/run_motion_ablate.sh` → `runs/motion_ablate.txt`, fim ABLATEDONE): prior; s2d + prior;
+  s2d + prior + intervalo 240 ms (`--gap 4`). Resolução maior fica para depois de escolher a arquitetura.
+* **Gargalo de CPU do `train_motion.py` (2026-12-02 15:00, agente)**: a causa não era o mmap nem o loop por shard,
+  e sim as 20 threads OpenMP do torch no indexamento fp16 (`depth[t, n]`): com um núcleo ocupado pelo Genesis,
+  as threads travam umas às outras nas barreiras. Medido no bb8 (`--bench 200`, lote 256, aluno rodando ao lado):
+  montar o lote `Shards.batch` levava 544 ms com 18.7 núcleos a 100% (471 amostras/s); com 4 threads, 5.5 ms com
+  3.6 núcleos (~46 k amostras/s, ~100×). Mudanças: `torch.set_num_threads(4)` quando `--device cuda`, e o próximo
+  lote é montado numa thread em memória pinned enquanto a GPU treina o atual (`prefetch`); `--bench N` mede
+  montagem, prep (+ modelo de sensor na GPU) e passo de treino, com e sem prefetch. Prep com prefetch: 16.6 k
+  amostras/s (15 ms/lote, já limitado pela GPU dividida com o aluno a 100%). O passo completo não coube nos ~650 MB
+  livres da GPU, fica para medir com a GPU livre. Equivalência: 400 iters em CPU, mesma semente, código velho e
+  novo dão perdas e RMSE idênticos (it 400 −1.585; vx/vy/wz 0.105/0.048/0.363).
+
+## Aluno D (depth), plano (2026-12-02)
+* Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
+  posição reais; o aluno só tem IMU e encoders, e os motores de passo em malha aberta deixam o encoder cego ao
+  escorregamento do rolete. O movimento da cena na câmera de profundidade mostra o deslocamento real, então o D
+  deveria fechar justamente a parte de velocidade/posição (strafe curto, drift) que os outros não fecham.
+* Requisito que muda o ambiente: **o chão plano atual não serve**. A profundidade de um plano liso é a mesma
+  parado ou andando, então não carrega informação de movimento. O D precisa de cena com estrutura: paredes e
+  caixas sorteadas por robô, a distâncias compatíveis com o Orbbec (alcance ~0.6–8 m).
+* Sensor real: Orbbec Astra Pro, depth 640×480 a 30 Hz. Para o aluno: imagem reduzida (ex. 64×48 ou 80×60),
+  ruído que cresce com a distância, buracos (pixels sem leitura), latência, e taxa de ~15–30 Hz contra 50 Hz da
+  propriocepção (repete o último quadro entre leituras).
+* Arquitetura: o aluno C mais um token por quadro: CNN pequena gera um token de profundidade, intercalado com os
+  tokens de propriocepção no Transformer causal. Orçamento do robô: ~15 M parâmetros a ~30 Hz na CPU do Orange Pi
+  (medido pelo usuário).
+* Linha de base obrigatória para a comparação ser honesta: **C + odometria** (velocidade estimada por ICP do
+  Mid-360/small_gicp, que o robô já vai ter), simulada como a velocidade real com ruído e atraso. Se o D não
+  superar isso, a profundidade aprendida não se paga para seguir velocidade (ainda pode servir para navegação).
+* Etapas:
+  1. Benchmark de renderização em lote na bb8: `BatchRenderer` (gs_madrona, só CUDA/Linux; o PC não roda) com
+     1024–8192 robôs a 64×48. Decide quantos robôs o DAgger do D usa; DAgger precisa de bem menos amostras que
+     o PPO, então 512–1024 robôs bastam se for o limite.
+  2. Cena com obstáculos sorteados por robô e o modelo de ruído do sensor.
+  3. Aluno "C + odometria" (barato, sem câmera) e aluno D, ambos a partir do professor v3.
+  4. Avaliação: os cenários atuais, mais o quadrado e o caso fora da distribuição (atrito/CoM além da faixa).
+* Nada disso é necessário para o v3 terminar; a única dependência é o professor final, que gera os rótulos.
+* Decisões de 2026-12-02 (com o usuário):
+  * Sensor: só o Orbbec por enquanto. O Mid-360 é de qualidade duvidosa; um aluno Orbbec + LiDAR fica para depois.
+  * Ambiente alvo: interno, com objetos no chão (cadeiras, caixas, pessoas); tarefas diversas, talvez competições.
+    A cena de treino sorteia caixas, pernas finas (cadeira/pessoa), cilindros altos (pessoa) e paredes, e também
+    cenas pobres (só uma parede, chão aberto) para o aluno aprender quando a profundidade não informa.
+  * Como a CNN vê movimento: recebe **dois quadros juntos** (atual e ~100–150 ms antes, como canais), não um
+    token por quadro: comparar pixel a pixel desde a primeira camada preserva o deslocamento de 1–2 px que um
+    token resumido perderia. Saída: token de movimento + previsão (vx, vy, wz) com incerteza, supervisionada pela
+    velocidade real do simulador (perda auxiliar: aprendizado forte, odometria medível isoladamente, e a
+    incerteza ensina a desconfiar da câmera diante de parede lisa).
+  * Duas etapas: (1) CNN sozinha em dataset gerado (robôs com comandos aleatórios, física sorteada); (2) aluno D =
+    aluno C + token de movimento + "idade" do último quadro, DAgger do professor v3, CNN carregada da etapa 1.
+  * Risco principal: strafe é o pior caso para profundidade (só desloca bordas: 3 cm a 2 m ≈ 1 px a 64×48), então
+    resolução (96×72 padrão, testar 64×48–128×96) e intervalo entre quadros são medidos na etapa 1. RGB/IR do
+    Astra veem a textura do chão e resolveriam área aberta: opção futura.
+  * Comparações: C, C + odometria ideal (teto), C + ICP clássico na profundidade, D; D + LiDAR depois.
+  * Hardware alvo: Orange Pi 4 Pro primeiro (hardware limitado deixa o paper mais interessante); Jetson
+    provável depois; inferência externa só em último caso. A CNN roda na NPU (~3 TOPS, boa para CNN comum, ruim
+    para atenção) e o Transformer/MLP nos Cortex-A76. Por isso a CNN usa só operações amigáveis à NPU (conv,
+    BN, ReLU, pooling, formas estáticas), exporta sozinha para ONNX e precisa ser checada em INT8: estimar
+    movimento exige precisão de sub-pixel, e a quantização pode custar caro.
+  * Resolução: com a CNN na NPU dá para subir; padrão 128×96, até 160×120 (64×48–96×72 ficam para ablação).
+  * Montagem: o Orbbec olha para frente, horizontal; a inclinação é ajustável no robô. O simulador sorteia/fixa a
+    inclinação (0–20° para baixo) e a etapa 1 compara a precisão da odometria por inclinação, para escolher a
+    montagem real.
+  * Implementação delegada a um agente (Opus) em 2026-12-02 madrugada; revisar antes do commit.
+
+### Setup do D implementado (2026-12-02, agente Opus, testado só em CPU)
+* `depth_env.py` (DepthEnv): 23 obstáculos fixos (8 caixas, 8 pernas, 4 pessoas, 3 paredes) reposicionados por
+  robô a cada reset; cenas clutter/parede/vazia 80/10/10%; nada a menos de 0.8 m do robô; câmera na montagem do
+  demo.py + inclinação por robô; captura a 16.7 Hz, entrega 1 passo depois; sensor: 0.6–8 m, ruído
+  0.5 mm + 2e-3·d², quantização, pixels perdidos, buracos em descontinuidade (2ª diferença da profundidade
+  inversa, zero em qualquer plano; a 1ª versão apagava o chão).
+* `gen_motion_data.py` (dataset da etapa 1, profundidade limpa em fp16; ruído aplicado no treino, novo a cada
+  época), `train_motion.py` (CNN 5 estágios conv-BN-ReLU stride 2, 862k parâmetros, ~0.1 GMAC a 128×96; entrada
+  profundidade inversa + máscara dos 2 quadros, 120 ms entre eles; NLL gaussiana em vx, vy, wz; erro por eixo, por
+  tipo de cena e por inclinação), `export_motion.py` (ONNX só com Conv/Relu/Flatten/Gemm, INT8 por PTQ),
+  `train_student.py --arch tfd` (D) e `--arch tf --odom` (C + odometria ideal, 40 ms, ruído 0.02).
+* Testes (CPU): obstáculos nunca a menos de 0.8 m em 20 000 sorteios; ruído a 1 m 2.63 mm; corr(inclinação,
+  fração de chão) 0.994; rótulo de velocidade bate com a média real (0.283 m/s a 0.3); smoke de todos os scripts.
+  `test_env.py` continua passando (o env do professor só ganhou ganchos vazios).
+* Não testado: BatchRenderer/gs_madrona em CUDA (primeira coisa a rodar na bb8), vazão de renderização, INT8 num
+  modelo treinado (0.53% de erro do token num modelo sem treino não diz nada).
+* Decisões a revisar: obstáculos sem colisão (o robô atravessa; quadros viram inválidos <0.6 m); todos os robôs
+  capturam no mesmo passo; sombra IR simétrica (no Astra real é de um lado só); pernas finas (1–3 cm) quase somem
+  nos buracos de borda a essa resolução.
+* Risco: strafe a 0.3 m/s em 120 ms = 3.6 cm ≈ 1.5 px a 3 m e 128 px; cenas distantes podem não bastar.
+
+### Primeiro teste do D em CUDA (2026-12-02 01:40, bb8)
+* `test_depth.py` passa em CUDA (depois de corrigir um bug do teste: tensores em dispositivos diferentes).
+* BatchRenderer funciona: 1024 robôs a 128×96 com profundidade a 16.7 Hz = 24 200 passos/s (8 066 quadros/s),
+  mais rápido que o treino do professor com 8192 robôs. 4096 robôs: CUDA OOM (o Madrona ocupa a placa). O D usa
+  1024 (talvez 2048).
+* Imagens de exemplo (`runs/depth_samples.png`): chão em gradiente, caixas, parede e uma "pessoa" aparecem certos,
+  com ruído e pixels perdidos. **Problema: as cenas são vazias demais.** Metade de cima é inválida (nada a menos
+  de 8 m acima do horizonte), a faixa de baixo é chão a menos de 0.6 m, e o que sobra é quase só chão plano, que
+  não muda com o movimento. Uma sala real tem paredes em volta. Correção: sala fechada com tamanho sorteado
+  (3–10 m) e mais objetos, para quase todo quadro ter estrutura.
+
+### Salas no D (2026-12-02 04:20, commit 77c9700)
+* 80% dos robôs dentro de uma sala retangular sorteada (lados 3–10 m, independentes, giro aleatório, robô a ≥ 0.8 m
+  das paredes); paredes de 10.5 m, que além dos cantos ficam escondidas atrás da parede que cruza. Por cima disso
+  continua o tipo de cena (clutter/parede/vazia). Pool maior: 12 caixas, 12 pernas, colocados a até 5 m (antes 7).
+* Limite conhecido: sem colisão, o robô sai da sala em episódios longos e vê as paredes por fora.
+* Teste do sorteio (CPU): paredes sempre entre 0.9 e 9.1 m do robô, 80% em sala.
+* O renderizador raster (CPU, docker) não desenha obstáculo nenhum (só o chão), então não serve para checar a
+  cena; o Madrona não sobe com o professor ocupando a GPU (CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES). Checagem visual
+  (`runs/room_dbg2.py` → `runs/room_dbg2.png`, fração válida na metade de cima) roda quando o v4 terminar.
+* Resultado em CUDA (8 robôs, 128×96): metade de cima válida 0% sem sala → 98% em sala vazia, 100% com
+  clutter, 96% no padrão (80% em sala). Imagens com paredes, cantos, caixas e pernas. Pegadinha: os renderizadores
+  só sincronizam as poses dos objetos no `step`; render logo após `reset_idx` mostra a cena antiga (o raster em
+  CPU também desenha obstáculos depois de um step; `test_depth.py` agora checa a sala assim e passa).
+
+## Decisões e ideias em aberto
+* Na implantação: com comando zero, zerar o residual da política (os motores de passo seguram o robô). Combinado
+  como útil, não implementado.
+* Avaliar com CoM fixo (+3 cm, como o teleop) além da média sorteada, para pegar vieses por CoM.
+* Alunos: refazer a partir do v3. Se o patamar de imitação continuar, tentar janela maior, GRU com estado
+  carregado, mais épocas; métrica fora da distribuição (atrito/CoM além da faixa de treino) ainda não existe.
+* Calibrar o atrito de rolamento no robô real (meados de dez/2026): é o maior risco sim-to-real.
+
+## Infra (resumo)
+* bb8 (Core Ultra 7 265K + RTX 5070 Ti 16 GB): 8192 envs ≈ 21–22k passos/s; o gargalo é 1 thread de CPU lançando
+  kernels do Genesis. RX 7600 (PC): ~2.6k passos/s; eval completo de uma política leva ~2 h.
+* Teleop: no Windows o viewer do Genesis trava (0xC0000005); no WSL usar `GALLIUM_DRIVER=d3d12` (`runs/teleop.sh`),
+  senão renderiza na CPU (llvmpipe, ~10 fps).
