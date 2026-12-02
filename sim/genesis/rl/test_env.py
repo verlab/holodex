@@ -58,6 +58,9 @@ def main():
     corr = torch.corrcoef(torch.stack([vx, env.friction.min(1).values]))[0, 1].item()
     print(f"corr(vx, min wheel friction) = {corr:+.2f}   reward/step mean {rew.mean():.4f}")
     assert vx.mean() > 0.15, "robot does not follow a forward command"
+    pe = priv[:, PRIV["pos_err"]]                 # IK lags the command (ramp + slip): behind, not sideways
+    print(f"pos_err after 2 s forward: x {pe[:, 0].mean():+.3f}  |y| {pe[:, 1].abs().mean():.3f} m")
+    assert (pe[:, 0] < 0).all() and pe[:, 0].mean() > -0.25 and pe[:, 1].abs().mean() < 0.02, "pos_err wrong"
 
     # stepper torque limit is per env/wheel and falls with speed
     lo, hi = env.robot.get_dofs_force_range(env.wheel_dofs)

@@ -17,7 +17,8 @@ import torch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from holodex_env import PRIV, EnvCfg, HolodexEnv  # noqa: E402
 
-SCENARIOS = dict(forward=(0.3, 0.0, 0.0), strafe=(0.0, 0.3, 0.0), diagonal=(0.25, 0.25, 0.0), spin=(0.0, 0.0, 1.0))
+SCENARIOS = dict(forward=(0.3, 0.0, 0.0), strafe=(0.0, 0.3, 0.0), diagonal=(0.25, 0.25, 0.0), spin=(0.0, 0.0, 1.0),
+                 stand=(0.0, 0.0, 0.0))
 
 
 def slope(y, x):
@@ -46,7 +47,8 @@ def load_policy(path, env):
         from train_teacher import ActorCritic
         ac = ActorCritic(ck["n_in"], ck["n_act"]).to(env.dev)
         ac.load_state_dict(ck["model"])
-        act = lambda obs, priv: ac.dist(torch.cat([obs, priv], -1)).mean  # noqa: E731
+        n_priv = ck["n_in"] - env.num_obs                    # v2 teachers predate pos_err (appended last)
+        act = lambda obs, priv: ac.dist(torch.cat([obs, priv[:, :n_priv]], -1)).mean  # noqa: E731
 
     def reset():
         act.fresh = True
@@ -64,12 +66,12 @@ def main():
     ap.add_argument("--policy", default="", help="teacher checkpoint (deterministic mean action)")
     a = ap.parse_args()
     # rolling friction fixed (randomized globally during training) so runs stay comparable
-    env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3)), backend=a.backend, seed=0)
+    env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3), pos_err_max=1e9), backend=a.backend, seed=0)
     act = load_policy(a.policy, env)
     steps = int(a.seconds / env.cfg.ctrl_dt)
     print(f"dt={a.dt} n={env.n} {a.seconds:.0f}s per scenario ({a.policy or 'IK only'})")
     print(f"{'scenario':9s} {'vx':>6s} {'vy':>6s} {'wz':>6s} | {'|head| mean':>11s} {'max':>6s} "
-          f"{'d head/d com_x':>15s} {'d head/d com_y':>15s}  fell")
+          f"{'d head/d com_x':>15s} {'d head/d com_y':>15s} {'|v err|':>8s} {'|pos err|':>9s}  fell")
     for name, cmd in SCENARIOS.items():
         torch.manual_seed(1)                       # same randomization draw for every dt
         env.reset_idx(torch.arange(env.n, device=env.dev))
@@ -84,11 +86,14 @@ def main():
             fell += int(info["fell"].sum())
             if k >= steps - 50:
                 tw.append(priv[:, PRIV["twist"]])
-        tw = torch.stack(tw).mean(0).mean(0)
+        tw = torch.stack(tw).mean(0)                       # per-env twist over the last 1 s
+        v_err = (tw[:, :2] - torch.tensor(cmd[:2], device=env.dev)).norm(dim=-1).mean()   # stand: drift speed
+        tw = tw.mean(0)
         h = priv[:, PRIV["heading_err"]][:, 0]
         com = priv[:, PRIV["com_offset"]]
+        pe = priv[:, PRIV["pos_err"]].norm(dim=-1).mean()   # [m] after 3 s vs where the command leads
         print(f"{name:9s} {tw[0]:6.3f} {tw[1]:6.3f} {tw[2]:6.3f} | {h.abs().mean():11.3f} {h.abs().max():6.3f} "
-              f"{slope(h, com[:, 0]):15.2f} {slope(h, com[:, 1]):15.2f}  {fell}")
+              f"{slope(h, com[:, 0]):15.2f} {slope(h, com[:, 1]):15.2f} {v_err:8.3f} {pe:9.3f}  {fell}")
 
 
 if __name__ == "__main__":

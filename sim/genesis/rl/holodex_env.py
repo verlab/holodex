@@ -36,7 +36,7 @@ from demo import K, MAX_DW, MAX_W, MJCF, R, WHEEL_JOINTS, Z0  # noqa: E402  (rob
 WHEELS = ("fl", "fr", "rl", "rr")
 # privileged vector layout
 PRIV = dict(friction=slice(0, 4), payload_kg=slice(4, 5), com_offset=slice(5, 8), torque=slice(8, 12),
-            heading_err=slice(12, 13), twist=slice(13, 16), rolling=slice(16, 17))
+            heading_err=slice(12, 13), twist=slice(13, 16), rolling=slice(16, 17), pos_err=slice(17, 19))
 
 
 @dataclass
@@ -49,7 +49,7 @@ class EnvCfg:
     cmd_vy: float = 0.3
     cmd_wz: float = 1.0
     cmd_resample_s: float = 3.0
-    cmd_zero_prob: float = 0.1         # share of "stand still" commands
+    cmd_zero_prob: float = 0.2         # share of "stand still" commands (v2 at 0.1 crept ~6 mm/s standing)
     action_scale: float = 5.0          # rad/s per unit of residual action
     # --- domain randomization, sampled at every reset
     friction_surface: tuple = (0.3, 1.2)   # multiplies roller sliding AND rolling friction, same for the 4 wheels
@@ -81,10 +81,16 @@ class EnvCfg:
     wheel_vel_noise: float = 0.05
     tilt_limit: float = 0.5                # rad; beyond this the episode terminates
     reward_scales: dict = field(default_factory=lambda: dict(
-        track_lin=1.0, track_ang=0.5, heading=0.5, action_rate=-0.01, action_l2=-0.001))
+        track_lin=1.0, track_lin_fine=0.5, track_ang=0.5, heading=0.5, position=0.5, action_rate=-0.01,
+        action_l2=-0.001))
     track_sigma_lin: float = 0.02          # (m/s)^2
     track_sigma_ang: float = 0.1           # (rad/s)^2
     heading_sigma: float = 0.005           # rad^2 (e^-1 at ~0.07 rad; 0.05 gave no gradient below ~0.02 rad)
+    # v2 tracked heading but let velocity slip: strafe at 0.24 of 0.3 m/s, a few cm/s backwards, creep at rest.
+    # So track the position the command asks for too (pos_ref, integrated like heading_ref), plus a narrow speed term.
+    track_sigma_lin_fine: float = 0.001    # (m/s)^2, e^-1 at ~3 cm/s
+    pos_sigma: float = 0.0025              # m^2, e^-1 at 5 cm
+    pos_err_max: float = 0.25              # [m] pos_ref is dragged along beyond this: a big slip stays recoverable
 
 
 def wrap(a):
@@ -97,7 +103,7 @@ def vel_ang_z(robot):
 
 class HolodexEnv:
     num_obs = 3 + 3 + 3 + 3 + 4 + 4 + 1  # cmd, gyro, accel, gravity, wheel vel, last action, BNO086 yaw - heading ref
-    num_privileged = 17                # see PRIV
+    num_privileged = 19                # see PRIV
     num_actions = 4
 
     def __init__(self, n_envs: int, cfg: EnvCfg = EnvCfg(), backend: str = "cpu", seed: int = 0,
@@ -145,6 +151,7 @@ class HolodexEnv:
         self.friction, self.payload_m, self.com_offset, self.torque0 = z(4), z(1), z(3), z(4)
         self.gyro_b, self.gyro_k = z(3), z(1)
         self.last_vel, self.acc_w, self.heading_ref, self.yaw_est = z(3), z(3), z(), z()
+        self.pos_ref = z(2)
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
         self._resample_rolling()
@@ -201,6 +208,7 @@ class HolodexEnv:
         for t in (self.wheel_target, self.action, self.last_action, self.last_vel, self.acc_w, self.heading_ref,
                   self.yaw_est):
             t[envs] = 0.0                    # heading_ref = yaw_est = 0 = yaw of qpos0
+        self.pos_ref[envs] = self.qpos0[:2]
         self.step_count[envs] = 0
         self._sample_cmd(envs)
 
@@ -226,6 +234,12 @@ class HolodexEnv:
         vel_w = self.robot.get_vel()
         self.acc_w = (vel_w - self.last_vel) / c.ctrl_dt          # shortcut: 50 Hz finite difference, BNO086 is 200 Hz
         self.last_vel = vel_w
+        # position the command asks for: body-frame cmd rotated by the commanded heading
+        ch, sh = torch.cos(self.heading_ref), torch.sin(self.heading_ref)
+        self.pos_ref += torch.stack([ch * self.cmd[:, 0] - sh * self.cmd[:, 1],
+                                     sh * self.cmd[:, 0] + ch * self.cmd[:, 1]], -1) * c.ctrl_dt
+        d = self.pos_ref - self.robot.get_pos()[:, :2]
+        self.pos_ref -= d * (1 - c.pos_err_max / d.norm(dim=-1, keepdim=True).clamp(min=c.pos_err_max))
         self.heading_ref += self.cmd[:, 2] * c.ctrl_dt            # heading the command asks for
         self.gyro_b += c.gyro_bias_walk * math.sqrt(c.ctrl_dt) * torch.randn_like(self.gyro_b)
         # BNO086 game rotation vector yaw (no magnetometer): integrated gyro, so it inherits bias and scale error
@@ -260,12 +274,16 @@ class HolodexEnv:
         accel = accel + c.accel_noise * torch.randn_like(accel)
         wheel_vel = self.robot.get_dofs_velocity(self.wheel_dofs)
         wheel_vel = wheel_vel + c.wheel_vel_noise * torch.randn_like(wheel_vel)
-        heading_err = wrap(self.yaw() - self.heading_ref)
+        yaw = self.yaw()
+        heading_err = wrap(yaw - self.heading_ref)
+        e = self.robot.get_pos()[:, :2] - self.pos_ref                 # position error in the body frame
+        cy, sy = torch.cos(yaw), torch.sin(yaw)
+        pos_err = torch.stack([cy * e[:, 0] + sy * e[:, 1], -sy * e[:, 0] + cy * e[:, 1]], -1)
         yaw_obs = wrap(self.yaw_est - self.heading_ref)
         obs = torch.cat([self.cmd, gyro, accel, gravity, wheel_vel, self.action, yaw_obs[:, None]], -1)
         rolling = torch.full((self.n, 1), self.rolling * 100, device=self.dev)   # x100: O(1) for the network
         priv = torch.cat([self.friction, self.payload_m, self.com_offset, self.torque0, heading_err[:, None], twist,
-                          rolling], -1)
+                          rolling, pos_err], -1)
         return obs, priv
 
     def _reward(self, priv):
@@ -273,6 +291,8 @@ class HolodexEnv:
         twist, h = priv[:, PRIV["twist"]], priv[:, PRIV["heading_err"]][:, 0]
         terms = dict(
             track_lin=torch.exp(-((twist[:, :2] - self.cmd[:, :2]) ** 2).sum(-1) / c.track_sigma_lin),
+            track_lin_fine=torch.exp(-((twist[:, :2] - self.cmd[:, :2]) ** 2).sum(-1) / c.track_sigma_lin_fine),
+            position=torch.exp(-(priv[:, PRIV["pos_err"]] ** 2).sum(-1) / c.pos_sigma),
             track_ang=torch.exp(-(twist[:, 2] - self.cmd[:, 2]) ** 2 / c.track_sigma_ang),
             heading=torch.exp(-h ** 2 / c.heading_sigma),
             action_rate=((self.action - self.last_action) ** 2).sum(-1),

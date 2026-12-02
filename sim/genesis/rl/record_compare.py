@@ -54,7 +54,7 @@ def main():
         env.cmd[:] = torch.tensor(cmd, device=env.dev)
         for _ in range(round(dur / cfg.ctrl_dt)):
             with torch.no_grad():
-                act = ac.dist(torch.cat([obs, priv], -1)).mean
+                act = ac.dist(torch.cat([obs, priv[:, :ck["n_in"] - env.num_obs]], -1)).mean   # v2: no pos_err
             act[0] = 0.0                                      # env 0 = firmware IK only
             obs, priv, *_ = env.step(act)
             k += 1
