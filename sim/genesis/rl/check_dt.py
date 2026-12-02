@@ -25,6 +25,36 @@ def slope(y, x):
     return ((x * (y - y.mean())).sum() / (x * x).sum()).item()
 
 
+def load_policy(path, env):
+    """act(obs, priv) -> action for a teacher or student checkpoint ('' = IK only); act.reset() clears a student's window."""
+    if not path:
+        zero = torch.zeros(env.n, 4, device=env.dev)
+        act = lambda obs, priv: zero  # noqa: E731
+    elif "arch" in (ck := torch.load(path, map_location=env.dev)):    # distilled student: sees only the obs window
+        from train_student import Student, push
+        st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"]).to(env.dev).eval()
+        st.load_state_dict(ck["model"])
+        nodone = torch.zeros(env.n, dtype=torch.bool, device=env.dev)
+        hist = None
+
+        def act(obs, priv):
+            nonlocal hist
+            hist = obs[:, None].repeat(1, ck["hist"], 1) if act.fresh else push(hist, obs, nodone)
+            act.fresh = False
+            return st(hist)
+    else:
+        from train_teacher import ActorCritic
+        ac = ActorCritic(ck["n_in"], ck["n_act"]).to(env.dev)
+        ac.load_state_dict(ck["model"])
+        act = lambda obs, priv: ac.dist(torch.cat([obs, priv], -1)).mean  # noqa: E731
+
+    def reset():
+        act.fresh = True
+    act.reset = reset
+    reset()
+    return act
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--backend", default="cpu")
@@ -35,26 +65,7 @@ def main():
     a = ap.parse_args()
     # rolling friction fixed (randomized globally during training) so runs stay comparable
     env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3)), backend=a.backend, seed=0)
-    zero = torch.zeros(env.n, 4, device=env.dev)
-    act = lambda obs, priv: zero  # noqa: E731
-    hist = None
-    if a.policy:
-        ck = torch.load(a.policy, map_location=env.dev)
-        if "arch" in ck:                                   # distilled student: sees only the obs window
-            from train_student import Student, push
-            st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"]).to(env.dev).eval()
-            st.load_state_dict(ck["model"])
-            nodone = torch.zeros(env.n, dtype=torch.bool, device=env.dev)
-
-            def act(obs, priv):
-                nonlocal hist
-                hist = obs[:, None].repeat(1, ck["hist"], 1) if hist is None else push(hist, obs, nodone)
-                return st(hist)
-        else:
-            from train_teacher import ActorCritic
-            ac = ActorCritic(ck["n_in"], ck["n_act"]).to(env.dev)
-            ac.load_state_dict(ck["model"])
-            act = lambda obs, priv: ac.dist(torch.cat([obs, priv], -1)).mean  # noqa: E731
+    act = load_policy(a.policy, env)
     steps = int(a.seconds / env.cfg.ctrl_dt)
     print(f"dt={a.dt} n={env.n} {a.seconds:.0f}s per scenario ({a.policy or 'IK only'})")
     print(f"{'scenario':9s} {'vx':>6s} {'vy':>6s} {'wz':>6s} | {'|head| mean':>11s} {'max':>6s} "
@@ -65,7 +76,7 @@ def main():
         env.cmd_steps = 10 ** 9
         env.cmd[:] = torch.tensor(cmd, device=env.dev)
         tw, fell = [], 0
-        hist = None                                        # fresh student window per scenario
+        act.reset()                                        # fresh student window per scenario
         obs, priv = env.observe()
         for k in range(steps):
             with torch.no_grad():

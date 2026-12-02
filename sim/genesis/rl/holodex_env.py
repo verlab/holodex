@@ -101,8 +101,9 @@ class HolodexEnv:
     num_actions = 4
 
     def __init__(self, n_envs: int, cfg: EnvCfg = EnvCfg(), backend: str = "cpu", seed: int = 0,
-                 camera_res=None, env_spacing=(0.0, 0.0)):
-        """camera_res=(w, h) adds self.cam (debug drawing on) for videos; env_spacing only offsets the rendering."""
+                 camera_res=None, env_spacing=(0.0, 0.0), viewer=False):
+        """camera_res=(w, h) adds self.cam (debug drawing on) for videos; env_spacing only offsets the rendering;
+        viewer=True opens Genesis' interactive window (teleop.py)."""
         self.cfg, self.n = cfg, n_envs
         gs.init(backend=getattr(gs, backend), logging_level="warning", seed=seed)
         rolling = max(cfg.roller_rolling_friction) > 0
@@ -111,7 +112,9 @@ class HolodexEnv:
             rigid_options=gs.options.RigidOptions(enable_self_collision=False, batch_links_info=True,
                                                 batch_dofs_info=True, enable_rolling_friction=rolling,
                                                 enable_torsional_friction=rolling),   # rolling requires torsional
-            vis_options=gs.options.VisOptions(show_world_frame=False), show_viewer=False)
+            vis_options=gs.options.VisOptions(show_world_frame=False), show_viewer=viewer,
+            viewer_options=gs.options.ViewerOptions(camera_pos=(-2.0, -2.5, 1.8), camera_lookat=(-0.6, 0.0, 0.1),
+                                                    refresh_rate=30))
         self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.01))
         self.robot = self.scene.add_entity(gs.morphs.MJCF(file=MJCF, pos=(0, 0, Z0)))
         self.cam = self.scene.add_camera(res=camera_res, fov=40, GUI=False, debug=True) if camera_res else None
@@ -217,8 +220,8 @@ class HolodexEnv:
         tau = self.torque0 * (1 - (1 - c.torque_at_max_w) * w_now / MAX_W)
         self.robot.set_dofs_force_range(-tau, tau, self.wheel_dofs)
         self.robot.control_dofs_velocity(self.wheel_target, self.wheel_dofs)
-        for _ in range(self.n_sub):
-            self.scene.step()
+        for i in range(self.n_sub):
+            self.scene.step(update_visualizer=i == self.n_sub - 1)   # a viewer only needs the last substep
         self.step_count += 1
         vel_w = self.robot.get_vel()
         self.acc_w = (vel_w - self.last_vel) / c.ctrl_dt          # shortcut: 50 Hz finite difference, BNO086 is 200 Hz
