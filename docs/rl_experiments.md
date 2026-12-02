@@ -1,0 +1,137 @@
+# Diário de experimentos de RL (HoloDex, Genesis)
+
+Registro de cada treino, avaliação e observação, com os números e as conclusões tiradas deles.
+Código em `sim/genesis/rl/`; checkpoints e logs ficam em `runs/` (gitignored, cópias no PC e na bb8).
+Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mudaram ficam riscadas ou com nota.
+
+## Como medir
+
+* `check_dt.py --dt 0.002 [--policy ckpt]`: 1024 robôs com física sorteada (atrito, CoM, carga, torque; atrito de
+  rolamento fixo em 5e-3), comandos fixos por cenário, avaliação a 2 ms (o treino usa 5 ms).
+  Colunas: velocidade alcançada no último 1 s, |erro de direção| (rad) no fim, inclinação do erro de direção vs CoM
+  (rad/m, quanto o CoM ainda influencia), |erro de velocidade|, erro de posição em relação ao ponto onde o comando
+  leva (x frente, y esquerda, referencial do robô; média com sinal mostra viés comum, |e| a dispersão).
+* Cenários (desde 2026-12-02): forward, strafe_l, strafe_r, diagonal, spin, fwd_turn_l/r (0.3 m/s + 1 rad/s),
+  stand, square (4 lados de 0.6 m: esquerda, frente, direita, trás, 2 s cada; |e| = erro de fechamento).
+* `teleop.py`: os dois robôs (IK do firmware e política) lado a lado com o mesmo comando do teclado, CoM +3 cm,
+  atrito 0.7. Física fixa: mostra vieses que a média sobre física sorteada dilui.
+* Referência IK (= robô atual, ação residual zero), 2 ms, física sorteada:
+
+  | cenário | v alcançada | \|head\| | slope CoM_x |
+  |---|---|---|---|
+  | forward | vx 0.285 | 0.006 | 0.01 |
+  | strafe | vy 0.146 de 0.3 | 0.184 | 9.04 |
+  | diagonal | 0.210 / 0.098 | 0.068 | 3.92 |
+  | spin | wz 0.976 | 0.231 | -0.19 |
+
+  O IK perde metade da velocidade lateral e gira até 0.42 rad no strafe; a direção do erro segue o CoM
+  (corr +0.87): é a falha do robô real que o simulador precisa reproduzir.
+
+## Professor (PPO, vê obs + estado privilegiado)
+
+### v1 (2026-11-30, RX 7600, 8 h, 905 iters, 8.9e7 passos)
+* Recompensa de direção exp(-h²/0.05): sem gradiente abaixo de ~0.02 rad. Melhor erro de direção no fim do
+  episódio 0.0164 (iter 333), depois subiu para 0.028.
+* Eval: strafe |head| 0.184 → 0.042, vy 0.146 → 0.243, slope 9.0 → 1.9; spin 0.231 → 0.050.
+
+### v2 (2026-12-01, bb8, `runs/teacher2b_bb8`, melhor = model_00200)
+* Mudanças: heading_sigma 0.05 → 0.005; atrito de rolamento sorteado; episódios dessincronizados; yaw do BNO086
+  (com viés/deriva) na obs.
+* Primeira tentativa: action_std explodiu (0.57 → 2.1) e a recompensa caiu depois do iter ~130. Causa: o env corta
+  a ação em [-1, 1], então o bônus de entropia infla o std de graça. Correção: std ≤ 1, ent_coef 0.005 → 0.001.
+* Platô iters 150–250 (recompensa 38.2, erro de direção 0.0059); piora depois. Parado no iter 506.
+* Eval it200 (2 ms): strafe |head| 0.015, slope 0.66; diagonal 0.009; spin 0.003 (it500: 0.012); ninguém caiu.
+* Eval completo com os cenários novos (2026-12-02, `runs/eval_v2_square.txt`):
+
+  | cenário | v alcançada | \|head\| | \|v err\| | pos x | pos y | \|e\| |
+  |---|---|---|---|---|---|---|
+  | forward | vx 0.302 | 0.003 | 0.008 | -3.6 cm | +0.3 | 4.1 cm |
+  | strafe_l | vy 0.242, vx -0.008 | 0.016 | 0.062 | -2.1 | **-23.0** | 23.6 |
+  | strafe_r | vy -0.242, vx +0.009 | 0.016 | 0.062 | +2.4 | **+23.2** | 23.7 |
+  | diagonal | 0.234 / 0.220 | 0.008 | 0.038 | -9.9 | -14.4 | 18.0 |
+  | spin | wz 1.001 | 0.003 | 0.010 | 0.0 | -0.3 | 2.0 |
+  | fwd_turn_l | 0.302, wz 1.002 | 0.004 | 0.011 | +8.2 | +2.8 | 8.8 |
+  | fwd_turn_r | 0.299, wz -1.002 | 0.003 | 0.013 | +7.8 | -3.2 | 8.7 |
+  | stand | 0 | 0.005 | 0.006 | +0.3 | -0.2 | 1.6 |
+  | square | | 0.004 | | **+6.5** | -1.5 | **7.3** |
+
+  Conclusões:
+  1. A direção está resolvida; a **velocidade lateral não**: strafe a 0.242 de 0.3 m/s (−20%), 23 cm curto em 3 s,
+     simétrico. Para frente faz 0.30. É a "inconsistência de velocidade entre direções" sentida no teleop.
+  2. O quadrado não fecha: 7.3 cm, quase todo em x. Os dois lados laterais curtos se cancelam em y; sobra o
+     componente frente/trás de cada strafe, que inverte com o lado (strafe_l vai para trás, strafe_r para frente),
+     ou seja, depende do CoM.
+  3. Causa: a recompensa de velocidade exp(-e²/0.02) é plana perto de zero (3 cm/s de erro custam ~4%) e nada
+     cobra posição. A política aprendeu a segurar a direção (cobrada com força) e deixou a velocidade escorregar.
+* Teleop (usuário, CoM +3 cm, 2026-12-01): drift parado **sempre para trás**, e strafe puro com componente para
+  trás mantendo a direção certa. Na média com CoM sorteado (stand: 1.6 cm) isso some, então é um viés por CoM,
+  aprendido pelo professor (os alunos copiaram o mesmo sentido), não limite de sensor.
+* Vídeo IK vs v2 (CoM +3 cm, 7 s strafe + 3 s frente): erro de direção final IK +24.4°, professor −0.1°
+  (`docs/media/teacher_vs_ik.mp4`).
+
+### v3 (2026-12-01 23:25, bb8, `runs/teacher3_bb8`, commit 858f115), em treino
+* Mudanças: posição de referência integrada do comando (girada pela direção de referência), erro de posição no
+  referencial do robô no estado privilegiado (arrastada além de 25 cm para um escorregão grande continuar
+  recuperável); recompensa de posição exp(-|e|²/0.0025) (e⁻¹ a 5 cm), termo de velocidade estreito
+  exp(-e²/0.001) (e⁻¹ a 3 cm/s); comandos "parado" 10% → 20%.
+* Progresso (média do rollout):
+
+  | iter | recompensa | erro direção fim ep. | termo posição | termo vel. fina |
+  |---|---|---|---|---|
+  | 50 | 37.0 | 0.091 | 0.13 | 0.34 |
+  | 100 | 46.2 | 0.014 | 0.24 | 0.54 |
+  | 125 | 48.3 | 0.014 | 0.31 | 0.56 |
+  | 150 | 48.3 | 0.014 | 0.24 | 0.43 |
+  | 207 | 43.6 | 0.011 | 0.15 | 0.39 |
+
+  A atenção: depois do iter ~125 posição e velocidade fina caem enquanto a direção melhora (std estável em 0.34,
+  não é a explosão do v2). A ver se é ruído ou troca de objetivo. Candidatos: model_00100/00150.
+
+## Alunos (DAgger, só veem as últimas 16 obs = 0.32 s)
+
+### a partir do professor v2 it200 (2026-12-01, bb8, 8192 envs, 400 iters)
+* A = MLP (337k parâmetros), B = GRU (75k, janela, sem estado carregado), C = Transformer causal (2 camadas,
+  d=128, 287k). GRU e TF deram CUDA OOM (Genesis ocupa ~13 GB dos 16): `--n-mb 32`.
+* Os três param no mesmo patamar de imitação (loss ~0.33, diferença média de ação ~0.45, recompensa ~34 vs 38
+  do professor): o limite parece estar na tarefa (informação privilegiada que a janela não recupera), não na
+  arquitetura.
+* Eval 2 ms:
+
+  | | forward \|head\| | strafe vy | strafe vx | strafe \|head\| | slope CoM_x | diagonal \|head\| | spin \|head\| |
+  |---|---|---|---|---|---|---|---|
+  | professor v2 | 0.003 | 0.242 | -0.008 | 0.016 | 0.67 | 0.008 | 0.003 |
+  | A MLP | 0.008 | 0.225 | **-0.029** | 0.031 | 1.43 | 0.021 | 0.030 |
+  | B GRU | 0.017 | 0.233 | -0.003 | 0.026 | 1.14 | 0.020 | 0.027 |
+  | C TF | 0.013 | 0.236 | -0.020 | **0.017** | 0.74 | **0.010** | 0.040 |
+
+  O TF empata com o professor na direção do strafe e diagonal, mas é o pior no giro.
+* Teleop (usuário, CoM +3 cm), erro de direção por comando (graus, média / máximo; IK máximo entre parênteses):
+
+  | comando | C TF | B GRU |
+  |---|---|---|
+  | parado | 1.4 / 4.4 (28) | 1.3 / 3.3 (31) |
+  | strafe vy+ | 0.8 / 2.2 (28) | 0.5 / 1.4 (22) |
+  | strafe vy− | 2.1 / 3.8 (28) | 2.7 / 3.7 (22) |
+  | frente | 1.6 / 7.4 (26) | 1.8 / 4.9 (22) |
+  | frente + giro wz+ | **5.2 / 10.6** (15) | **5.8 / 18.2** (9.5) |
+  | frente + giro wz− | 2.5 / 5.4 (7.5) | 1.5 / 3.5 (5.9) |
+  | strafe + giro | 5.2 / 7.7 (12) | 5.1 / 8.1 (8.2) |
+
+  Conclusões: andar + girar para a esquerda é o pior caso (GRU 18°, pior que o IK); strafe com assimetria 3–5×
+  entre os lados; parado ~1.4° contra ~0.3° do professor. Os dois alunos têm os mesmos defeitos e o usuário
+  confirmou que vêm do professor (com o CoM +3 cm do teleop). Na média com CoM sorteado o professor v2 vai bem em
+  fwd_turn (0.004), então são vieses de um CoM específico.
+
+## Decisões e ideias em aberto
+* Na implantação: com comando zero, zerar o residual da política (os motores de passo seguram o robô). Combinado
+  como útil, não implementado.
+* Avaliar com CoM fixo (+3 cm, como o teleop) além da média sorteada, para pegar vieses por CoM.
+* Alunos: refazer a partir do v3. Se o patamar de imitação continuar, tentar janela maior, GRU com estado
+  carregado, mais épocas; métrica fora da distribuição (atrito/CoM além da faixa de treino) ainda não existe.
+* Calibrar o atrito de rolamento no robô real (meados de dez/2026): é o maior risco sim-to-real.
+
+## Infra (resumo)
+* bb8 (Core Ultra 7 265K + RTX 5070 Ti 16 GB): 8192 envs ≈ 21–22k passos/s; o gargalo é 1 thread de CPU lançando
+  kernels do Genesis. RX 7600 (PC): ~2.6k passos/s; eval completo de uma política leva ~2 h.
+* Teleop: no Windows o viewer do Genesis trava (0xC0000005); no WSL usar `GALLIUM_DRIVER=d3d12` (`runs/teleop.sh`),
+  senão renderiza na CPU (llvmpipe, ~10 fps).
