@@ -97,10 +97,6 @@ def wrap(a):
     return torch.remainder(a + math.pi, 2 * math.pi) - math.pi
 
 
-def vel_ang_z(robot):
-    return robot.get_ang()[:, 2]   # world yaw rate; = body z rate on flat ground
-
-
 class HolodexEnv:
     num_obs = 3 + 3 + 3 + 3 + 4 + 4 + 1  # cmd, gyro, accel, gravity, wheel vel, last action, BNO086 yaw - heading ref
     num_privileged = 19                # see PRIV
@@ -152,6 +148,7 @@ class HolodexEnv:
         self.friction, self.payload_m, self.com_offset, self.torque0 = z(4), z(1), z(3), z(4)
         self.gyro_b, self.gyro_k = z(3), z(1)
         self.last_vel, self.acc_w, self.heading_ref, self.yaw_est = z(3), z(3), z(), z()
+        self.yaw_prev = z()
         self.pos_ref = z(2)
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
@@ -218,7 +215,7 @@ class HolodexEnv:
         self.gyro_b[envs] = c.gyro_bias * torch.randn(k, 3, device=self.dev)
         self.gyro_k[envs] = self._u(c.gyro_scale, k, 1)
         for t in (self.wheel_target, self.action, self.last_action, self.last_vel, self.acc_w, self.heading_ref,
-                  self.yaw_est):
+                  self.yaw_est, self.yaw_prev):
             t[envs] = 0.0                    # heading_ref = yaw_est = 0 = yaw of qpos0
         self.pos_ref[envs] = self.qpos0[:2]
         self.step_count[envs] = 0
@@ -255,7 +252,10 @@ class HolodexEnv:
         self.heading_ref += self.cmd[:, 2] * c.ctrl_dt            # heading the command asks for
         self.gyro_b += c.gyro_bias_walk * math.sqrt(c.ctrl_dt) * torch.randn_like(self.gyro_b)
         # BNO086 game rotation vector yaw (no magnetometer): integrated gyro, so it inherits bias and scale error
-        self.yaw_est += (self.gyro_k[:, 0] * vel_ang_z(self.robot) + self.gyro_b[:, 2]) * c.ctrl_dt
+        # integrate the true yaw change over the step (the BNO integrates at ~400 Hz; Euler on the 50 Hz rate drifted)
+        yaw = self.yaw()
+        self.yaw_est += self.gyro_k[:, 0] * wrap(yaw - self.yaw_prev) + self.gyro_b[:, 2] * c.ctrl_dt
+        self.yaw_prev = yaw
         self.global_step += 1
         if self.global_step % self.rolling_steps == 0:
             self._resample_rolling()

@@ -306,6 +306,15 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
 * O professor quase não acumula erro em 80 s (vê a pose privilegiada); o aluno deriva em posição e, nos oitos, em
   direção. Usuário: o professor ficou muito bom, o foco agora são os alunos.
 
+### Correção do yaw do BNO e alunos v5 (2026-12-02 ~20:00)
+* `yaw_est` agora integra a variação do yaw verdadeiro em cada passo (vezes a escala do giro, mais o viés), no
+  lugar de Euler na velocidade angular instantânea a 50 Hz. `runs/yaw_gap.py 2` (sem viés, escala 1): diferença
+  entre a obs e a direção verdadeira 0.009 → 0.0000 rad em 20 s. Muda as obs, então os alunos v4 ficam com o
+  artefato; o professor v4 continua o mesmo (vê a direção privilegiada).
+* Lançados na bb8 (`/draft-nvme/alls/run_students5.sh`, tmux `students5`, a partir do professor v4 it400, 400 iters
+  cada, eval em `runs/eval_students5.txt`, fim ALLDONE): C + odometria no perfil real (25 Hz, 60 ms, deriva 0.005,
+  perda 0.05) e C sem odometria para comparar com o C v4.
+
 ### Odometria externa para o aluno (2026-12-02, decisão com o usuário)
 * Contexto (usuário): o robô já tem odometria por scan matching com small_gicp. Na Orange Pi roda a 30 Hz, ~30% de
   CPU (até 70% em movimentos bruscos ou tracking lost). Testado movendo a câmera com o braço; velocidade máxima
