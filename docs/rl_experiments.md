@@ -322,6 +322,24 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   export; os dados de 48 GB sobreviveram). `train_motion.py --resume` agora retoma de modelo, otimizador e
   agenda (commit cbeffcd), e o script usa isso, então pode ser relançado após outra queda. Docker rootless
   reiniciado à mão (tmux `dockerd`, `bash -x /usr/bin/dockerd-rootless.sh` com o docker-env.sh).
+* Usuário pediu só a inclinação 0° por enquanto (10°/20° ficam com dados prontos). **Resultado 0° (2026-12-02
+  13:33, 20 épocas, `runs/motion_p0/`)**, RMSE na validação (desvio do rótulo vx 0.200, vy 0.083, wz 0.435):
+
+  | | vx | vy | wz |
+  |---|---|---|---|
+  | época 19 (eval do treino) | 0.085 (−58%) | 0.066 (−20%) | 0.135 (−69%) |
+  | export FP32 (outra amostra, desvio 0.192/0.076/0.430) | 0.072 | 0.059 | 0.104 |
+  | export INT8 (PTQ por tensor) | 0.135 | 0.067 | 0.106 |
+
+  Por cena (FP32): clutter vx 0.064 / wz 0.085, parede 0.096 / 0.178, vazio 0.101 / 0.129.
+  1. Translação aprendeu nas épocas finais (lr baixo): vx −58–62%. vy (strafe) só −20–22%: o pior eixo é
+     justamente o que interessa. A validação oscilava muito no meio (0.10 ↔ 0.31 em vx) e estabilizou no fim.
+  2. INT8 quase dobra o erro de vx (0.072 → 0.135) e muda o token em 17%; vy e wz quase não sofrem. Para a NPU
+     precisa de QAT ou primeira camada em precisão maior.
+  3. A ver: 10°/20° (chão no quadro) devem ajudar vy; intervalo maior entre quadros; resolução maior.
+* Varredura de odometria começou às 13:34. Primeiro aluno (good: 25 Hz, 40 ms, sem deriva/perda): loss 0.019–0.022
+  e gap 0.11–0.12 (C sem odometria: 0.21 / 0.39; C + só twist: 0.156 / 0.318), erro de direção no fim do episódio
+  0.005–0.007, **igual ao professor** (C sem odometria ~0.037). Com pose externa boa, a destilação fecha a lacuna.
 
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
