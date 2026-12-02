@@ -172,6 +172,9 @@ def prefetch(sh, batches, pin):
             yield b, data
 
 
+BLIND = False   # --blind: zero the image, so the net has only the IMU + wheel prior (floor for the ablation)
+
+
 def prep(sh, rows, dcfg, dev, flip=False, data=None):
     """data: sh.batch(rows) already gathered (prefetch)."""
     cur, prev, y, scene, pitch, prior = sh.batch(rows) if data is None else data
@@ -184,7 +187,8 @@ def prep(sh, rows, dcfg, dev, flip=False, data=None):
         # prior under the mirror: gyro x, z flip; left/right wheels swap (FL, FR, RL, RR -> FR, FL, RR, RL)
         pm = torch.cat([prior[:, :3] * torch.tensor([-1.0, 1.0, -1.0], device=dev), prior[:, [4, 3, 6, 5]]], -1)
         prior = torch.where(f[:, None], pm, prior)
-    return enc_input(cur, prev, dcfg.range[0]), y, scene, pitch, prior
+    x = enc_input(cur, prev, dcfg.range[0])
+    return (x * 0 if BLIND else x), y, scene, pitch, prior
 
 
 @torch.no_grad()
@@ -244,9 +248,12 @@ def main():
     ap.add_argument("--eval-n", type=int, default=20000)
     ap.add_argument("--s2d", type=int, default=0, help="4 = XFeat-like space-to-depth stem")
     ap.add_argument("--prior", action="store_true", help="twist head also gets the IMU + wheel prior")
+    ap.add_argument("--blind", action="store_true", help="zero the image input (prior-only baseline)")
     ap.add_argument("--resume", action="store_true", help="continue from OUT/last.pt (model, optimizer, schedule)")
     ap.add_argument("--bench", type=int, default=0, help="time N batches of the data path and of the train step, exit")
     a = ap.parse_args()
+    global BLIND
+    BLIND = a.blind
     os.makedirs(a.out, exist_ok=True)
     dev = torch.device(a.device)
     if dev.type == "cuda":

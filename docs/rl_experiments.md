@@ -400,6 +400,23 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   amostras/s (15 ms/lote, já limitado pela GPU dividida com o aluno a 100%). O passo completo não coube nos ~650 MB
   livres da GPU, fica para medir com a GPU livre. Equivalência: 400 iters em CPU, mesma semente, código velho e
   novo dão perdas e RMSE idênticos (it 400 −1.585; vx/vy/wz 0.105/0.048/0.363).
+* **Ablação (2026-12-02 16:13–16:41, bb8, inclinação 0°, 20 épocas cada, `runs/motion_ablate.txt`)**, RMSE na
+  validação na época 19:
+
+  | variante | vx | vy | wz | tempo |
+  |---|---|---|---|---|
+  | base (só visão, acima) | 0.085 | 0.066 | 0.135 | ~2 min/época |
+  | prior (IMU + rodas na cabeça) | **0.036** | **0.025** | **0.035** | ~42 s/época |
+  | s2d 4 + prior | 0.037 | 0.025 | 0.037 | ~22 s/época |
+  | s2d 4 + prior + intervalo 240 ms | 0.038 | 0.026 | 0.039 | ~20 s/época |
+
+  * O prior derruba os três eixos: vy −62% vs a base (−70% vs o desvio do rótulo), wz −74%. A validação não
+    oscilou mais no fim.
+  * s2d não muda a precisão e treina ~2× mais rápido (resolução menor depois do tronco); fica como padrão para a
+    resolução maior. O intervalo de 240 ms não ajudou.
+  * Falta saber quanto disso é a visão: wz vem quase direto do giroscópio. Próximo passo: o mesmo treino com a
+    imagem zerada (só prior) como piso; se ficar perto, a CNN não está agregando.
+  * O tempo por época caiu de ~2 min para 20–40 s com a correção do gargalo de CPU (GPU livre agora).
 
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
