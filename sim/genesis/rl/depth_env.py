@@ -8,6 +8,9 @@ shows the real displacement. A flat floor looks the same standing or driving, so
     Size variety comes from the subset each env shows. Fixed rigid entities, not kinematic ones: BatchRenderer leaves
     kinematic entities out. No collision: they cost no physics, but the robot can drive through them (see report).
   * Scene types per env: clutter, one wall, empty floor (depth uninformative: the network must learn to tell).
+  * Room: with room_p, 4 walls of a random rectangle (room_size) around the robot, on top of the scene type. The
+    first CUDA samples without it were half invalid (nothing within range above the horizon) and the rest flat floor.
+    The walls are room_wall_len long whatever the room size: past the corners they hide behind the crossing wall.
   * Camera: mounted like demo.py (camera_link on base_link), rendered every `every` control steps for all envs at
     once. renderer="batch" is Genesis' BatchRenderer (gs_madrona, CUDA + Linux only, UNTESTED here); "raster" is the
     normal rasterizer with split_envs (one render per env: CPU tests only).
@@ -47,8 +50,8 @@ class DepthCfg:
     renderer: str = "batch"            # "batch" (Madrona, CUDA) or "raster" (per-env loop, CPU tests)
     noise: bool = True                 # apply sensor_model in the env; the data generator stores clean depth instead
     # obstacle pool (sizes drawn once at build, seeded)
-    n_box: int = 8
-    n_leg: int = 8
+    n_box: int = 12
+    n_leg: int = 12
     n_person: int = 4
     n_wall: int = 3
     box_xy: tuple = (0.2, 1.0)         # [m] side
@@ -61,8 +64,11 @@ class DepthCfg:
     wall_thick: float = 0.1
     wall_h: float = 2.5
     scene_p: tuple = (0.8, 0.1, 0.1)   # clutter, single wall, empty
+    room_p: float = 0.8                # share of envs inside a closed room (indoors is the target)
+    room_size: tuple = (3.0, 10.0)     # [m] side lengths, drawn independently
+    room_wall_len: float = 10.5        # >= max room side + thickness
     active_p: tuple = (0.2, 0.9)       # clutter: per-env share of the pool shown
-    place_r: tuple = (0.8, 7.0)        # [m] distance of the obstacle (wall: its near face) from the robot centre
+    place_r: tuple = (0.8, 5.0)        # [m] distance of the obstacle (wall: its near face) from the robot centre
     keepout: float = 0.8               # [m] min robot-centre-to-footprint distance; robot half-diagonal is ~0.38 m
     # sensor model (Astra-like)
     range: tuple = (0.6, 8.0)          # [m] outside -> invalid
@@ -110,6 +116,24 @@ def place_obstacles(half, is_wall, k, c: DepthCfg, dev):
     active = torch.where((scene == 0)[:, None], active, (scene == 1)[:, None] & one_wall)
     active &= footprint_dist(xy, yaw, half) > c.keepout   # rejected rather than resampled: never on the robot
     return xy, yaw, active, scene
+
+
+def place_room(k, c: DepthCfg, dev):
+    """Walls of a random rectangular room with the robot (origin) inside at least keepout from each wall:
+    xy (k, 4, 2), yaw (k, 4), active (k, 4). Wall order: +x, -x, +y, -y sides of the room frame."""
+    u = lambda lo, hi, *s: lo + (hi - lo) * torch.rand(*s, device=dev)   # noqa: E731
+    size = u(*c.room_size, k, 2)                                         # (W along room x, L along room y)
+    off = (torch.rand(k, 2, device=dev) * 2 - 1) * (size / 2 - c.keepout - c.wall_thick)   # robot in the room frame
+    rot = u(-math.pi, math.pi, k)
+    t = c.wall_thick / 2
+    hx, hy = size[:, 0] / 2 + t, size[:, 1] / 2 + t
+    z = torch.zeros_like(hx)
+    centre = torch.stack([torch.stack([hx, z], -1), torch.stack([-hx, z], -1),
+                          torch.stack([z, hy], -1), torch.stack([z, -hy], -1)], 1) - off[:, None]
+    cr, sr = torch.cos(rot)[:, None], torch.sin(rot)[:, None]
+    xy = torch.stack([cr * centre[..., 0] - sr * centre[..., 1], sr * centre[..., 0] + cr * centre[..., 1]], -1)
+    yaw = rot[:, None] + torch.tensor([0.0, 0.0, math.pi / 2, math.pi / 2], device=dev)   # wall box is thin along x
+    return xy, yaw, torch.rand(k, device=dev) < c.room_p
 
 
 def sensor_model(d, c: DepthCfg):
@@ -169,6 +193,8 @@ class DepthEnv(HolodexEnv):
             ln = rng.uniform(*c.wall_len)
             add("wall", gs.morphs.Box(size=(c.wall_thick, ln, c.wall_h), **common), c.wall_thick / 2, ln / 2, c.wall_h / 2)
         self.obst_kind, self._half, self._z = kinds, half, z
+        self.room = [self.scene.add_entity(gs.morphs.Box(size=(c.wall_thick, c.room_wall_len, c.wall_h), **common))
+                     for _ in range(4)]
         w, h = c.res
         self.depth_cam = self.scene.add_camera(res=(w, h), fov=ORBBEC_VFOV, near=0.05, far=c.range[1] + 2.0, GUI=False)
         if c.renderer == "batch":
@@ -177,6 +203,8 @@ class DepthEnv(HolodexEnv):
     def _post_build(self):
         c, N, dev = self.dcfg, self.n, self.dev
         self.obst_links = [e.base_link_idx for e in self.obst]
+        self.room_links = [e.base_link_idx for e in self.room]
+        self.in_room = torch.zeros(N, device=dev, dtype=torch.bool)
         self.obst_half = torch.tensor(self._half, device=dev, dtype=gs.tc_float)
         self.obst_z = torch.tensor(self._z, device=dev, dtype=gs.tc_float)
         self.obst_wall = wall_mask(self.obst_kind).to(dev)
@@ -208,6 +236,12 @@ class DepthEnv(HolodexEnv):
         quat = torch.stack([torch.cos(yaw / 2), torch.zeros_like(yaw), torch.zeros_like(yaw), torch.sin(yaw / 2)], -1)
         self.solver.set_base_links_pos(pos, self.obst_links, envs_idx=envs)
         self.solver.set_base_links_quat(quat, self.obst_links, envs_idx=envs)
+        rxy, ryaw, self.in_room[envs] = place_room(k, c, self.dev)
+        rpos = torch.cat([rxy + self.qpos0[:2], torch.full((k, 4, 1), c.wall_h / 2, device=self.dev)], -1)
+        rpos = torch.where(self.in_room[envs][:, None, None], rpos, torch.tensor([0.0, 0.0, HIDE_Z], device=self.dev))
+        rquat = torch.stack([torch.cos(ryaw / 2), torch.zeros_like(ryaw), torch.zeros_like(ryaw), torch.sin(ryaw / 2)], -1)
+        self.solver.set_base_links_pos(rpos, self.room_links, envs_idx=envs)
+        self.solver.set_base_links_quat(rquat, self.room_links, envs_idx=envs)
         # camera_link in base_link: holodex.yaml xyz, tilted down by pitch (+y rotation), plus the mount error
         self.cam_pitch[envs] = pitch = self._u(c.pitch, k)
         rpy = c.jitter_rot * torch.randn(k, 3, device=self.dev)

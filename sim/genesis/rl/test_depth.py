@@ -11,7 +11,7 @@ import sys
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from depth_env import DepthCfg, DepthEnv, footprint_dist, place_obstacles, sensor_model  # noqa: E402
+from depth_env import DepthCfg, DepthEnv, footprint_dist, place_obstacles, place_room, sensor_model  # noqa: E402
 from holodex_env import PRIV, EnvCfg  # noqa: E402
 
 
@@ -40,6 +40,19 @@ def check_placement():
           f"{active[scene == 0].float().mean():.2f} of pool shown in clutter, scene shares {share}")
 
 
+def check_room():
+    c = DepthCfg()
+    xy, yaw, on = place_room(5000, c, "cpu")
+    half = torch.tensor([c.wall_thick / 2, c.room_wall_len / 2])
+    d = footprint_dist(xy, yaw, half.expand(*yaw.shape, 2))                       # robot to each wall's slab
+    assert (d > c.keepout - 1e-4).all() and (d < c.room_size[1]).all(), (d.min(), d.max())
+    # robot inside: opposite walls on opposite sides (their centres' midpoint is the room centre)
+    gap = (xy[:, 0] - xy[:, 1]).norm(dim=-1) - c.wall_thick, (xy[:, 2] - xy[:, 3]).norm(dim=-1) - c.wall_thick
+    for g in gap:
+        assert (g > c.room_size[0] - 1e-3).all() and (g < c.room_size[1] + 1e-3).all()
+    print(f"room ok: wall dist {d.min():.2f}..{d.max():.2f} m, share in room {on.float().mean():.2f}")
+
+
 def check_sensor():
     c = DepthCfg(drop_p=0.0)
     d = torch.linspace(0.1, 12.0, 96)[None, None].repeat(4, 72, 1)        # smooth ramp along x
@@ -63,7 +76,7 @@ def check_sensor():
 
 
 def check_env(backend, n):
-    c = DepthCfg(renderer="raster", res=(64, 48), scene_p=(0.0, 0.0, 1.0), pitch=(0.0, math.radians(25)))
+    c = DepthCfg(renderer="raster", res=(64, 48), scene_p=(0.0, 0.0, 1.0), room_p=0.0, pitch=(0.0, math.radians(25)))
     env = DepthEnv(n, EnvCfg(dt=0.005), c, backend=backend)
     d = env.render_depth()
     assert d.shape == (n, 48, 64)
@@ -72,6 +85,13 @@ def check_env(backend, n):
     r = torch.corrcoef(torch.stack([floor.cpu(), env.cam_pitch.cpu()]))[0, 1].item()
     assert r > 0.9, r
     print(f"tilt ok: corr(pitch, floor share) = {r:.3f}")
+    # a room fills the upper half that the open floor leaves invalid
+    env.dcfg.room_p = 1.0
+    env.reset_idx(torch.arange(n, device=env.dev))
+    up = (env.render_depth()[:, :24] < c.range[1]).float().mean().item()
+    up0 = (d[:, :24] < c.range[1]).float().mean().item()
+    assert up > up0 + 0.2, (up, up0)          # walls beyond 8 m or above the ray stay invalid
+    print(f"room ok: {up:.2f} of the upper half within range (open floor: {up0:.2f})")
     # a reset moves the obstacles and the robot; the next render must already see that
     env.dcfg.scene_p = (1.0, 0.0, 0.0)
     env.reset_idx(torch.arange(n, device=env.dev))
@@ -108,6 +128,7 @@ def main():
     a = ap.parse_args()
     torch.manual_seed(0)
     check_placement()
+    check_room()
     check_sensor()
     check_env(a.backend, a.n_envs)
     print("all depth checks passed")
