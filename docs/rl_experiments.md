@@ -780,7 +780,13 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   2. **O TF vence em correção de posição no strafe e no quadrado** (`square 7.5 cm` vs `12.0 cm`, `strafe 10 s
      32.5/43.6 cm` vs `37.7/52.8 cm`, `stand 2.7` vs `4.5 cm`): o MLP confia menos na pose do GICP (fica quase
      insensível a `degen=0/1`), evitando saltos mas deixando escapar mais velocidade lateral (`vy = 0.282/-0.267`).
-  3. **Vídeo comparativo** `docs/media/teacher_vs_student6_mlp_gicp.mp4` disparado na RX 7600 via subagente.
+  3. **Vídeo comparativo** `docs/media/teacher_vs_student6_mlp_gicp.mp4` (6.3 min na RX 7600, mesma realização de
+     `preset=gicp` que o vídeo do TF, 80 s):
+     - 3 quadrados: `20.6 cm, −1.6°` (TF: **13.4 cm, −1.2°**; sem odom: `27.9 cm`)
+     - 3 oitos: `43.9 cm, −3.4°` (TF: **31.5 cm, −2.3°**; sem odom: `62.4 cm`)
+     - frente/trás ×2: `33.3 cm, −4.6°` (TF: **16.0 cm, −4.7°**; sem odom: `67.4 cm, +9.4°`)
+     Confirma o eval: em trajetória longa de 80 s, o **TF aproveita bem melhor a pose do GICP** para manter a
+     posição (termina em 16 cm vs 33 cm do MLP), enquanto ambos seguram a direção de forma parecida (~−4.6°).
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
