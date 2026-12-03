@@ -665,3 +665,9 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   * **Giro 1 / 2 / 3 rad/s (20 s):** tempo `LOST` **74.3 / 76.1 / 76.8%**, duração mediana **5.50 / 2.92 / 1.96 s**,
     salto na volta pos med/p90 **15.8 / 39.7 cm**, yaw med/p90 **46 / 134 mrad**.
   * **Zero host sync** no `Odom.__call__` (todas as atualizações e resets mascarados via `torch.where`).
+* **Fila lançada na bb8** (2026-12-02 23:32, tmux `student6`, `/draft-nvme/alls/run_student6_gicp.sh`, log em
+  `runs/student6_queue.log`, saída em `runs/eval_student6_gicp.txt` terminando com `S6DONE`): aguarda `ROBUSTDONE`
+  de `eval_odom_robust.txt`, sincroniza `staging_s6/` (`train_student.py`, `check_dt.py`, `test_odom.py`), valida
+  `test_odom.py`, avalia `student5_tf_gicp` sob `--odom preset=gicp` (3 s rand/+3 cm e 10 s), treina
+  `student6_tf_gicp` (400 iters, 8192 envs, `--odom-preset gicp`, a partir do professor v4 it400) e avalia o
+  `student6_tf_gicp` (3 s rand/+3 cm, 10 s rand, só cenas informativas `degen_p=0` e só degeneradas `degen_p=1`).
