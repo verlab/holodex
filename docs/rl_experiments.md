@@ -904,6 +904,16 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      3 s, `0.115/0.140` em 10 s) e piorou `square` (`21.8 cm`, `pos x +21 cm` nos trechos laterais). Mesmo assim,
      comprova que **congelar o codificador da Etapa 1 é essencial** (descongelar com `aux_w=0.1` destruiu a
      velocidade lateral).
+  3. **Vídeo comparativo 100% E2E (`record_compare.py` adaptado para `DepthEnv` + PiP de profundidade 128×96):**
+     `docs/media/teacher_vs_student6_tfd_frozen.mp4` (16.4 MiB, 80 s em sala fechada 6.5×6.5 m com obstáculos,
+     99.7% pares de profundidade válidos):
+     - 3 quadrados: professor `4.8 cm, −0.4°` vs **Student D `39.8 cm, +2.8°`**
+     - 3 oitos: professor `4.4 cm, +0.9°` vs **Student D `78.7 cm, +5.2°`**
+     - frente/trás ×2: professor `4.2 cm, −0.2°` vs **Student D `90.4 cm, +4.8°`**
+     Confirma o contraste arquitetural chave para o paper: o D ponta a ponta (visão de 2 quadros → velocidade)
+     corrige bem o escorregamento instantâneo no strafe (`vy = 0.299`), mas sem memória de pose global (submapa)
+     qualquer viés residual acumula em 80 s (`90.4 cm` vs `4.9–10.6 cm` dos alunos com GICP realista). Mesmo assim,
+     a direção final (`+4.8°`) ficou bem melhor que C v4 sem odometria (`+9.4°`).
 * **Nota de infra (`student6_gru_gicp_h32`):** com `8192 envs` e `hist=32`, o forward do `nn.GRU` no rollout tentou
   alocar `2.05 GiB` sobre `1.94 GiB` livres após o Genesis (`13.52 GiB`), dando CUDA OOM às 07:43. Relançado às
   07:54 em tmux `gru_h32` com `--n-envs 4096 --n-mb 32` (~50 min com evals → concluído às 08:55).
