@@ -84,7 +84,7 @@ class Odom:
 
     def __init__(self, delay, noise, pose=False, hz=50.0, pose_noise=0.005, drift=0.0, lost_p=0.0, lost_s=(0.5, 3.0),
                  jump=0.02, ctrl_dt=0.02):
-        self.delay, self.noise, self.pose, self.ring = delay, noise, pose, None
+        self.delay, self.noise, self.pose, self.ring = int(delay), noise, pose, None
         self.every = max(1, round(1.0 / (hz * ctrl_dt)))     # shortcut: 30 Hz rounds to every 2 steps = 25 Hz
         self.pose_noise, self.drift, self.lost_p, self.jump, self.dt = pose_noise, drift, lost_p, jump, ctrl_dt
         self.lost_steps = tuple(round(s / ctrl_dt) for s in lost_s)
