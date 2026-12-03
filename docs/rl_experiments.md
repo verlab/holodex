@@ -906,7 +906,15 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      velocidade lateral).
 * **Nota de infra (`student6_gru_gicp_h32`):** com `8192 envs` e `hist=32`, o forward do `nn.GRU` no rollout tentou
   alocar `2.05 GiB` sobre `1.94 GiB` livres após o Genesis (`13.52 GiB`), dando CUDA OOM às 07:43. Relançado às
-  07:54 em tmux `gru_h32` com `--n-envs 4096 --n-mb 32` (~50 min com evals → termina ~08:45).
+  07:54 em tmux `gru_h32` com `--n-envs 4096 --n-mb 32` (~50 min com evals → concluído às 08:55).
+* **Eval `student6_gru_gicp_h32` (B `gru` com `--hist 32`, 4096 envs, 400 iters, 2026-12-03 08:54,
+  `runs/eval_student6_gru_h32.txt`)**: fim do treino loss `0.146`, gap `0.345`, ep_rew `40.0`, `|head|` `0.023`,
+  `fell=0`. Piorou nitidamente frente ao `B gru h=16` e ao `C tf h=32`:
+  - 3 s / 10 s: `forward 5.7 / 7.5 cm (0.006/0.011)`, `strafe_l vy 0.231 (26.9 / 81.2 cm)`, `strafe_r vy −0.217
+    (30.8 / 94.7 cm)`, `diagonal 29.4 / 89.7 cm`, `spin 0.080 / 0.118`, `square 9.2 cm / 0.011 rad`.
+  - **Conclusão arquitetural:** diferente do Transformer (onde dobrar a janela `h=16 → h=32` derrubou `diagonal`
+    10 s pela metade `41.8 → 22.8 cm` e os oitos `31.5 → 16.7 cm`), a GRU em janela (78k parâmetros, sem estado
+    carregado) degrada com `h=32` (e metade dos envs). O ponto ótimo da GRU é **`h=16`**.
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
