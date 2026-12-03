@@ -810,7 +810,13 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      em 3 s (`0.025`, máx `0.077`)**, mantendo imunidade ao modo degenerado (`degen=0/1` praticamente idênticos).
   2. **Ponto fraco em 10 s:** desenvolve alguns picos de direção em `strafe_l` (`0.039`, máx `0.406`), `diagonal`
      (`0.038`, máx `0.257`) e `spin` (`0.107`, máx `0.528`), onde MLP e TF seguram melhor a estabilidade longa.
-  3. **Vídeo comparativo** `docs/media/teacher_vs_student6_gru_gicp.mp4` disparado na RX 7600 via subagente.
+  3. **Vídeo comparativo** `docs/media/teacher_vs_student6_gru_gicp.mp4` (6.5 min na RX 7600, mesma realização de
+     `preset=gicp` que os vídeos de A e C, 80 s):
+     - 3 quadrados: **`5.6 cm, −1.4°`** (TF: `13.4 cm, −1.2°`; MLP: `20.6 cm, −1.6°`; professor: `10.2 cm`)
+     - 3 oitos: **`15.5 cm, −2.5°`** (TF: `31.5 cm, −2.3°`; MLP: `43.9 cm, −3.4°`; professor: `3.8 cm`)
+     - frente/trás ×2: **`4.9 cm, −5.0°`** (TF: `16.0 cm, −4.7°`; MLP: `33.3 cm, −4.6°`; professor: `4.9 cm`)
+     **Melhor desempenho de posição nos 80 s entre A, B e C** (metade do erro do TF nos oitos e empatado com o
+     professor no fim em 4.9 cm), usando apenas ~78k parâmetros — ótimo candidato para CPU da Orange Pi.
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
