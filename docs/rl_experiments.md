@@ -840,7 +840,13 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      o pico de `fwd_turn_r` 10 s (`0.75 → 0.36 rad`).
   2. **Trade-off:** no quadrado curto (lados de 2 s) e em `strafe_l` +3 cm, ficou ligeiramente atrás do `h=16` e do
      GRU (`square 13.0 vs 7.5/7.2 cm`, `strafe_l +3 cm |head| 0.038 vs 0.014/0.011`).
-  3. **Vídeo comparativo** `docs/media/teacher_vs_student6_tf_h32.mp4` disparado na RX 7600 via subagente.
+  3. **Vídeo comparativo** `docs/media/teacher_vs_student6_tf_h32.mp4` (6.5 min na RX 7600, mesma realização de
+     `preset=gicp` de A, B e C `h=16`, 80 s):
+     - 3 quadrados: `15.3 cm, −2.7°` (`h=16`: `13.4 cm`; GRU: **5.6 cm**; MLP: `20.6 cm`)
+     - 3 oitos: **`16.7 cm, −2.5°`** (`h=16`: `31.5 cm`; GRU: **15.5 cm**; MLP: `43.9 cm`) — cortou o erro nos
+       oitos quase pela metade frente ao `h=16`!
+     - frente/trás ×2: **`10.6 cm, −4.4°`** (`h=16`: `16.0 cm, −4.7°`; GRU: **4.9 cm, −5.0°**; MLP: `33.3 cm`) —
+       melhor direção final entre os quatro alunos com odometria.
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
