@@ -946,7 +946,7 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   * Monitoramento automático configurado a cada 30 min até ~09:00 para acompanhar progresso, registrar resultados no
     diário e disparar gravação de vídeos na RX 7600 via subagente.
 
-### Revisão do trabalho da madrugada (Claude, 2026-12-03)
+### Revisão do trabalho da madrugada (2026-12-03)
 * `ODOM_PRESETS["gicp"]` conferido no código: segue o modelo proposto pelo `gicp_sim` (LOST ligado a `|ω|` com
   recuperação por retorno de direção, deriva por distância/giro, modo degenerado por episódio, cauda pesada nos saltos),
   sem sync de host. Parece correto.
