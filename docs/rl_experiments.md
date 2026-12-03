@@ -1097,3 +1097,72 @@ Conclusões:
    - **Tmux `train_s7_ideal`** (`/draft-nvme/alls/run_student7_ideal.sh`, enfileirado após `STUDENT7DONE`): treina
      **`student7_tf_odom_ideal`** (`--odom-preset ideal`) como teto absoluto de desempenho e avalia em `ideal`,
      `gicp_v2`, `gicp` v1 e stress (`runs/eval_student7_tf_odom_ideal.txt`, `STUDENT7IDEALDONE`).
+
+### Escada de controle `student7`: `gicp` v1 × `gicp_v2` × `ideal` (2026-12-03 15:35 / 17:54)
+Arquitetura idêntica nos três pontos (`C tf h=32`, 289.796 params, 8192 envs, 400 iters, `teacher4_bb8/model_00400.pt`,
+`dt=2 ms`, 1024 envs, `fell=0` em todos os blocos). Saídas locais: `runs/eval_student7_tf_gicp_v2.txt` (`STUDENT7DONE`
+às 15:35) e `runs/eval_student7_tf_odom_ideal.txt` (`STUDENT7IDEALDONE` às 17:54); checkpoints copiados para
+`runs/student7_tf_{gicp_v2,odom_ideal}/last.pt`.
+
+Fim do treino (iter 390–399):
+- `student6_tf_gicp_h32` (`v1`): loss `0.100`, gap `0.299`, ep_rew `42.0`, `|head|` `0.0190`.
+- `student7_tf_gicp_v2` (`v2`): loss **`0.074`**, gap **`0.256`**, ep_rew `42.5`, `|head|` **`0.0143`**.
+- `student7_tf_odom_ideal` (`ideal`): loss **`0.0103`**, gap **`0.081`**, ep_rew **`43.5`**, `|head|` **`0.004–0.007`**.
+
+#### 1. Teto de desempenho in-distribution (10 s, `|e| cm / |head| rad`)
+
+| cenário (10 s) | `s6_h32` em `gicp_v2` (treino v1) | **`s7_v2` em `gicp_v2`** (`degen=0`) | **`s7_ideal` em `ideal` (TETO)** | `s7_ideal` em `gicp_v2` (OOD!) |
+|---|---:|---:|---:|---:|
+| `forward` | 4.0 / **0.008** | **3.6** / 0.010 (`3.0 / 0.006`) | **1.6 / 0.005** | 17.8 / 0.050 |
+| `strafe_l` (`vy`) | 25.8 / 0.032 (`0.291`) | **20.9 / 0.015** (`0.302` · `19.9 / 0.013`) | **11.4 / 0.016** (`0.301`) | 62.3 / 0.052 (`0.253`) |
+| `strafe_r` (`vy`) | 29.7 / 0.026 (`-0.296`) | **22.6 / 0.015** (`-0.294` · `21.0 / 0.011`) | **18.4 / 0.012** (`-0.287`) | 80.6 / 0.049 (`-0.215`) |
+| `diagonal` | 20.6 / 0.023 | **14.0 / 0.018** (`12.2 / 0.018`) | **10.9 / 0.014** | 52.0 / 0.055 |
+| `spin` \|head\| | 0.052 | **0.049** (`0.042`) | **0.003** (`\|e\| 0.9 cm`) | 0.156 (max 2.08) |
+| `fwd_turn_l` \|head\| | **0.058** | 0.062 (`0.047`) | **0.006** (`\|e\| 7.1 cm`) | 0.115 (max 1.23) |
+| `fwd_turn_r` \|head\| | **0.128** | 0.268 (`0.250`, `wz −0.977`) | **0.004** (`\|e\| 5.7 cm`) | 0.348 (max 2.25) |
+| `stand` | **2.8** / 0.011 | 4.2 / **0.009** | **1.7 / 0.006** | 16.5 / 0.031 |
+| `square` | **13.1 / 0.008** | 14.0 / 0.009 (`13.6 / 0.007`) | **7.8 / 0.002** | 18.4 / 0.040 |
+
+Em **3 s** (`|e| cm / |head| rad`):
+- `s7_v2` em `gicp_v2`: `fwd 3.0/0.005`, `strafe 10.4/0.010` e `11.2/0.006`, `diag 9.4/0.008`, `spin 0.019`, `fwd_turn_l/r 0.026/0.062`, `stand 1.7/0.006`, `square 14.0/0.010`.
+- `s7_ideal` em `ideal`: `fwd 2.6/0.005`, `strafe 7.9/0.015` e `9.4/0.010`, `diag 8.7/0.014`, `spin 0.003`, `fwd_turn_l/r 0.005/0.004`, `stand 0.9/0.006`, `square 7.8/0.002`.
+
+#### 2. Robustez OOD (`preset=gicp` v1 e `robust6` stress em 10 s, `|e| cm / |head| rad`)
+
+| aluno | condição (10 s) | `forward` | `strafe_l` | `strafe_r` | `diagonal` | `spin \|head\|` | `fwd_turn_l` | `fwd_turn_r` | `square` |
+|---|---|---|---|---|---|---:|---:|---:|---|
+| `s6_h32` (v1) | `gicp` v1 nominal | 4 / 0.012 | 27 / 0.033 | 30 / 0.028 | 23 / 0.032 | **0.096** | **0.100** | **0.134** | **13 / 0.010** |
+| | `robust6 all_bad` | 7 / 0.033 | 31 / 0.045 | 31 / 0.029 | 32 / 0.063 | **0.102** | **~0.10** | **0.133** | **13 / 0.018** |
+| `s7_v2` (v2) | `gicp` v1 nominal | 4.2 / 0.015 | **22.4 / 0.016** | **24.3 / 0.018** | **15.4 / 0.018** | 0.107 | 0.283 | 0.353 | 14.4 / 0.012 |
+| | `lost_rot_2x` | 4.2 / 0.015 | **22.4 / 0.017** | **24.3 / 0.018** | **15.4 / 0.018** | 0.131 | **0.429** | **0.386** | 14.4 / 0.012 |
+| | `jumps_2x` | 4.4 / 0.016 | **22.8 / 0.017** | **24.6 / 0.019** | **15.9 / 0.019** | 0.113 | 0.280 | 0.308 | 14.5 / 0.013 |
+| | `degen_always` | 4.9 / 0.020 | **23.7 / 0.016** | **26.0 / 0.022** | **17.4 / 0.016** | 0.113 | 0.287 | 0.351 | 14.8 / 0.015 |
+| | `drift_2x` | 5.8 / 0.024 | **23.5 / 0.020** | **26.9 / 0.022** | **17.5 / 0.022** | 0.118 | 0.286 | 0.334 | 14.3 / 0.018 |
+| | `slow_10hz_160ms_rej15` | 4.3 / 0.016 | **22.3 / 0.016** | **25.7 / 0.016** | **15.5 / 0.020** | 0.108 | 0.285 | 0.360 | 14.5 / 0.012 |
+| | `robust6 all_bad` | 7.1 / 0.037 | **25.6 / 0.018** | **30.7 / 0.025** | **20.4 / 0.025** | 0.140 | **0.402** | **0.358** | 15.0 / 0.023 |
+| `s7_ideal` | `gicp` v1 nominal | 30.9 / 0.089 | 81.7 / 0.084 | 96.7 / 0.075 | 68.4 / 0.090 | 0.712 | 0.497 | 0.794 | 24.8 / 0.067 |
+| | `robust6 all_bad` | 161.9 / 0.485 | 150.9 / 0.423 | 137.9 / 0.377 | 130.5 / 0.433 | **1.875** | **1.384** | **0.997** | 52.5 / 0.367 |
+
+Conclusões:
+1. **O teto (`s7_ideal`) fecha o gargalo de arquitetura:** com odometria perfeita, `tf h=32` encosta no professor v4
+   (`loss 0.0103`, `gap 0.081`, `spin 0.003`, `fwd_turn 0.004–0.006`, `square 7.8 cm / 0.002 rad`, `strafe 11.4–18.4 cm`,
+   `diagonal 10.9 cm`). Ou seja, praticamente toda a distância restante entre `s6/s7` e o professor vem das imperfeições
+   da odometria (ruído, atraso, deriva, degenerescência e `LOST`), não da rede.
+2. **Treinar na odometria perfeita é frágil demais para implantar:** sob `gicp_v2` (a odometria já melhorada!) o
+   `s7_ideal` desaba (`strafe 62–81 cm`, `diagonal 52 cm`, `fwd_turn_r 0.348` max `2.25 rad`); sob `all_bad` perde
+   completamente o controle (`1.3–1.6 m`, `spin 1.88 rad`). Confirma a necessidade de treinar com o modelo realista do
+   `small_gicp`.
+3. **Treinar na `gicp_v2` (`s7_v2`) desbloqueou a translação — inclusive em OOD:**
+   - Em `gicp_v2` (10 s): cortou `strafe_l` `25.8 → 20.9 cm` (direção `0.032 → 0.015`, **2.1× melhor**), `strafe_r`
+     `29.7 → 22.6 cm` (`0.026 → 0.015`) e `diagonal` `20.6 → 14.0 cm` (**−32%**, encostando no teto `ideal` de `10.9 cm`
+     e `12.2 cm` em `degen=0`).
+   - Mesmo no pior stress OOD (`robust6 all_bad`), `s7_v2` ainda vence `s6_h32` em toda a translação (`strafe_l 25.6 vs
+     31 cm`, `diagonal 20.4 vs 32 cm`, direção `0.018–0.025 vs 0.045–0.063`) porque os 30% de modo degenerado da `v2`
+     foram suficientes para blindar a translação.
+4. **O único calcanhar de Aquiles do `s7_v2` são curvas/giros longos com `LOST`:** como a `v2` só tem ~15% de `LOST`
+   girando (máx 2.5 s), o `s7_v2` parou de cair graciosamente para o BNO086 quando a câmera perde tracking em curva —
+   acumulando um viés em `fwd_turn_r` já na `v2` (`0.268 rad`, `wz −0.977`) e abrindo para `0.28–0.43 rad` em `gicp` v1
+   / `lost_rot_2x` (contra `0.10–0.13 rad` rock-solid do `s6_h32`).
+5. **Próximo passo óbvio se quisermos um "melhor dos dois mundos" (`student8`):** manter a precisão translacional da
+   `gicp_v2` com **mistura por episódio de `LOST` em rotação** (ex.: metade dos episódios `gicp_v2` limpo, metade com
+   `LOST` severo de giro do `v1`) — retendo os `14–22 cm` de translação do `s7_v2` com o fallback de giro do `s6_h32`.
