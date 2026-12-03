@@ -701,3 +701,18 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
   `~37 s/iter`, ETA ~4 h): `runs/student6_mlp_gicp` (`--arch mlp --odom-preset gicp --n-envs 4096 --iters 400 --n-mb 8`),
   em paralelo ao `student6_tf_gicp` na bb8.
+  *(2026-12-03 01:07: pausado no iter 134/400 e transferido para a bb8 via `--resume` para deixar a RX 7600 livre
+  para renderizar vídeos comparativos durante a madrugada.)*
+* **Fila da madrugada na bb8 (2026-12-03 01:11, tmux `overnight`, `/draft-nvme/alls/run_overnight.sh`, log em
+  `runs/overnight.log`, termina em `OVERNIGHTDONE`):**
+  * Código atualizado (`train_student.py --resume`, passagem do `proprio_prior` na `aux` loss do `tfd`, e suporte a
+    `tfd` no `check_dt.py`; validados em CPU).
+  * Aguarda `S6DONE` de `student6_tf_gicp` e executa em sequência:
+    1. **D Estágio 1 — inclinações 10° e 20°** (`s2d 4 + prior`, 20 épocas + export ONNX/INT8);
+    2. **D Estágio 1 — resolução 160×120** (`s2d 4 + prior`, na melhor inclinação entre 0°/10°/20° por RMSE de `vy`);
+    3. **Retoma `student6_mlp_gicp`** (iter 135 → 400, 8192 envs) + evals completos;
+    4. **Treina `student6_gru_gicp`** (`--arch gru --n-mb 32 --odom-preset gicp`, 400 iters, 8192 envs) + evals;
+    5. **Treina `student6_tf_gicp_h32`** (`--arch tf --hist 32 --n-mb 64 --odom-preset gicp`, 400 iters) + evals;
+    6. **Treina `student6_tfd`** (Aluno D Estágio 2 ponta a ponta, melhor codificador, 1024 envs, 400 iters) + evals.
+  * Monitoramento automático configurado a cada 30 min até ~09:00 para acompanhar progresso, registrar resultados no
+    diário e disparar gravação de vídeos na RX 7600 via subagente.

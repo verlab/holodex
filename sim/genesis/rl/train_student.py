@@ -287,6 +287,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save-every", type=int, default=50)
+    ap.add_argument("--resume", action="store_true", help="resume weights/iter/(opt) from <out>/last.pt")
     ap.add_argument("--n-mb", type=int, default=8, help="minibatches per epoch (raise for gru/tf: VRAM; tfd ~32)")
     ap.add_argument("--odom", action="store_true", help="add external odometry (with --arch mlp/gru/tf)")
     ap.add_argument("--odom-preset", choices=sorted(ODOM_PRESETS), default="",
@@ -315,7 +316,7 @@ def main():
     if a.arch == "tfd":
         import math
         from depth_env import DepthCfg, DepthEnv
-        from train_motion import load_motion, nll
+        from train_motion import load_motion, nll, proprio_prior
         motion, mck = load_motion(a.motion, "cpu")
         dcfg = DepthCfg(res=tuple(mck["res"]), pair_gap=mck["gap"], renderer=a.renderer,
                         pitch=tuple(math.radians(p) for p in a.pitch))
@@ -350,13 +351,26 @@ def main():
     st = Student(a.arch, n_obs, env.num_actions, H).to(dev)
     groups = [dict(params=st.parameters())] + ([dict(params=motion.parameters(), lr=a.enc_lr)] if motion else [])
     opt = torch.optim.Adam(groups, lr=a.lr)
+    start_it = 0
+    last_path = os.path.join(a.out, "last.pt")
+    if a.resume and os.path.exists(last_path):
+        rk = torch.load(last_path, map_location=dev)
+        st.load_state_dict(rk["model"])
+        if motion is not None and rk.get("motion"):
+            motion.load_state_dict(rk["motion"]["model"])
+        if rk.get("opt"):
+            opt.load_state_dict(rk["opt"])
+        start_it = int(rk["iter"]) + 1
+        print(f"resumed {last_path} from iter {start_it}", flush=True)
     print(f"student {a.arch}: {sum(p.numel() for p in st.parameters()):,} params, window {H}")
 
     def save(path, it):
-        torch.save(dict(model=st.state_dict(), arch=a.arch, hist=H, n_obs=n_obs, n_act=env.num_actions, iter=it,
-                        teacher=a.teacher, dt=a.dt, action_scale=env.cfg.action_scale,
+        torch.save(dict(model=st.state_dict(), opt=opt.state_dict(), arch=a.arch, hist=H, n_obs=n_obs,
+                        n_act=env.num_actions, iter=it, teacher=a.teacher, dt=a.dt, action_scale=env.cfg.action_scale,
                         odom=okw if a.odom else None,
-                        motion=dict(model=motion.state_dict(), ckpt=a.motion, dcfg=dcfg.__dict__) if motion else None),
+                        motion=dict(model=motion.state_dict(), ckpt=a.motion, dcfg=dcfg.__dict__,
+                                    res=mck["res"], s2d=mck.get("s2d", 0), prior=mck.get("prior", False),
+                                    every=mck["every"], gap=mck["gap"]) if motion else None),
                    path)
 
     obs, priv = env.reset()
@@ -369,11 +383,14 @@ def main():
     if motion is not None:   # the delivered pair behind each window's newest token, for the aux loss / fine-tuning
         buf_p = torch.zeros(T, N, 2, *env.frames.shape[-2:], device=dev, dtype=torch.float16)
         buf_l, buf_v = torch.zeros(T, N, 3, device=dev), torch.zeros(T, N, dtype=torch.bool, device=dev)
-    log_f = open(os.path.join(a.out, "log.csv"), "w", newline="")
+    log_path = os.path.join(a.out, "log.csv")
+    appending = start_it > 0 and os.path.exists(log_path)
+    log_f = open(log_path, "a" if appending else "w", newline="")
     log = csv.writer(log_f)
-    log.writerow(["iter", "wall_s", "beta", "loss", "act_gap", "ep_rew", "ep_end_heading_err", "fell"])
+    if not appending:
+        log.writerow(["iter", "wall_s", "beta", "loss", "act_gap", "ep_rew", "ep_end_heading_err", "fell"])
     t_start = time.time()
-    for it in range(a.iters):
+    for it in range(start_it, a.iters):
         t0 = time.time()
         beta = max(0.0, 1.0 - it / a.beta_iters)
         st.eval()
@@ -411,7 +428,8 @@ def main():
                 aux = torch.zeros((), device=dev)
                 if tune:   # newest token with grad; older ones in the window stay as rolled out (truncated backprop)
                     v = xv[mb]
-                    tok, mu, lv = motion(feat.x(xp[mb, 0], xp[mb, 1]))
+                    pr = proprio_prior(h[..., :n_obs], dcfg.pair_gap * env.every) if motion.n_prior else None
+                    tok, mu, lv = motion(feat.x(xp[mb, 0], xp[mb, 1]), pr)
                     h = h.clone()
                     h[:, -1, n_obs:-1] = tok * v[:, None]
                     if v.any():

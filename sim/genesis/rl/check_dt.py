@@ -39,9 +39,17 @@ def load_policy(path, env, odom=None):
         act = lambda obs, priv: zero  # noqa: E731
     elif "arch" in (ck := torch.load(path, map_location=env.dev)):    # distilled student: sees only the obs window
         env.cfg.action_scale = ck.get("action_scale", 5.0)
-        from train_student import Odom, Student, push
+        from train_student import DepthFeat, Odom, Student, push
+        motion = None
         if ck.get("motion"):
-            raise SystemExit("student D needs DepthEnv and its encoder: not wired into check_dt yet")
+            from train_motion import MotionNet, load_motion
+            m = ck["motion"]
+            if "res" in m:
+                motion = MotionNet(tuple(m["res"]), m.get("s2d", 0), m.get("prior", False)).to(env.dev).eval()
+            else:
+                motion, _ = load_motion(m["ckpt"], env.dev)
+            motion.load_state_dict(m["model"])
+            motion.eval()
         st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"]).to(env.dev).eval()
         st.load_state_dict(ck["model"])
         nodone = torch.zeros(env.n, dtype=torch.bool, device=env.dev)
@@ -50,7 +58,12 @@ def load_policy(path, env, odom=None):
         def act(obs, priv):
             nonlocal hist, feat
             if act.fresh:
-                feat = Odom(**{**ck["odom"], **(odom or {})}) if ck.get("odom") else (lambda o, p, d: o)   # C + odometry: obs + twist
+                if motion is not None:
+                    feat = DepthFeat(env, motion)
+                elif ck.get("odom"):
+                    feat = Odom(**{**ck["odom"], **(odom or {})})
+                else:
+                    feat = lambda o, p, d: o  # noqa: E731
             f = feat(obs, priv, nodone)
             hist = f[:, None].repeat(1, ck["hist"], 1) if act.fresh else push(hist, f, nodone)
             act.fresh = False
@@ -83,8 +96,16 @@ def main():
                     help="override the student's odometry model, e.g. preset=gicp or lost_p=0.2 drift=0.02")
     a = ap.parse_args()
     # rolling friction fixed (randomized globally during training) so runs stay comparable
-    env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3), pos_err_max=1e9,
-                                   **({} if a.com_x is None else dict(com_shift_x=(a.com_x,) * 2, com_shift_y=(0.0, 0.0)))), backend=a.backend, seed=0)
+    ecfg = EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3), pos_err_max=1e9,
+                  **({} if a.com_x is None else dict(com_shift_x=(a.com_x,) * 2, com_shift_y=(0.0, 0.0))))
+    ck_meta = torch.load(a.policy, map_location="cpu") if a.policy else None
+    if ck_meta and ck_meta.get("motion"):
+        from depth_env import DepthCfg, DepthEnv
+        dc = dict(ck_meta["motion"]["dcfg"])
+        dc["renderer"] = "batch" if a.backend == "cuda" else "raster"
+        env = DepthEnv(a.n_envs, ecfg, DepthCfg(**dc), backend=a.backend, seed=0)
+    else:
+        env = HolodexEnv(a.n_envs, ecfg, backend=a.backend, seed=0)
     odom_ovr = {}
     if a.odom:
         from train_student import ODOM_PRESETS
