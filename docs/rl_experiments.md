@@ -1001,3 +1001,15 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   1. **Surpresa positiva de CPU:** **`v2 @ 0.08 m` foi ~25–30% MAIS RÁPIDO que o `v1 @ 0.15 m`** (`1.8–2.6 ms` vs `2.7–3.3 ms` no PC, apenas +0.2–0.4 ms sobre `v2 @ 0.15 m`), porque o lookup no `GaussianVoxelMap` é O(1) e voxels mais nítidos + chute da IMU + `eps` relaxado fazem o LM convergir em bem menos iterações.
   2. **Por que `0.08 m` (ou `0.10 m`) supera `0.15 m` em giros:** em `v2 @ 0.15 m` o robô quase não perde mais tracking, mas o voxel de 15 cm ainda escorrega paralelo a paredes lisas durante giros contínuos de 20 s (`rot1` 137 cm); em `0.08 m` esse arrasto cai **~6×** (`137 → 21 cm` em `rot1`, `84 → 14 cm / 23 mrad` em `rot2`, tempo `LOST` `60% → 3.6%`).
   3. **Testar na Orange Pi:** `voxel_resolution` em `{0.15, 0.10, 0.08}` a 30 Hz (a 30 Hz o passo a 0.8 m/s é 2.6 cm vs 4.0 cm a 20 Hz, eliminando a leve perda do `0.08 m` em `fast 0.8 m/s`). Conferir `/imu/data` + TF `base_link -> imu_link` e medir `icp_ms` / `throughput_hz` em `/icp/telemetry`.
+* **Novo preset `ODOM_PRESETS["gicp_v2"]` (2026-12-03 12:11, `train_student.py` + `test_odom.py`):**
+  calibrado sobre o `v2 @ 0.08 m` com margem conservadora (~1.5–4× pior que o simulado para compensar mundo real):
+  - `20 Hz`, `delay=4` (80 ms), ruído parado `1.5 mm / 1.5 mrad`, movimento `+8 mm/(m/s)`, twist `0.08 m/s` (info) /
+    `+0.35` (degen), deriva `0.010 m/√m` / `0.003 rad/√m + 0.010 rad/√rad`, `degen_p=0.30`, rejeições `2%`,
+    `lost_p=0.008 /s`, `LOST` em rotação acima de `0.7 rad/s` (`lost_w_rate=0.05`, `min=0.7 s`, `max=2.5 s`,
+    saltos `6 cm / 30 mrad` com cauda 15% × 3×).
+  - Verificado em `test_odom.py`: `spin 1/2 rad/s` = **15.5% / 26.0% `LOST`** (vs 3.6/5.9% medidos no sim e 75% no `v1`),
+    `seq80` trans = **5.9 cm** (info) / **26.0 cm** (degen).
+  - **Bancada enfileirada na bb8** (tmux `eval_v2`, `/draft-nvme/alls/run_eval_gicp_v2.sh`, saída
+    `runs/eval_gicp_v2.txt` terminando em `GICPV2EVALDONE`): aguarda `ROBUST6DONE` do outro agente e avalia os 5
+    modelos já treinados (`student5_tf_gicp`, `student6_{mlp,gru,tf}_gicp`, `student6_tf_gicp_h32`) sob
+    `--odom preset=gicp_v2` (3 s e 10 s, `dt=2 ms`).

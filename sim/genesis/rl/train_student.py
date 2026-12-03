@@ -95,6 +95,24 @@ ODOM_PRESETS = dict(
         jump=0.0, jump_pos=0.12, jump_yaw=0.06,          # relocalization jump (2D median ~14 cm, yaw ~45 mrad)
         jump_tail_p=0.15, jump_tail_mult=3.5,            # heavy tail (p90 ~40-50 cm / 150-175 mrad)
     ),
+    # Calibrated from gicp_sim.py --v2 at voxel_resolution=0.08 m (fixed max_corr_dist, base_link twist + dt_good,
+    # IMU yaw guess, SE(2) planar projection, keyframe_delta_rot=5 deg), inflated ~1.4-2x for real-world margin.
+    gicp_v2=dict(
+        pose=True, hz=20.0, delay=4,                     # 20 Hz, 80 ms Orange Pi latency margin
+        noise=0.08,                                      # informative twist noise (measured 0.058-0.078 m/s)
+        pose_noise=0.0015, yaw_noise=0.0015,             # rest white noise (measured 0.7-2.2 mm / 0.5-0.8 mrad)
+        speed_pos_noise=0.008, speed_yaw_noise=0.003,    # moving noise slope (0.3 m/s -> ~4 mm; measured 3.4 mm)
+        drift=0.0,                                       # no time drift at rest
+        drift_pos_m=0.010, drift_yaw_m=0.003, drift_yaw_rad=0.010,   # ~2x margin over measured 0.4 cm/m
+        degen_p=0.30, degen_pos_noise=0.020, degen_yaw_noise=0.006,  # 30% featureless wall/floor episodes
+        degen_twist_noise=0.35, degen_drift_pos=0.050, degen_drift_yaw=0.080,
+        reject_p=0.02,                                   # 2% moving single-frame rejections
+        lost_p=0.008,                                    # ~0.5/min baseline translating LOST (occlusions)
+        lost_w_thresh=0.7, lost_w_rate=0.05,             # ~12-20% time LOST at 1-2 rad/s (~3x measured 3.6-5.9%)
+        lost_min_s=0.7, lost_max_s=2.5, lost_recover_rad=0.55,
+        jump=0.0, jump_pos=0.06, jump_yaw=0.03,          # relocalization jump (p90 ~20 cm / 85 mrad)
+        jump_tail_p=0.15, jump_tail_mult=3.0,
+    ),
 )
 
 

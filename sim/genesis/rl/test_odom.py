@@ -158,6 +158,36 @@ def test_gicp_statistics():
     print("gicp statistics: OK")
 
 
+def test_gicp_v2_statistics():
+    torch.manual_seed(42)
+    n = 4096
+    obs = torch.zeros(n, 21)
+    nd = torch.zeros(n, dtype=torch.bool)
+    for wz in (1.0, 2.0):
+        o = Odom(**ODOM_PRESETS["gicp_v2"])
+        priv = torch.zeros(n, 19)
+        priv[:, PRIV["twist"]] = torch.tensor([0.0, 0.0, wz])
+        lost_steps = 0.0
+        for _ in range(1000):
+            o(obs, priv, nd)
+            lost_steps += (o.lost > 0).float().mean().item()
+        frac = lost_steps / 1000
+        print(f"gicp_v2 spin {wz:.0f} rad/s (20 s): time LOST {frac*100:.1f}%")
+        assert 0.06 < frac < 0.30, f"gicp_v2 spin {wz} LOST frac out of range: {frac}"
+    o = Odom(**ODOM_PRESETS["gicp_v2"])
+    priv = torch.zeros(n, 19)
+    priv[:, PRIV["twist"]] = torch.tensor([0.3, 0.0, 0.0])
+    steps = round(16.9 / (0.3 * 0.02))
+    for _ in range(steps):
+        y = o(obs, priv, nd)
+    info_pos = o.off[~o.degen, 1:3].norm(dim=-1)
+    deg_pos = o.off[o.degen, 1:3].norm(dim=-1)
+    print(f"gicp_v2 seq80 trans (16.9 m): info pos med {info_pos.median()*100:.1f} cm, degen pos med {deg_pos.median()*100:.1f} cm")
+    assert 0.03 < info_pos.median() < 0.12 and 0.15 < deg_pos.median() < 0.40
+    print("gicp_v2 statistics: OK")
+
+
 if __name__ == "__main__":
     test_legacy_and_cadence()
     test_gicp_statistics()
+    test_gicp_v2_statistics()
