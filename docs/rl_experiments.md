@@ -725,7 +725,18 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      do GICP, deixando um viés residual em `strafe_r` (`vy = -0.278/-0.271`) e `diagonal` (`vx = 0.216`) que acumula
      em 10 s (`42–44 cm`, ainda bem abaixo dos `58–77 cm` do C sem odom). Nos giros de 10 s, como o GICP fica
      `LOST ~75%` do tempo, ambos caem naturalmente para o piso do BNO086 (`~0.09 rad`).
-  4. **Vídeo comparativo** `docs/media/teacher_vs_student6_tf_gicp.mp4` disparado na RX 7600 via subagente.
+  4. **Vídeo comparativo** `docs/media/teacher_vs_student6_tf_gicp.mp4` (6.4 min de render na RX 7600, 80 s,
+     CoM +3 cm, atrito 0.7, sob `preset=gicp` realista+pessimista):
+
+     | fase | professor v4 | **`student6_tf_gicp`** (realista) | `student5` (otimista) | C v4 (sem odom) |
+     |---|---:|---:|---:|---:|
+     | 3 quadrados (24 s) | 10.2 cm, +0.1° | **13.4 cm, −1.2°** | 11.4 cm, −0.3° | 27.9 cm, +0.4° |
+     | 3 oitos (63 s) | 3.8 cm, +0.3° | **31.5 cm, −2.3°** | 9.9 cm, −1.6° | 62.4 cm, +6.2° |
+     | frente/trás ×2 (79 s) | 4.9 cm, −0.0° | **16.0 cm, −4.7°** | 3.6 cm, −3.5° | 67.4 cm, +9.4° |
+
+     Resultado bem mais realista que o vídeo otimista do `student5`: mantém o erro limitado (~13–31 cm em 80 s,
+     terminando em 16 cm / −4.7°), ~4× menor que o aluno sem odometria (67 cm / +9.4°), refletindo a deriva real do
+     `small_gicp` + margem conservadora.
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
