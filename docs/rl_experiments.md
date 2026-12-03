@@ -1166,3 +1166,12 @@ Conclusões:
 5. **Próximo passo óbvio se quisermos um "melhor dos dois mundos" (`student8`):** manter a precisão translacional da
    `gicp_v2` com **mistura por episódio de `LOST` em rotação** (ex.: metade dos episódios `gicp_v2` limpo, metade com
    `LOST` severo de giro do `v1`) — retendo os `14–22 cm` de translação do `s7_v2` com o fallback de giro do `s6_h32`.
+6. **Vídeo comparativo `docs/media/teacher_vs_student7_tf_gicp_v2.mp4`** (10.2 min na RX 7600, 80 s, `CoM +3 cm`,
+   atrito `0.7`, sob `preset=gicp_v2`, 14 MB, 1280×720@25 fps, 1 realização n=1):
+   - 3 quadrados (`24.0 s`): professor `10.2 cm, +0.1°` vs **`s7_v2` `24.1 cm, −1.1°`**
+   - 3 oitos (`62.7 s`): professor `3.8 cm, +0.3°` vs **`s7_v2` `19.0 cm, −9.2°`**
+   - frente/trás ×2 (`78.7 s`): professor `4.9 cm, −0.0°` vs **`s7_v2` `38.2 cm, −9.3°`**
+   Confirma visualmente o diagnóstico do eval de 1024 envs: nos quadrados (sem giro) a direção fica cravada (`−1.1°`),
+   mas nos oitos (curvas sustentadas à direita/esquerda) acumula o viés de `fwd_turn_r` (`−1.1° → −9.2°`), que depois
+   permanece estável no frente/trás (`−9.2° → −9.3°`) mas desloca a posição final para `38.2 cm` (vs `10.6 cm / −4.4°`
+   do `s6_h32` na realização `v1`).
