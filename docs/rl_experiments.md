@@ -847,6 +847,39 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
        oitos quase pela metade frente ao `h=16`!
      - frente/trás ×2: **`10.6 cm, −4.4°`** (`h=16`: `16.0 cm, −4.7°`; GRU: **4.9 cm, −5.0°**; MLP: `33.3 cm`) —
        melhor direção final entre os quatro alunos com odometria.
+* **Eval `student6_tfd` (Aluno D Estágio 2 — política ponta a ponta com `DepthEnv` + `motion_p0_s2d_prior`, sem
+  odometria externa, 2026-12-03 06:36, `runs/eval_student6_tfd.txt`)**: 400 iters, 1024 envs (`9.8M` passos = 8×
+  menos dados que A/B/C), `--freeze-enc 50 --aux-w 0.1`, ~32 min de treino + 13 min de eval. `dt=2 ms`, `fell=0`:
+
+  | cenário (`DepthEnv`, pitch 0°) | `D tfd` (3 s) | `D tfd` (+3 cm, 3 s) | `D tfd` (10 s) | `C v5` sem odom (3 s / 10 s) | `C tf h=32` + GICP (3 s / 10 s) |
+  |---|---:|---:|---:|---:|---:|
+  | `forward` \|e\| / \|head\| | 5.9 cm / 0.030 | 5.4 cm / 0.029 | 14.6 cm / 0.042 | **2.2 cm / 0.006** · 5.4 / 0.007 | 3.3 / 0.005 · 4.5 / 0.012 |
+  | `strafe_l` vy / \|e\| / \|head\| | 0.238 / 25.0 cm / 0.034 | 0.232 / 26.0 / 0.059 | 77.0 cm / 0.085 | 0.287 / 15.2 / 0.012 · 57.9 / 0.019 | **12.0 / 0.015 · 26.6 / 0.033** |
+  | `strafe_r` vy / \|e\| / \|head\| | −0.215 / 31.1 cm / 0.015 | −0.212 / 31.7 / 0.023 | 93.4 cm / 0.022 | −0.298 / 18.3 / 0.033 · 76.7 / 0.061 | **13.6 / 0.011 · 29.7 / 0.028** |
+  | `diagonal` \|e\| / \|head\| | 26.1 cm / 0.041 | 25.3 cm / 0.050 | 76.5 cm / 0.076 | 10.3 / 0.010 · 31.3 / 0.011 | **13.4 / 0.009 · 22.8 / 0.032** |
+  | `spin` \|head\| | 0.061 | 0.064 | 0.122 | 0.024 · 0.085 | 0.030 · 0.096 |
+  | `fwd_turn_l/r` \|head\| | 0.044 / 0.037 | 0.042 / 0.036 | 0.100 / 0.098 | 0.044 / 0.032 · 0.102 / 0.097 | 0.032 / 0.053 · 0.100 / 0.134 |
+  | `stand` \|e\| / \|head\| | 1.5 cm / 0.018 | 1.5 cm / 0.016 | 3.8 cm / 0.032 | 1.5 / 0.012 · 2.9 / 0.017 | 1.5 / 0.009 · 2.8 / 0.011 |
+  | `square` \|e\| / \|head\| | **12.1 cm** / 0.035 | **13.7 cm** / 0.031 | **12.1 cm** / 0.036 | 18.6 / 0.008 · 18.6 / 0.008 | 13.0 / 0.010 (h16: **7.5**) |
+
+  Diagnóstico e conclusões:
+  1. **Primeiro teste ponta a ponta do Aluno D funcionou sem OOM e com `fell=0`**, fechando o quadrado melhor que o
+     C v5 sem odometria (`12.1 cm` vs `18.6 cm`), mas **ficou bem abaixo dos alunos com GICP e abaixo do C v5 em
+     strafe e direção em linha reta** (`vy 0.238/−0.215`, `forward |head| 0.030`, `strafe 25–31 cm` em 3 s; checado
+     também em `dt=0.005`, mesmo padrão: `forward 0.029`, `strafe 20.5/25.9 cm`).
+  2. **Duas causas identificadas no `log.csv`:**
+     - **Descongelar o codificador no iter 50 com `aux_w=0.1` prejudicou a imitação:** antes de descongelar (iter
+       49, `beta=0.02`), `gap` já estava em `0.283` e `|head|` em `0.0103`; no iter 50–75 o descongelamento fez o
+       `gap` saltar para `0.380` e só voltou a `0.300` no iter 399.
+     - **Subtreinado (8× menos passos que A/B/C):** `1024 envs × 400 iters = 9.8M` passos (contra `78.6M` de A/B/C).
+     - Além disso, o token de profundidade tem ruído de giro `0.037 rad/s` (~10× maior que o BNO086 em 3 s sem giro),
+       enquanto em episódios longos de 20 s de treino (com giros aleatórios) ele ajudou a cortar a deriva de escala
+       do giro (`ep_end_heading_err = 0.0155` vs `0.032` do C sem odom).
+  3. **Bônus da manhã enfileirado na bb8** (07:00 → ~09:00, tmux `morning`, `/draft-nvme/alls/run_morning.sh`):
+     (a) **`student6_tfd_frozen`** (`--freeze-enc 1000`, codificador congelado, 600 iters = 14.7M passos, ~42 min com
+     eval) para testar se o congelamento + mais iters corrige o D; e (b) **`student6_gru_gicp_h32`** (B `gru` com
+     `--hist 32 --n-mb 64`, 400 iters, ~1h15m com eval), combinando o vencedor dos vídeos de 80 s (`gru`) com a
+     janela dobrada (`h=32`).
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
