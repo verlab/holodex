@@ -517,6 +517,26 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
 * **Piso só prior (`--blind`, s2d 4 + prior, imagem zerada, 2026-12-02 19:40)**: vx 0.067, vy 0.030, wz 0.104.
   Com imagem: 0.037 / 0.025 / 0.037. A visão agrega em vx (−45%) e wz (−64%), mas em vy só −17%: o strafe vem quase
   todo de IMU + rodas. Melhorar vy pela visão continua em aberto (inclinação 10°/20°, resolução maior).
+* **Inclinações 10°/20° e resolução 160×120 (`s2d 4 + prior`, 2026-12-03 01:22–01:54, `runs/d_tilts_overnight.txt`):**
+  20 épocas cada na bb8, validação na época 19 + export ONNX/INT8 (PTQ por tensor):
+
+  | variante (`s2d 4 + prior`) | ep 19 `vx` | ep 19 `vy` | ep 19 `wz` | export FP32 (`vx/vy/wz`) | export INT8 (`vx/vy/wz`) | token `\|INT8−FP32\|` |
+  |---|---:|---:|---:|---|---|---:|
+  | `--blind` (só prior, 0°) | 0.067 | 0.030 | 0.104 | — | — | — |
+  | **0°, 128×96** (melhor) | **0.037** | **0.025** | 0.037 | — | — | — |
+  | 10°, 128×96 (3.5 MB ONNX) | 0.038 | **0.025** | 0.038 | `0.030 / 0.023 / 0.027` | `0.043 / 0.025 / 0.038` | `14.1%` |
+  | 20°, 128×96 (3.5 MB ONNX) | 0.039 | 0.027 | **0.035** | `0.032 / 0.024 / 0.028` | `0.054 / 0.030 / 0.035` | `16.0%` |
+  | 0°, 160×120 (4.5 MB ONNX) | 0.038 | 0.026 | **0.035** | `0.031 / 0.025 / 0.025` | `0.059 / 0.028 / 0.031` | `14.6%` |
+
+  Conclusões:
+  1. **Inclinar a câmera para baixo (10° ou 20°) não melhora `vy`**: 0° e 10° empatam em `vy = 0.025` (0° vence
+     em `vx`), e 20° piora (`0.027`) por colocar mais chão liso no quadro. Montagem horizontal (0°) segue ótima.
+  2. **Subir resolução para 160×120 também não melhora `vy` (`0.025 → 0.026`)**, só ganha 2 mrad/s em `wz`
+     (`0.037 → 0.035`). O limite em `vy` é geométrico do depth puro (chão plano e parede frontal são invariantes
+     a strafe); melhorar `vy` além de `0.025` exigiria textura (RGB/IR) ou scan matching 3D.
+  3. **INT8 (PTQ)** ainda degrada `vx` (de ~0.031 para 0.043–0.059, token 14–16% diferente), reforçando QAT se
+     for rodar na NPU.
+  4. Codificador escolhido automaticamente para o Estágio 2 (`student6_tfd`): **`motion_p0_s2d_prior` (0°, 128×96)**.
 
 ## Aluno D (depth), plano (2026-12-02)
 * Hipótese: o patamar dos alunos A/B/C vem do que eles não conseguem observar. O professor sabe a velocidade e a
