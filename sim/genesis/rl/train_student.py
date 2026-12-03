@@ -113,6 +113,11 @@ ODOM_PRESETS = dict(
         jump=0.0, jump_pos=0.06, jump_yaw=0.03,          # relocalization jump (p90 ~20 cm / 85 mrad)
         jump_tail_p=0.15, jump_tail_mult=3.0,
     ),
+    # Perfect-odometry upper bound: 50 Hz, 0 delay, 0 noise, 0 drift, 0 loss (separates odom errors from DAgger/policy gap).
+    ideal=dict(
+        pose=True, hz=50.0, delay=0, noise=0.0, pose_noise=0.0, yaw_noise=0.0,
+        drift=0.0, lost_p=0.0, jump=0.0,
+    ),
 )
 
 

@@ -187,7 +187,25 @@ def test_gicp_v2_statistics():
     print("gicp_v2 statistics: OK")
 
 
+def test_ideal_preset():
+    torch.manual_seed(0)
+    n = 16
+    o = Odom(**ODOM_PRESETS["ideal"])
+    obs = torch.zeros(n, 2)
+    for k in range(20):
+        priv = torch.randn(n, 19)
+        done = torch.zeros(n, dtype=torch.bool)
+        if k == 7:
+            done[0] = True
+        y = o(obs, priv, done)
+        expected = torch.cat([priv[:, PRIV["twist"]], priv[:, PRIV["heading_err"]], priv[:, PRIV["pos_err"]],
+                              torch.ones(n, 1)], -1)
+        assert torch.allclose(y[:, 2:], expected, atol=0.0), f"ideal odom mismatch at step {k}"
+    print("ideal preset: OK")
+
+
 if __name__ == "__main__":
     test_legacy_and_cadence()
     test_gicp_statistics()
     test_gicp_v2_statistics()
+    test_ideal_preset()
