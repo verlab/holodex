@@ -757,6 +757,30 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      Resultado bem mais realista que o vídeo otimista do `student5`: mantém o erro limitado (~13–31 cm em 80 s,
      terminando em 16 cm / −4.7°), ~4× menor que o aluno sem odometria (67 cm / +9.4°), refletindo a deriva real do
      `small_gicp` + margem conservadora.
+* **Eval `student6_mlp_gicp` (Aluno A + `preset=gicp`, 2026-12-03 02:49, `runs/eval_student6_mlp_gicp.txt`)**:
+  retomado do iter 135 → 400 na bb8 (8192 envs; fim do treino: loss `0.202`, gap `0.356`, ep_rew `42.8`, `|head|`
+  `0.032`). `dt=2 ms`, 1024 envs, `fell=0` em todos os blocos, comparado com `student6_tf_gicp`:
+
+  | cenário (`preset=gicp`) | `A mlp` (3 s) | `C tf` (3 s) | `A mlp` (+3 cm, 3 s) | `A mlp` (10 s) | `C tf` (10 s) | `A mlp` `degen=0 / 1` (3 s) |
+  |---|---:|---:|---:|---:|---:|---:|
+  | `forward` \|e\| / \|head\| | **3.0 cm / 0.003** | 3.5 cm / 0.005 | 3.6 cm / 0.003 | **2.7 cm / 0.006** | 3.0 cm / 0.010 | 3.0 / 3.0 cm · 0.003 / 0.003 |
+  | `strafe_l` \|e\| / \|head\| | 14.7 cm / **0.010** | **11.7 cm** / 0.011 | 15.0 cm / 0.006 | 37.7 cm / **0.014** | **32.5 cm** / 0.020 | 14.4 / 15.0 cm |
+  | `strafe_r` \|e\| / \|head\| | 18.2 cm / **0.008** | **15.6 cm** / 0.011 | 20.2 cm / 0.012 | 52.8 cm / **0.014** | **43.6 cm** / 0.020 | 17.9 / 18.3 cm |
+  | `diagonal` \|e\| / \|head\| | **13.5 cm** / 0.008 | 17.3 cm / **0.006** | **13.2 cm** / 0.006 | **35.1 cm / 0.010** | 41.8 cm / 0.016 | 13.1 / 13.8 cm |
+  | `spin` \|head\| | **0.024** | 0.026 | 0.023 | **0.081** | 0.090 | 0.024 / 0.025 |
+  | `fwd_turn_l` \|head\| | **0.026** | 0.028 | 0.026 | **0.092** | 0.098 | 0.025 / 0.027 |
+  | `fwd_turn_r` \|head\| | **0.036** (max 0.14) | 0.067 (max 0.30) | **0.046** | **0.083** (max 0.28) | 0.130 (max 0.75) | 0.033 / 0.037 |
+  | `stand` \|e\| / \|head\| | 2.2 cm / 0.006 | **1.3 cm** / 0.006 | 2.1 cm / 0.006 | 4.5 cm / **0.008** | **2.7 cm** / 0.010 | 2.2 / 2.2 cm |
+  | `square` \|e\| / \|head\| | 12.0 cm / **0.005** | **7.5 cm** / 0.009 | 10.3 cm / **0.005** | 12.0 cm / **0.005** | **7.5 cm** / 0.009 | 11.7 / 12.6 cm |
+
+  Conclusões:
+  1. **Trade-off nítido entre A (`mlp`) e C (`tf`) sob `preset=gicp`:** o MLP superou o TF em **direção** em quase
+     todos os cenários (e sem os picos do TF: `fwd_turn_r` 10 s `0.083` max `0.28` vs `0.130` max `0.75`; `square`
+     `0.005` max `0.030` vs `0.009` max `0.140`) e venceu em `diagonal` e curvas.
+  2. **O TF vence em correção de posição no strafe e no quadrado** (`square 7.5 cm` vs `12.0 cm`, `strafe 10 s
+     32.5/43.6 cm` vs `37.7/52.8 cm`, `stand 2.7` vs `4.5 cm`): o MLP confia menos na pose do GICP (fica quase
+     insensível a `degen=0/1`), evitando saltos mas deixando escapar mais velocidade lateral (`vy = 0.282/-0.267`).
+  3. **Vídeo comparativo** `docs/media/teacher_vs_student6_mlp_gicp.mp4` disparado na RX 7600 via subagente.
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
