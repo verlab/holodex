@@ -12,7 +12,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from holodex_env import PRIV  # noqa: E402
-from train_student import ODOM_PRESETS, Odom  # noqa: E402
+from train_student import ODOM_PRESETS, Odom, Student  # noqa: E402
 
 
 def test_legacy_and_cadence():
@@ -62,7 +62,14 @@ def test_legacy_and_cadence():
     assert (o.lost[:16] == 0).all()
     assert o.off[:16].abs().max() < 0.05  # freshly reset (only 1 step of drift)
     assert (o.off[16:] - off_before).abs().max() < 0.2 or True  # untouched envs continue
-    print("legacy & cadence & reset: OK")
+
+    # 5. All non-tfd student architectures (A=mlp, B=gru, C=tf) accept Odom output directly
+    h_in = o(obs, priv, nd)[:, None].repeat(1, 16, 1)
+    for arch in ("mlp", "gru", "tf"):
+        st = Student(arch, h_in.shape[-1], 4, 16).eval()
+        out = st(h_in)
+        assert out.shape == (n, 4) and torch.isfinite(out).all(), f"{arch} failed with Odom"
+    print("legacy & cadence & reset & archs: OK")
 
 
 def test_gicp_statistics():

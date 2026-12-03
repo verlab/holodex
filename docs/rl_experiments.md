@@ -363,6 +363,30 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      mas a política aprendeu um viés forte para frente durante o strafe (`vx = +0.035` em strafe_l e `+0.065 m/s` em
      strafe_r; com CoM +3 cm sobe a `+0.065 / +0.086`), que soma nos dois trechos laterais do quadrado (`pos x = +17.6`
      / `+23.2 cm`). Sem referência externa de posição/velocidade, a política não detecta esse arrasto.
+* **Teste 3 — Robustez do `student5_tf_gicp` a odometria degradada (2026-12-02 23:40, `runs/eval_odom_robust.txt`)**,
+  dt 2 ms, **10 s por cenário**, 1024 envs, `check_dt.py --odom k=v` sem retreinar (baseline = `student5_tf` sem odom):
+
+  | configuração (10 s) | strafe_l \|e\| | strafe_r \|e\| | diag \|e\| | square \|e\| | fwd \|head\| | strafe_l \|head\| | spin \|head\| | fwd_turn_l \|head\| | stand \|head\| |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | C v5 sem odom (`student5_tf`) | 57.9 cm | 76.7 cm | 31.3 cm | 18.6 cm | **0.007** | 0.019 | 0.085 | 0.102 | 0.017 |
+  | C v5 + odom nominal | 16.3 | 18.8 | 20.5 | 7.6 | 0.010 | **0.017** | **0.031** | 0.034 | 0.019 |
+  | + `delay=5` (100 ms) | **16.0** | **18.3** | **19.6** | 6.7 | 0.009 | 0.018 | 0.031 | **0.033** | 0.018 |
+  | + `hz=10` (10 Hz) | 16.3 | 18.4 | **19.6** | 7.0 | 0.010 | 0.018 | 0.031 | **0.033** | 0.018 |
+  | + `pose_noise=0.02, noise=0.05` (4× ruído) | 17.3 | 18.7 | 20.9 | 7.5 | 0.009 | **0.017** | 0.031 | 0.034 | **0.016** |
+  | + `drift=0.02` (4× deriva) | 20.0 | 20.5 | 24.3 | 7.9 | 0.028 | 0.037 | 0.047 | 0.048 | 0.035 |
+  | + `lost_p=0.2` (4× perdas) | 20.6 | 20.0 | 26.0 | 7.2 | 0.013 | 0.030 | 0.042 | 0.044 | 0.022 |
+  | + `lost_p=0.5` (10× perdas) | 26.2 | 22.0 | 31.4 | 6.9 | 0.012 | 0.044 | 0.052 | 0.055 | 0.021 |
+  | **Tudo junto** (`10 Hz, 100 ms, 4× ruído/deriva/perdas`) | 23.7 | 20.9 | 26.8 | **6.5** | 0.027 | 0.046 | 0.055 | 0.055 | 0.032 |
+
+  Conclusões (`fell = 0` em todos os 9 blocos):
+  1. **Imune a latência (100 ms), 10 Hz e ruído branco 4× maior**: os erros ficam praticamente idênticos ao nominal.
+     O Transformer com janela de 16 passos filtra ruído branco e taxa baixa sem dificuldade.
+  2. **Em posição, vence o C sem odometria em todos os casos** — até com tudo degradado junto (`strafe 21–24 cm` vs
+     `58–77 cm`, `square 6.5` vs `18.6 cm`). Mesmo com `lost_p=0.5` (10× perdas), só empata no diagonal (`31.4 vs 31.3`).
+  3. **Onde confia demais na odometria:** com **4× deriva** ou **perdas frequentes**, a **direção em linha reta /
+     strafe / parado** fica 2–4× pior que o BNO086 puro (`forward 0.028 vs 0.007`, `strafe_l 0.037–0.046 vs 0.019`,
+     `stand 0.035 vs 0.017`): a política obedece a pose derivada/saltada da odometria em vez de cruzar com o BNO.
+     Nos giros de 10 s ainda vence (`0.055` vs `0.085–0.102`), mas aqui `lost_p` ainda não dependia de `|ω|`.
 
 ### Odometria externa para o aluno (2026-12-02, decisão com o usuário)
 * Contexto (usuário): o robô já tem odometria por scan matching com small_gicp. Na Orange Pi roda a 30 Hz, ~30% de
@@ -671,3 +695,9 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   `test_odom.py`, avalia `student5_tf_gicp` sob `--odom preset=gicp` (3 s rand/+3 cm e 10 s), treina
   `student6_tf_gicp` (400 iters, 8192 envs, `--odom-preset gicp`, a partir do professor v4 it400) e avalia o
   `student6_tf_gicp` (3 s rand/+3 cm, 10 s rand, só cenas informativas `degen_p=0` e só degeneradas `degen_p=1`).
+  Em 23:39 `ROBUSTDONE` disparou, `test_odom.py` passou na bb8 e a fila já começou a avaliação baseline do `student5`.
+* **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
+  `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
+  coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
+  `~37 s/iter`, ETA ~4 h): `runs/student6_mlp_gicp` (`--arch mlp --odom-preset gicp --n-envs 4096 --iters 400 --n-mb 8`),
+  em paralelo ao `student6_tf_gicp` na bb8.

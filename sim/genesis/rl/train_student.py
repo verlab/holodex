@@ -288,7 +288,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--n-mb", type=int, default=8, help="minibatches per epoch (raise for gru/tf: VRAM; tfd ~32)")
-    ap.add_argument("--odom", action="store_true", help="C + external odometry (with --arch tf)")
+    ap.add_argument("--odom", action="store_true", help="add external odometry (with --arch mlp/gru/tf)")
     ap.add_argument("--odom-preset", choices=sorted(ODOM_PRESETS), default="",
                     help="calibrated odometry preset (implies --odom --odom-pose; --odom-* flags override if set)")
     ap.add_argument("--odom-delay", type=int, default=None, help="control steps (2 = 40 ms; preset overrides)")
@@ -308,7 +308,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     if a.odom_preset:
         a.odom = a.odom_pose = True
-    assert (a.arch == "tfd") == bool(a.motion) and not (a.odom and a.arch != "tf"), "tfd needs --motion; --odom is tf"
+    assert (a.arch == "tfd") == bool(a.motion) and not (a.odom and a.arch == "tfd"), "tfd needs --motion; --odom is mlp/gru/tf"
 
     nodone = torch.zeros(a.n_envs, dtype=torch.bool)
     motion = dcfg = None
