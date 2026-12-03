@@ -80,12 +80,21 @@ def main():
     ap.add_argument("--com-x", type=float, default=None, help="fix the CoM x offset [m] (teleop uses 0.03)")
     ap.add_argument("--policy", default="", help="teacher checkpoint (deterministic mean action)")
     ap.add_argument("--odom", action="append", default=[], metavar="K=V",
-                    help="override the student's odometry model, e.g. lost_p=0.2 drift=0.02 (robustness test)")
+                    help="override the student's odometry model, e.g. preset=gicp or lost_p=0.2 drift=0.02")
     a = ap.parse_args()
     # rolling friction fixed (randomized globally during training) so runs stay comparable
     env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3), pos_err_max=1e9,
                                    **({} if a.com_x is None else dict(com_shift_x=(a.com_x,) * 2, com_shift_y=(0.0, 0.0)))), backend=a.backend, seed=0)
-    act = load_policy(a.policy, env, {k: float(v) for k, v in (kv.split("=") for kv in a.odom)})
+    odom_ovr = {}
+    if a.odom:
+        from train_student import ODOM_PRESETS
+        for kv in a.odom:
+            k, v = kv.split("=", 1)
+            if k == "preset":
+                odom_ovr.update(ODOM_PRESETS[v])
+            else:
+                odom_ovr[k] = float(v)
+    act = load_policy(a.policy, env, odom_ovr)
     print(f"dt={a.dt} n={env.n} {a.seconds:.0f}s per scenario ({a.policy or 'IK only'})"
           + ("" if a.com_x is None else f", CoM x fixed at {a.com_x:+.3f} m") + (f", odom {a.odom}" if a.odom else ""))
     print(f"{'scenario':10s} {'vx':>6s} {'vy':>6s} {'wz':>6s} | {'|head| mean':>11s} {'max':>6s} "

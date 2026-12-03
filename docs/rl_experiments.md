@@ -633,3 +633,35 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   * perda com taxa ~0.3/s quando |ω| > 0.7 rad/s, até voltar a ~30° da direção (máx. 5 s); salto N(10 cm, 50 mrad);
   * twist vindo de roda/IMU em vez do ICP.
 * No robô, também vale corrigir: voxel menor ou GICP com kd-tree, e o tratamento de rotação rápida.
+
+### Modelo `Odom` calibrado e conservador (`ODOM_PRESETS["gicp"]`, 2026-12-02 ~23:20)
+* Implementado em `sim/genesis/rl/train_student.py` (`Odom` + `ODOM_PRESETS["gicp"]`), exposto via
+  `train_student.py --odom-preset gicp` e `check_dt.py --odom preset=gicp` (com overrides `k=v` por cima).
+* Mantém **total compatibilidade** com checkpoints antigos (mesma interface de 7 dims `[twist(3), heading_err(1),
+  pos_err(2), valid(1)]` e comportamento legado quando os campos novos estão zerados), permitindo inclusive avaliar
+  `student5_tf_gicp` direto sob `--odom preset=gicp`.
+* Parâmetros calibrados a partir do `gicp_sim.py` e **inflados ~1.3–1.5× de propósito** (margem para efeitos ausentes
+  na profundidade simulada: multipath IR, superfícies pretas/reflexivas, pessoas/objetos dinâmicos, latência da
+  Orange Pi):
+
+  | fenômeno | medido (`gicp_sim`) | `ODOM_PRESETS["gicp"]` |
+  |---|---|---|
+  | taxa / latência | 20 Hz, poucos ms no PC | **20 Hz exatos** (acumulador fracionário 2/3 passos a 50 Hz, sem arredondar p/ 25 Hz), **delay 4 passos (80 ms)** |
+  | ruído pose parado | 0.5–1 mm / 0.5 mrad | **2 mm / 2 mrad** |
+  | ruído pose em movimento | 2–3 mm / 1.3 mrad (info) | `+0.015·\|v\|` m e `+0.005·\|v\|` rad (~6.5 mm / 3.5 mrad a 0.3 m/s) |
+  | ruído twist | 0.04–0.06 (info), 0.3–0.5 (degen) | **0.06** m/s (info) + **0.35** m/s em movimento no modo degenerado (**0.41** m/s total) |
+  | deriva (0 parado) | info ~1 cm/m, 0.2 mrad/m; degen 1.5–5 cm/m, 15–26 mrad/m | **por distância/giro**: info `0.020 m/√m`, `0.004 rad/√m + 0.015 rad/√rad`; degen `0.050 m/√m`, `0.080 rad/√m` |
+  | modo degenerado/deslizamento | ~50–72% em movimento, 15–23 mm ao longo da parede | **55% dos episódios**, +**25 mm** RMS ao longo de um eixo horizontal aleatório e +**8 mrad** em movimento |
+  | rejeições isoladas | 1–2% dos quadros em movimento | **4%** por tick de 20 Hz em movimento (`valid=0` por 1 quadro) |
+  | `LOST` translação | 0.001 /s | **0.015 /s** (~0.9/min, oclusões/dinâmicos) |
+  | `LOST` rotação | `\|ω\| ≥ 1`: 55–80% do tempo, 4.9/2.4/1.4 s (1/2/3 rad/s) | dispara acima de **0.6 rad/s** (`0.35·\|ω\|/0.6` /s); recupera ao voltar a **< 26° (0.45 rad)** da direção inicial (mín. **0.8 s**, máx. **5.5 s**) |
+  | salto na relocalização | med 8–14 cm / 30–60 mrad; p90 30–80 cm / 120–175 mrad | `jump_pos=0.12 m`, `jump_yaw=0.06 rad` + cauda pesada (**15%** com fator **3.5×**) |
+
+* Verificação estatística (`sim/genesis/rl/test_odom.py`, 4096 envs, CPU, tudo passa):
+  * **Parado (20 s):** deriva 0, ruído `2.00 mm / 2.01 mrad`.
+  * **Translação `seq80` (16.9 m a 0.3 m/s):** invalid `6.3%`; informativa pos final med/RMS **13.7 / 25.2 cm**, yaw
+    med **22.6 mrad**, twist std **0.060 m/s**; degenerada pos final med/RMS **28.0 / 38.2 cm**, yaw med **233 mrad**,
+    twist std **0.411 m/s**.
+  * **Giro 1 / 2 / 3 rad/s (20 s):** tempo `LOST` **74.3 / 76.1 / 76.8%**, duração mediana **5.50 / 2.92 / 1.96 s**,
+    salto na volta pos med/p90 **15.8 / 39.7 cm**, yaw med/p90 **46 / 134 mrad**.
+  * **Zero host sync** no `Odom.__call__` (todas as atualizações e resets mascarados via `torch.where`).

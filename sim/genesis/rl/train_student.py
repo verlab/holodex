@@ -75,21 +75,72 @@ def push(hist, obs, done):
     return torch.where(done[:, None, None], obs[:, None].expand_as(hist), new)
 
 
+# Calibrated from gicp_sim.py (robot's exact small_gicp VGICP pipeline at 20 Hz on noisy Astra depth), then inflated
+# ~1.3-1.5x to stay conservative against unmodelled real-world effects (IR multipath, dark/reflective surfaces, dynamic
+# objects, Orange Pi latency). Legacy Odom defaults keep older checkpoints reproducible.
+ODOM_PRESETS = dict(
+    gicp=dict(
+        pose=True, hz=20.0, delay=4,                     # 20 Hz (exact 2/3-step cadence), 80 ms latency
+        noise=0.06,                                      # informative twist noise [m/s, rad/s] (measured 0.04-0.06)
+        pose_noise=0.002, yaw_noise=0.002,               # rest white noise (measured 0.5-1 mm / 0.5 mrad)
+        speed_pos_noise=0.015, speed_yaw_noise=0.005,    # moving noise slope (0.3 m/s -> +4.5 mm / +1.5 mrad)
+        drift=0.0,                                       # no time drift at rest
+        drift_pos_m=0.020, drift_yaw_m=0.004, drift_yaw_rad=0.015,   # distance/rotation drift (measured ~1 cm/m)
+        degen_p=0.55, degen_pos_noise=0.025, degen_yaw_noise=0.008,  # sliding/featureless mode (55% of episodes)
+        degen_twist_noise=0.35, degen_drift_pos=0.050, degen_drift_yaw=0.080,
+        reject_p=0.04,                                   # single-frame rejection rate while moving (measured 1-2%)
+        lost_p=0.015,                                    # baseline translating LOST [/s] (unmodelled occlusions)
+        lost_w_thresh=0.6, lost_w_rate=0.35,             # rotation-driven LOST (~0.58/s at 1 rad/s -> ~75% time LOST)
+        lost_min_s=0.8, lost_max_s=5.5, lost_recover_rad=0.45,       # recovers on heading return within ~26 deg or cap
+        jump=0.0, jump_pos=0.12, jump_yaw=0.06,          # relocalization jump (2D median ~14 cm, yaw ~45 mrad)
+        jump_tail_p=0.15, jump_tail_mult=3.5,            # heavy tail (p90 ~40-50 cm / 150-175 mrad)
+    ),
+)
+
+
 class Odom:
     """obs + external odometry, delayed and noisy (the bound for D). twist only (default): the true body twist.
-    pose=True also gives what a scan-matching odometry (small_gicp on the Orbbec/Mid-360) lets the robot compute: heading
-    error and position error vs the commanded reference, plus a valid flag. Modelled: update rate (sample and hold),
-    latency, white noise, a slow random-walk drift of the pose, and tracking loss (valid 0, values zeroed for
-    lost_s seconds, then a jump of the pose offset: the re-localized map is not the old one)."""
+    pose=True also gives what scan-matching odometry (small_gicp on Orbbec) lets the robot compute: heading error and
+    position error vs the commanded reference, plus a valid flag. Supports both legacy time-based drift/loss and the
+    gicp_sim-calibrated model (distance/rotation drift, speed-dependent and degenerate-axis noise, single-frame
+    rejections, rotation-driven LOST with heading-return recovery, and heavy-tailed relocalization jumps)."""
 
     def __init__(self, delay, noise, pose=False, hz=50.0, pose_noise=0.005, drift=0.0, lost_p=0.0, lost_s=(0.5, 3.0),
-                 jump=0.02, ctrl_dt=0.02):
-        self.delay, self.noise, self.pose, self.ring = int(delay), noise, pose, None
-        self.every = max(1, round(1.0 / (hz * ctrl_dt)))     # shortcut: 30 Hz rounds to every 2 steps = 25 Hz
-        self.pose_noise, self.drift, self.lost_p, self.jump, self.dt = pose_noise, drift, lost_p, jump, ctrl_dt
-        self.lost_steps = tuple(round(s / ctrl_dt) for s in lost_s)
-        self.dim = 3 + 4 * pose
+                 jump=0.02, ctrl_dt=0.02, yaw_noise=None, speed_pos_noise=0.0, speed_yaw_noise=0.0,
+                 drift_pos_m=0.0, drift_yaw_m=0.0, drift_yaw_rad=0.0,
+                 degen_p=0.0, degen_pos_noise=0.0, degen_yaw_noise=0.0, degen_twist_noise=0.0,
+                 degen_drift_pos=0.0, degen_drift_yaw=0.0, reject_p=0.0,
+                 lost_w_thresh=0.7, lost_w_rate=0.0, lost_min_s=0.8, lost_max_s=5.0, lost_recover_rad=0.52,
+                 jump_pos=None, jump_yaw=None, jump_tail_p=0.0, jump_tail_mult=3.0):
+        self.delay, self.noise, self.pose, self.ring = int(round(delay)), float(noise), bool(pose), None
+        self.hz, self.dt = float(hz), float(ctrl_dt)
+        self.every = max(1, round(1.0 / (self.hz * self.dt)))        # kept for inspection; cadence uses exact floor
+        self.pose_noise = float(pose_noise)
+        self.yaw_noise = self.pose_noise if yaw_noise is None else float(yaw_noise)
+        self.speed_pos_noise, self.speed_yaw_noise = float(speed_pos_noise), float(speed_yaw_noise)
+        self.drift = float(drift)
+        self.drift_pos_m, self.drift_yaw_m, self.drift_yaw_rad = float(drift_pos_m), float(drift_yaw_m), float(drift_yaw_rad)
+        self.degen_p = float(degen_p)
+        self.degen_pos_noise, self.degen_yaw_noise = float(degen_pos_noise), float(degen_yaw_noise)
+        self.degen_twist_noise = float(degen_twist_noise)
+        self.degen_drift_pos, self.degen_drift_yaw = float(degen_drift_pos), float(degen_drift_yaw)
+        self.reject_p = float(reject_p)
+        self.lost_p, self.lost_steps = float(lost_p), tuple(round(s / self.dt) for s in lost_s)
+        self.lost_w_thresh, self.lost_w_rate = float(lost_w_thresh), float(lost_w_rate)
+        self.lost_min_steps = max(1, round(float(lost_min_s) / self.dt))
+        self.lost_max_steps = max(self.lost_min_steps + 1, round(float(lost_max_s) / self.dt))
+        self.lost_recover_rad = float(lost_recover_rad)
+        self.jump = float(jump)
+        self.jump_pos = self.jump if jump_pos is None else float(jump_pos)
+        self.jump_yaw = self.jump if jump_yaw is None else float(jump_yaw)
+        self.jump_tail_p, self.jump_tail_mult = float(jump_tail_p), float(jump_tail_mult)
+        self.dim = 3 + 4 * self.pose
         self.k = 0
+
+    def _sample_degen(self, n, dev):
+        degen = torch.rand(n, device=dev) < self.degen_p
+        ang = 2 * math.pi * torch.rand(n, device=dev)
+        return degen, torch.stack([torch.cos(ang), torch.sin(ang)], -1)
 
     def __call__(self, obs, priv, done):
         tw = priv[:, PRIV["twist"]]
@@ -100,21 +151,98 @@ class Odom:
         if self.ring is None:
             self.off = torch.zeros(n, 3, device=dev)            # drift of (heading, pos x, pos y)
             self.lost = torch.zeros(n, dtype=torch.long, device=dev)
+            self.lost_rot = torch.zeros(n, dtype=torch.bool, device=dev)
+            self.lost_dyaw = torch.zeros(n, device=dev)
+            self.lost_age = torch.zeros(n, dtype=torch.long, device=dev)
+            self.rej = torch.zeros(n, dtype=torch.bool, device=dev)
+            self.degen, self.degen_dir = self._sample_degen(n, dev)
             self.held = torch.zeros(n, self.dim, device=dev)
-        self.off[done], self.lost[done] = 0.0, 0
-        self.off += self.drift * math.sqrt(self.dt) * torch.randn_like(self.off)
-        start = (self.lost == 0) & (torch.rand(n, device=dev) < self.lost_p * self.dt)   # lost_p: events per second
-        self.lost[start] = torch.randint(*self.lost_steps, (int(start.sum()),), device=dev)
-        back = self.lost == 1
-        self.off[back] += self.jump * torch.randn(int(back.sum()), 3, device=dev)
-        self.lost = (self.lost - 1).clamp(min=0)
+        # Reset done envs (fully masked, no host sync)
+        if self.degen_p > 0.0:
+            nd, ndir = self._sample_degen(n, dev)
+            self.degen = torch.where(done, nd, self.degen)
+            self.degen_dir = torch.where(done[:, None], ndir, self.degen_dir)
+        self.off = torch.where(done[:, None], 0.0, self.off)
+        self.lost = torch.where(done, 0, self.lost)
+        self.lost_rot = self.lost_rot & ~done
+        self.lost_dyaw = torch.where(done, 0.0, self.lost_dyaw)
+        self.lost_age = torch.where(done, 0, self.lost_age)
+        self.rej = self.rej & ~done
+
+        v_mag = tw[:, :2].norm(dim=-1)
+        w_abs = tw[:, 2].abs()
+        move = ((v_mag / 0.15) + (w_abs / 0.30)).clamp(max=1.0)
+
+        # Drift: legacy time random walk + distance/rotation random walk (0 at rest and on reset step)
+        active = (~done).float()
+        if self.drift > 0.0:
+            self.off = self.off + (self.drift * math.sqrt(self.dt)) * active[:, None] * torch.randn_like(self.off)
+        if self.drift_pos_m > 0.0 or self.drift_yaw_m > 0.0 or self.drift_yaw_rad > 0.0 or self.degen_drift_pos > 0.0 or self.degen_drift_yaw > 0.0:
+            ds = v_mag * self.dt * active
+            dth = w_abs * self.dt * active
+            s_pos = torch.where(self.degen, self.degen_drift_pos, self.drift_pos_m)
+            s_yaw_m = torch.where(self.degen, self.degen_drift_yaw, self.drift_yaw_m)
+            dyaw = torch.sqrt(s_yaw_m.square() * ds + (self.drift_yaw_rad ** 2) * dth) * torch.randn(n, device=dev)
+            dpos = (s_pos * torch.sqrt(ds))[:, None] * torch.randn(n, 2, device=dev)
+            self.off = self.off + torch.cat([dyaw[:, None], dpos], -1)
+
+        # Tracking loss state machine: advance active LOST, relocalize (with jump), then trigger new LOST
+        in_lost = self.lost > 0
+        self.lost_age = torch.where(in_lost, self.lost_age + 1, 0)
+        self.lost_dyaw = torch.where(in_lost, self.lost_dyaw + tw[:, 2] * self.dt, 0.0)
+        dy_wrap = torch.remainder(self.lost_dyaw + math.pi, 2 * math.pi) - math.pi
+        rot_back = in_lost & self.lost_rot & (self.lost_age >= self.lost_min_steps) & (dy_wrap.abs() < self.lost_recover_rad)
+        self.lost = torch.where(rot_back, 0, (self.lost - 1).clamp(min=0))
+        back = in_lost & (self.lost == 0)
+        self.lost_rot = self.lost_rot & (self.lost > 0)
+        if self.jump_pos > 0.0 or self.jump_yaw > 0.0:
+            mult = torch.where(torch.rand(n, device=dev) < self.jump_tail_p, self.jump_tail_mult, 1.0) if self.jump_tail_p > 0.0 else 1.0
+            j = torch.cat([(self.jump_yaw * mult * torch.randn(n, device=dev))[:, None],
+                           (self.jump_pos * (mult[:, None] if torch.is_tensor(mult) else mult)) * torch.randn(n, 2, device=dev)], -1)
+            self.off = self.off + torch.where(back[:, None], j, 0.0)
+
+        not_lost = (self.lost == 0) & ~back & ~done
+        start_rot = torch.zeros(n, dtype=torch.bool, device=dev)
+        if self.lost_w_rate > 0.0:
+            p_rot = torch.where(w_abs > self.lost_w_thresh,
+                                self.lost_w_rate * (w_abs / max(self.lost_w_thresh, 1e-6)) * self.dt, 0.0)
+            start_rot = not_lost & (torch.rand(n, device=dev) < p_rot)
+            self.lost = torch.where(start_rot, self.lost_max_steps, self.lost)
+            self.lost_rot = self.lost_rot | start_rot
+            self.lost_age = torch.where(start_rot, 0, self.lost_age)
+            self.lost_dyaw = torch.where(start_rot, 0.0, self.lost_dyaw)
+        if self.lost_p > 0.0:
+            start_rand = not_lost & ~start_rot & (torch.rand(n, device=dev) < self.lost_p * self.dt)
+            dur = torch.randint(*self.lost_steps, (n,), device=dev)
+            self.lost = torch.where(start_rand, dur, self.lost)
+            self.lost_rot = self.lost_rot & ~start_rand
+            self.lost_age = torch.where(start_rand, 0, self.lost_age)
+            self.lost_dyaw = torch.where(start_rand, 0.0, self.lost_dyaw)
+
         pose = torch.cat([priv[:, PRIV["heading_err"]], priv[:, PRIV["pos_err"]]], -1) + self.off
         x = torch.cat([tw, pose], -1)
         self.ring = x[:, None].repeat(1, self.delay + 1, 1) if self.ring is None else push(self.ring, x, done)
-        y = self.ring[:, 0] + torch.cat([self.noise * torch.randn_like(tw), self.pose_noise * torch.randn_like(pose)], -1)
-        ok = self.lost == 0
+
+        # Measurement noise (white + speed-dependent + degenerate sliding axis)
+        tw_sig = self.noise + torch.where(self.degen, self.degen_twist_noise * move, 0.0)
+        yaw_sig = self.yaw_noise + self.speed_yaw_noise * v_mag + torch.where(self.degen, self.degen_yaw_noise * move, 0.0)
+        pos_sig = self.pose_noise + self.speed_pos_noise * v_mag
+        n_tw = tw_sig[:, None] * torch.randn_like(tw)
+        n_yaw = (yaw_sig * torch.randn(n, device=dev))[:, None]
+        n_pos = pos_sig[:, None] * torch.randn(n, 2, device=dev)
+        if self.degen_pos_noise > 0.0:
+            n_pos = n_pos + (torch.where(self.degen, self.degen_pos_noise * move, 0.0)[:, None]
+                             * torch.randn(n, 1, device=dev) * self.degen_dir)
+        y = self.ring[:, 0] + torch.cat([n_tw, n_yaw, n_pos], -1)
+
+        # Exact fractional cadence (e.g. 20 Hz = 2/3-step alternation at 50 Hz) + single-frame rejections
+        due = (self.k == 0) or (math.floor(self.k * self.hz * self.dt + 1e-9)
+                                > math.floor((self.k - 1) * self.hz * self.dt + 1e-9))
+        if due and self.reject_p > 0.0:
+            self.rej = (self.lost == 0) & ~done & (torch.rand(n, device=dev) < self.reject_p * move)
+        ok = (self.lost == 0) & ~self.rej
         y = torch.cat([torch.where(ok[:, None], y, 0.0), ok[:, None].float()], -1)
-        upd = done | (self.k % self.every == 0) | ~ok         # loss shows at once (the tracker reports it)
+        upd = done | due | ~ok                                  # loss/rejection shows at once (tracker reports it)
         self.held = torch.where(upd[:, None], y, self.held)
         self.k += 1
         return torch.cat([obs, self.held], -1)
@@ -160,14 +288,16 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--n-mb", type=int, default=8, help="minibatches per epoch (raise for gru/tf: VRAM; tfd ~32)")
-    ap.add_argument("--odom", action="store_true", help="C + ideal odometry baseline (with --arch tf)")
-    ap.add_argument("--odom-delay", type=int, default=2, help="control steps (2 = 40 ms)")
-    ap.add_argument("--odom-noise", type=float, default=0.02, help="std, m/s and rad/s")
+    ap.add_argument("--odom", action="store_true", help="C + external odometry (with --arch tf)")
+    ap.add_argument("--odom-preset", choices=sorted(ODOM_PRESETS), default="",
+                    help="calibrated odometry preset (implies --odom --odom-pose; --odom-* flags override if set)")
+    ap.add_argument("--odom-delay", type=int, default=None, help="control steps (2 = 40 ms; preset overrides)")
+    ap.add_argument("--odom-noise", type=float, default=None, help="std, m/s and rad/s")
     ap.add_argument("--odom-pose", action="store_true", help="odometry also gives heading/position error + valid flag")
-    ap.add_argument("--odom-hz", type=float, default=50.0)
-    ap.add_argument("--odom-pose-noise", type=float, default=0.005, help="std, rad and m")
-    ap.add_argument("--odom-drift", type=float, default=0.0, help="pose random walk, rad and m per sqrt(s)")
-    ap.add_argument("--odom-lost", type=float, default=0.0, help="tracking-loss events per second")
+    ap.add_argument("--odom-hz", type=float, default=None)
+    ap.add_argument("--odom-pose-noise", type=float, default=None, help="std, rad and m")
+    ap.add_argument("--odom-drift", type=float, default=None, help="legacy pose random walk, rad and m per sqrt(s)")
+    ap.add_argument("--odom-lost", type=float, default=None, help="baseline tracking-loss events per second")
     ap.add_argument("--motion", default="", help="tfd: stage-1 motion encoder checkpoint (train_motion.py)")
     ap.add_argument("--freeze-enc", type=int, default=50, help="tfd: encoder frozen for these iters")
     ap.add_argument("--aux-w", type=float, default=0.1, help="tfd: weight of the auxiliary twist NLL")
@@ -176,6 +306,8 @@ def main():
     ap.add_argument("--pitch", type=float, nargs=2, default=(0.0, 0.0), help="tfd: camera tilt range, deg down")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    if a.odom_preset:
+        a.odom = a.odom_pose = True
     assert (a.arch == "tfd") == bool(a.motion) and not (a.odom and a.arch != "tf"), "tfd needs --motion; --odom is tf"
 
     nodone = torch.zeros(a.n_envs, dtype=torch.bool)
@@ -193,9 +325,20 @@ def main():
         feat = DepthFeat(env, motion)
     else:
         env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt), backend=a.backend, seed=a.seed)
-        okw = dict(delay=a.odom_delay, noise=a.odom_noise)
-        if a.odom_pose:
-            okw.update(pose=True, hz=a.odom_hz, pose_noise=a.odom_pose_noise, drift=a.odom_drift, lost_p=a.odom_lost)
+        if a.odom_preset:
+            okw = dict(ODOM_PRESETS[a.odom_preset])
+            for arg, key in ((a.odom_delay, "delay"), (a.odom_noise, "noise"), (a.odom_hz, "hz"),
+                             (a.odom_pose_noise, "pose_noise"), (a.odom_drift, "drift"), (a.odom_lost, "lost_p")):
+                if arg is not None:
+                    okw[key] = arg
+        else:
+            okw = dict(delay=2 if a.odom_delay is None else a.odom_delay,
+                       noise=0.02 if a.odom_noise is None else a.odom_noise)
+            if a.odom_pose:
+                okw.update(pose=True, hz=50.0 if a.odom_hz is None else a.odom_hz,
+                           pose_noise=0.005 if a.odom_pose_noise is None else a.odom_pose_noise,
+                           drift=0.0 if a.odom_drift is None else a.odom_drift,
+                           lost_p=0.0 if a.odom_lost is None else a.odom_lost)
         feat = Odom(**okw) if a.odom else (lambda obs, priv, done: obs)
     dev, N, T, H = env.dev, env.n, a.steps, a.hist
     n_obs = env.num_obs + (feat.dim if a.odom else 0)                   # normalized part; tfd appends token + age after it

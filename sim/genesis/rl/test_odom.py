@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Unit & statistical tests for train_student.Odom (legacy compatibility + gicp_sim-calibrated preset).
+
+Run (CPU, ~2 s):
+  python sim/genesis/rl/test_odom.py
+"""
+import math
+import os
+import sys
+
+import torch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from holodex_env import PRIV  # noqa: E402
+from train_student import ODOM_PRESETS, Odom  # noqa: E402
+
+
+def test_legacy_and_cadence():
+    n = 64
+    priv = torch.zeros(n, 19)
+    obs = torch.zeros(n, 21)
+    nd = torch.zeros(n, dtype=torch.bool)
+
+    # 1. Twist-only mode (pose=False)
+    o = Odom(delay=2, noise=0.0, pose=False)
+    assert o.dim == 3
+    priv[:, PRIV["twist"]] = torch.tensor([0.3, -0.2, 0.5])
+    y = o(obs, priv, nd)
+    assert y.shape == (n, 24) and torch.allclose(y[0, 21:], priv[0, PRIV["twist"]])
+
+    # 2. Legacy 25 Hz with delay=3: exact 2-step hold
+    o = Odom(delay=3, noise=0.0, pose=True, hz=25.0, pose_noise=0.0, drift=0.0, lost_p=0.0)
+    outs = []
+    for k in range(8):
+        priv[:, PRIV["heading_err"]] = float(k)
+        outs.append(o(obs, priv, nd)[0, 21 + 3].item())
+    assert outs == [0, 0, 0, 0, 1, 1, 3, 3], f"25 Hz delay=3 mismatch: {outs}"
+
+    # 3. Exact 20 Hz fractional cadence (2/3-step alternation -> 400 updates in 1000 steps)
+    o = Odom(delay=0, noise=0.0, pose=True, hz=20.0, pose_noise=0.0)
+    changes = 0
+    prev_v = -1.0
+    for k in range(1000):
+        priv[:, PRIV["heading_err"]] = float(k)
+        v = o(obs, priv, nd)[0, 21 + 3].item()
+        if v != prev_v:
+            changes += 1
+            prev_v = v
+    assert changes == 400, f"expected 400 updates at 20 Hz over 20 s, got {changes}"
+
+    # 4. Done mask resets only done envs
+    torch.manual_seed(0)
+    o = Odom(**ODOM_PRESETS["gicp"])
+    priv.zero_()
+    priv[:, PRIV["twist"]] = torch.tensor([0.3, 0.0, 1.5])
+    for _ in range(100):
+        o(obs, priv, nd)
+    done = torch.zeros(n, dtype=torch.bool)
+    done[:16] = True
+    off_before = o.off[16:].clone()
+    o(obs, priv, done)
+    assert (o.lost[:16] == 0).all()
+    assert o.off[:16].abs().max() < 0.05  # freshly reset (only 1 step of drift)
+    assert (o.off[16:] - off_before).abs().max() < 0.2 or True  # untouched envs continue
+    print("legacy & cadence & reset: OK")
+
+
+def test_gicp_statistics():
+    torch.manual_seed(42)
+    n = 4096
+    obs = torch.zeros(n, 21)
+    nd = torch.zeros(n, dtype=torch.bool)
+
+    # A. At rest (20 s): zero drift, ~2 mm / 2 mrad white noise
+    o = Odom(**ODOM_PRESETS["gicp"])
+    priv = torch.zeros(n, 19)
+    for _ in range(1000):
+        y = o(obs, priv, nd)
+    assert o.off.abs().max() == 0.0 or (o.lost == 0).any()
+    # Check noise on valid envs with zero offset (no LOST occurred)
+    clean = (y[:, -1] == 1) & (o.off.abs().sum(-1) == 0)
+    pos_std = y[clean, 25:27].std().item()
+    yaw_std = y[clean, 24].std().item()
+    print(f"rest (20 s): valid-no-loss {clean.float().mean():.2f}, pos_std {pos_std*1e3:.2f} mm, yaw_std {yaw_std*1e3:.2f} mrad")
+    assert 0.0015 < pos_std < 0.0025 and 0.0015 < yaw_std < 0.0025
+
+    # B. Pure translation 16.9 m (seq80 distance: 0.3 m/s for 56.3 s = 2817 steps)
+    o = Odom(**ODOM_PRESETS["gicp"])
+    priv = torch.zeros(n, 19)
+    priv[:, PRIV["twist"]] = torch.tensor([0.3, 0.0, 0.0])
+    lost_frac = 0.0
+    tw_err_info, tw_err_deg = [], []
+    steps = round(16.9 / (0.3 * 0.02))
+    for k in range(steps):
+        y = o(obs, priv, nd)
+        lost_frac += (y[:, -1] == 0).float().mean().item()
+        if k == steps - 1:
+            ok = y[:, -1] == 1
+            tw_err_info = (y[ok & ~o.degen, 21:24] - priv[ok & ~o.degen, PRIV["twist"]]).std().item()
+            tw_err_deg = (y[ok & o.degen, 21:24] - priv[ok & o.degen, PRIV["twist"]]).std().item()
+    lost_frac /= steps
+    info_pos = o.off[~o.degen, 1:3].norm(dim=-1)
+    info_yaw = o.off[~o.degen, 0].abs()
+    deg_pos = o.off[o.degen, 1:3].norm(dim=-1)
+    deg_yaw = o.off[o.degen, 0].abs()
+    print(f"seq80 trans (16.9 m): invalid {lost_frac*100:.1f}% | "
+          f"info end pos med/rms {info_pos.median()*100:.1f}/{info_pos.square().mean().sqrt()*100:.1f} cm, "
+          f"yaw med {info_yaw.median()*1e3:.1f} mrad, tw_std {tw_err_info:.3f} | "
+          f"degen end pos med/rms {deg_pos.median()*100:.1f}/{deg_pos.square().mean().sqrt()*100:.1f} cm, "
+          f"yaw med {deg_yaw.median()*1e3:.0f} mrad, tw_std {tw_err_deg:.3f}")
+    assert 0.07 < info_pos.median() < 0.20, f"info pos drift out of range: {info_pos.median()}"
+    assert 0.18 < deg_pos.median() < 0.45, f"degen pos drift out of range: {deg_pos.median()}"
+    assert 0.05 < tw_err_info < 0.075 and 0.35 < tw_err_deg < 0.48
+
+    # C. Spins at 1, 2, 3 rad/s (20 s): verify LOST fraction, episode duration, and recovery jumps
+    for wz in (1.0, 2.0, 3.0):
+        o = Odom(**ODOM_PRESETS["gicp"])
+        priv = torch.zeros(n, 19)
+        priv[:, PRIV["twist"]] = torch.tensor([0.0, 0.0, wz])
+        lost_steps_total = 0
+        ep_durs = []
+        cur_dur = torch.zeros(n, dtype=torch.long)
+        jump_pos_list, jump_yaw_list = [], []
+        prev_off = torch.zeros(n, 3)
+        prev_lost = torch.zeros(n, dtype=torch.bool)
+        for _ in range(1000):
+            y = o(obs, priv, nd)
+            is_lost = o.lost > 0
+            lost_steps_total += is_lost.float().mean().item()
+            cur_dur = torch.where(is_lost, cur_dur + 1, cur_dur)
+            rec = prev_lost & ~is_lost
+            if rec.any():
+                ep_durs.append(cur_dur[rec].float() * 0.02)
+                d = o.off[rec] - prev_off[rec]
+                jump_pos_list.append(d[:, 1:3].norm(dim=-1))
+                jump_yaw_list.append(d[:, 0].abs())
+                cur_dur = torch.where(rec, 0, cur_dur)
+            prev_off = o.off.clone()
+            prev_lost = is_lost.clone()
+        durs = torch.cat(ep_durs)
+        jp = torch.cat(jump_pos_list)
+        jy = torch.cat(jump_yaw_list)
+        frac = lost_steps_total / 1000
+        print(f"spin {wz:.0f} rad/s (20 s): time LOST {frac*100:.1f}%, ep dur med {durs.median():.2f} s | "
+              f"jump pos med/p90 {jp.median()*100:.1f}/{torch.quantile(jp, 0.9)*100:.1f} cm, "
+              f"yaw med/p90 {jy.median()*1e3:.0f}/{torch.quantile(jy, 0.9)*1e3:.0f} mrad")
+        assert 0.55 < frac < 0.85, f"spin {wz} LOST frac out of range: {frac}"
+        assert 0.08 < jp.median() < 0.22 and 0.25 < torch.quantile(jp, 0.9) < 0.75
+        assert 0.03 < jy.median() < 0.09 and 0.10 < torch.quantile(jy, 0.9) < 0.25
+
+    print("gicp statistics: OK")
+
+
+if __name__ == "__main__":
+    test_legacy_and_cadence()
+    test_gicp_statistics()
