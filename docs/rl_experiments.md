@@ -787,6 +787,30 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      - frente/trás ×2: `33.3 cm, −4.6°` (TF: **16.0 cm, −4.7°**; sem odom: `67.4 cm, +9.4°`)
      Confirma o eval: em trajetória longa de 80 s, o **TF aproveita bem melhor a pose do GICP** para manter a
      posição (termina em 16 cm vs 33 cm do MLP), enquanto ambos seguram a direção de forma parecida (~−4.6°).
+* **Eval `student6_gru_gicp` (Aluno B + `preset=gicp`, 2026-12-03 04:08, `runs/eval_student6_gru_gicp.txt`)**:
+  400 iters, 8192 envs, ~78k parâmetros (fim do treino: loss `0.184`, gap `0.353`, ep_rew `41.5`, `|head|` `0.028`).
+  `dt=2 ms`, 1024 envs, `fell=0` em todos os blocos. Comparação direta **A (`mlp`) × B (`gru`) × C (`tf`)** sob
+  `preset=gicp`:
+
+  | cenário (`preset=gicp`, 3 s / 10 s) | `A mlp` (3 s) | **`B gru` (3 s)** | `C tf` (3 s) | `A mlp` (10 s) | **`B gru` (10 s)** | `C tf` (10 s) |
+  |---|---:|---:|---:|---:|---:|---:|
+  | `forward` \|e\| / \|head\| | **3.0 cm / 0.003** | 4.4 cm / 0.006 | 3.5 cm / 0.005 | **2.7 cm / 0.006** | 4.9 cm / 0.012 | 3.0 cm / 0.010 |
+  | `strafe_l` \|e\| / \|head\| | 14.7 cm / **0.010** | 14.4 cm / 0.011 | **11.7 cm** / 0.011 | 37.7 cm / **0.014** | 36.9 cm / 0.039 | **32.5 cm** / 0.020 |
+  | `strafe_r` \|e\| / \|head\| | 18.2 cm / **0.008** | **13.8 cm / 0.008** | 15.6 cm / 0.011 | 52.8 cm / 0.014 | **30.2 cm / 0.013** | 43.6 cm / 0.020 |
+  | `diagonal` \|e\| / \|head\| | **13.5 cm** / 0.008 | 18.4 cm / 0.009 | 17.3 cm / **0.006** | **35.1 cm / 0.010** | 42.7 cm / 0.038 | 41.8 cm / 0.016 |
+  | `spin` \|head\| | 0.024 | **0.021** | 0.026 | **0.081** | 0.107 | 0.090 |
+  | `fwd_turn_l` \|head\| | **0.026** | 0.037 | 0.028 | 0.092 | **0.081** | 0.098 |
+  | `fwd_turn_r` \|head\| | 0.036 | **0.025** | 0.067 | **0.083** | 0.091 | 0.130 |
+  | `stand` \|e\| / \|head\| | 2.2 cm / 0.006 | 1.5 cm / 0.006 | **1.3 cm** / 0.006 | 4.5 cm / **0.008** | 3.0 cm / 0.009 | **2.7 cm** / 0.010 |
+  | `square` \|e\| / \|head\| | 12.0 cm / **0.005** | **7.2 cm** / 0.006 | 7.5 cm / 0.009 | 12.0 cm / **0.005** | **7.2 cm** / 0.006 | 7.5 cm / 0.009 |
+
+  Conclusões:
+  1. **Com apenas ~78k parâmetros (4× menor que o TF), o GRU conseguiu o melhor fechamento de quadrado (`7.2 cm /
+     0.006 rad`, +3 cm: `7.5 cm`), o melhor `strafe_r` (`13.8 cm` em 3 s, `30.2 cm` em 10 s) e o melhor `fwd_turn_r`
+     em 3 s (`0.025`, máx `0.077`)**, mantendo imunidade ao modo degenerado (`degen=0/1` praticamente idênticos).
+  2. **Ponto fraco em 10 s:** desenvolve alguns picos de direção em `strafe_l` (`0.039`, máx `0.406`), `diagonal`
+     (`0.038`, máx `0.257`) e `spin` (`0.107`, máx `0.528`), onde MLP e TF seguram melhor a estabilidade longa.
+  3. **Vídeo comparativo** `docs/media/teacher_vs_student6_gru_gicp.mp4` disparado na RX 7600 via subagente.
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
