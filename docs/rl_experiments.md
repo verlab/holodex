@@ -314,6 +314,21 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
 * Lançados na bb8 (`/draft-nvme/alls/run_students5.sh`, tmux `students5`, a partir do professor v4 it400, 400 iters
   cada, eval em `runs/eval_students5.txt`, fim ALLDONE): C + odometria no perfil real (25 Hz, 60 ms, deriva 0.005,
   perda 0.05) e C sem odometria para comparar com o C v4.
+* **C + odometria real (`student5_tf_gicp`) terminou ~21:25**: fim do treino |head| 0.015–0.018, gap 0.23, ep_rew ~44
+  (C v4: 0.035 / 0.39 / ~41).
+* **Vídeo professor v4 × C + odometria real** (`docs/media/teacher_vs_student_gicp.mp4`, 7.8 min de render),
+  |e| acumulado no fim de cada fase, mesma sessão de 80 s:
+
+  | fase | professor | C + odometria | C v4 (vídeo anterior) |
+  |---|---|---|---|
+  | 3 quadrados | 0.4 cm, −0.2° | 11.4 cm, −0.3° | 27.9 cm, +0.4° |
+  | 3 oitos | 5.2 cm, +0.5° | 9.9 cm, −1.6° | 62.4 cm, +6.2° |
+  | frente/trás ×2 | 6.0 cm, −0.1° | **3.6 cm**, −3.5° | 67.4 cm, +9.4° |
+
+  A deriva de posição do C sumiu: o erro não acumula mais ao longo da sessão (fica em ~4–11 cm, contra 67 cm).
+  Sobra a direção (−3.5° no fim), que no perfil real sofre com deriva e perdas de tracking. O professor varia entre
+  os dois vídeos (6.2 → 0.4 cm nos quadrados) porque a sequência de números aleatórios muda com a odometria do
+  aluno; a diferença entre os dois alunos é muito maior que essa variação.
 
 ### Odometria externa para o aluno (2026-12-02, decisão com o usuário)
 * Contexto (usuário): o robô já tem odometria por scan matching com small_gicp. Na Orange Pi roda a 30 Hz, ~30% de
