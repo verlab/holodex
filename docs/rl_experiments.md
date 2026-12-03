@@ -817,6 +817,30 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      - frente/trás ×2: **`4.9 cm, −5.0°`** (TF: `16.0 cm, −4.7°`; MLP: `33.3 cm, −4.6°`; professor: `4.9 cm`)
      **Melhor desempenho de posição nos 80 s entre A, B e C** (metade do erro do TF nos oitos e empatado com o
      professor no fim em 4.9 cm), usando apenas ~78k parâmetros — ótimo candidato para CPU da Orange Pi.
+* **Eval `student6_tf_gicp_h32` (C + `preset=gicp` com janela dobrada `--hist 32` = 0.64 s, 2026-12-03 05:51,
+  `runs/eval_student6_tf_h32.txt`)**: 400 iters, 8192 envs, `--n-mb 64` (15.6/16.3 GB VRAM, sem OOM; fim do treino:
+  loss `0.100`, gap `0.299`, ep_rew `42.0`, `|head|` `0.019` — loss 34% menor que `h=16`!). `dt=2 ms`, `fell=0`:
+
+  | cenário (`preset=gicp`, 3 s / 10 s) | `C tf h=16` (3 s) | **`C tf h=32` (3 s)** | `C tf h=16` (10 s) | **`C tf h=32` (10 s)** | `B gru h=16` (10 s) |
+  |---|---:|---:|---:|---:|---:|
+  | `forward` \|e\| / \|head\| | 3.5 cm / 0.005 | **3.3 cm / 0.005** | **3.0 cm / 0.010** | 4.5 cm / 0.012 | 4.9 cm / 0.012 |
+  | `strafe_l` \|e\| / \|head\| | **11.7 cm / 0.011** | 12.0 cm / 0.015 | 32.5 cm / **0.020** | **26.6 cm** / 0.033 | 36.9 cm / 0.039 |
+  | `strafe_r` \|e\| / \|head\| | 15.6 cm / 0.011 | **13.6 cm / 0.011** | 43.6 cm / 0.020 | **29.7 cm** / 0.028 | 30.2 cm / **0.013** |
+  | `diagonal` \|e\| / \|head\| | 17.3 cm / **0.006** | **13.4 cm** / 0.009 | 41.8 cm / **0.016** | **22.8 cm** / 0.032 | 42.7 cm / 0.038 |
+  | `spin` \|head\| | **0.026** | 0.030 | **0.090** | 0.096 | 0.107 |
+  | `fwd_turn_l` \|head\| | **0.028** | 0.032 | 0.098 | 0.100 | **0.081** |
+  | `fwd_turn_r` \|head\| / \|e\| | 0.067 / 7.3 cm | **0.053 / 6.8 cm** | 0.130 (max 0.75) / 10.9 cm | 0.134 (max **0.36**) / **7.9 cm** | **0.091** / **7.2 cm** |
+  | `stand` \|e\| / \|head\| | **1.3 cm / 0.006** | 1.5 cm / 0.009 | **2.7 cm / 0.010** | 2.8 cm / 0.011 | 3.0 cm / **0.009** |
+  | `square` \|e\| / \|head\| | **7.5 cm / 0.009** | 13.0 cm / 0.010 | 7.5 cm / 0.009 | 13.0 cm / 0.010 | **7.2 cm / 0.006** |
+
+  Conclusões:
+  1. **Dobrar a janela (`0.32 → 0.64 s`, ~13 quadros GICP) deu o melhor rastreio sustentado de velocidade e posição
+     em 10 s de todos os alunos:** `strafe_l` caiu para `26.6 cm`, `strafe_r` para `29.7 cm` (`vy = −0.296` de
+     `−0.300`) e `diagonal` caiu quase pela metade (`41.8 → 22.8 cm`), mantendo imunidade a `degen=0/1` e cortando
+     o pico de `fwd_turn_r` 10 s (`0.75 → 0.36 rad`).
+  2. **Trade-off:** no quadrado curto (lados de 2 s) e em `strafe_l` +3 cm, ficou ligeiramente atrás do `h=16` e do
+     GRU (`square 13.0 vs 7.5/7.2 cm`, `strafe_l +3 cm |head| 0.038 vs 0.014/0.011`).
+  3. **Vídeo comparativo** `docs/media/teacher_vs_student6_tf_h32.mp4` disparado na RX 7600 via subagente.
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
