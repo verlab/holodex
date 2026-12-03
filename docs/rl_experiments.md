@@ -329,6 +329,40 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   Sobra a direção (−3.5° no fim), que no perfil real sofre com deriva e perdas de tracking. O professor varia entre
   os dois vídeos (6.2 → 0.4 cm nos quadrados) porque a sequência de números aleatórios muda com a odometria do
   aluno; a diferença entre os dois alunos é muito maior que essa variação.
+* **C sem odometria (`student5_tf`) terminou**: fim do treino (iters 395–399) loss 0.176–0.180, gap 0.337–0.358,
+  ep_rew 42.2–42.8, |head| 0.030–0.037 (C v4: 0.21 / 0.39 / ~41 / ~0.036). Imitação melhorou, mas |head| em 20 s
+  segue no piso do erro de escala (±2%) do giro.
+* **Eval dos alunos v5 (2026-12-02 ~23:06, `runs/eval_students5.txt`)**, dt 2 ms, 3 s por cenário, CoM sorteado
+  (/ +3 cm). vy em m/s, |e| em cm, |head| em rad:
+
+  | cenário | professor v4 it400 | C v4 (sem fix yaw) | C v5 (sem odom) | C v5 + odom real |
+  |---|---|---|---|---|
+  | strafe_l vy | 0.308 | 0.269 | 0.287 / 0.290 | **0.298** / 0.292 |
+  | strafe_l \|e\| | 6.6 / 8.1 | 17.4 / 18.6 | 15.2 / 16.6 | **9.2 / 10.4** |
+  | strafe_r \|e\| | 5.9 / 7.3 | 13.7 / 17.6 | 18.3 / 19.9 | **9.5 / 10.8** |
+  | strafe_l \|head\| | 0.008 / 0.008 | 0.019 | 0.012 / 0.009 | **0.012 / 0.010** |
+  | strafe_r \|head\| | — | — | 0.033 / 0.011 | **0.012 / 0.013** |
+  | diagonal \|e\| | 8.0 / 7.4 | 20.0 / 18.1 | 10.3 / 9.4 | 10.6 / 9.9 |
+  | spin \|head\| | 0.005 / 0.007 | 0.030 | 0.024 / 0.024 | **0.011 / 0.011** |
+  | fwd_turn_l \|head\| | 0.006 / 0.007 | 0.031 | 0.044 / 0.032 | **0.014 / 0.013** |
+  | fwd_turn_r \|head\| | — | — | 0.032 / 0.032 | **0.014 / 0.013** |
+  | forward \|head\| | 0.004 / 0.003 | 0.004 | 0.006 / 0.006 | **0.004 / 0.004** |
+  | stand \|e\| | 0.9 / 1.1 | 1.4 | 1.5 / 1.4 | 1.6 / 1.5 |
+  | square \|e\| | 7.5 / 7.8 | 12.1 / 15.4 | 18.6 / 23.9 | **7.6 / 7.6** |
+  | square \|head\| | 0.003 | 0.012 | 0.008 / 0.007 | **0.007 / 0.007** |
+
+  Conclusões:
+  1. **C v5 + odom real quase empata com o professor v4 sob o modelo sintético de odometria**: fecha o quadrado em
+     7.6 cm (professor 7.5 / 7.8 cm), mantém strafe rápido e simétrico (0.298 / −0.295 m/s, vx ≈ 0, |e| 9.2–9.5 cm)
+     e derruba |head| em giro/curva 2–3× frente ao C sem odometria (0.011–0.014 vs 0.024–0.044). Passar pose +
+     twist eliminou a regressão de direção em translação do v4 (onde só-twist dava 0.036 / 0.067 no strafe).
+     Praticamente insensível a CoM +3 cm. Ressalva: medido com a odometria sintética otimista (ver seção
+     `small_gicp` abaixo e o teste de robustez `eval_odom_robust.txt`).
+  2. **C v5 sem odometria não resolve o erro de translação e piorou no quadrado (12.1 → 18.6 cm, +3 cm: 23.9 cm)**:
+     a correção do `yaw_est` melhorou um pouco direção em strafe_l/spin/square e derrubou diagonal (20 → 10.3 cm),
+     mas a política aprendeu um viés forte para frente durante o strafe (`vx = +0.035` em strafe_l e `+0.065 m/s` em
+     strafe_r; com CoM +3 cm sobe a `+0.065 / +0.086`), que soma nos dois trechos laterais do quadrado (`pos x = +17.6`
+     / `+23.2 cm`). Sem referência externa de posição/velocidade, a política não detecta esse arrasto.
 
 ### Odometria externa para o aluno (2026-12-02, decisão com o usuário)
 * Contexto (usuário): o robô já tem odometria por scan matching com small_gicp. Na Orange Pi roda a 30 Hz, ~30% de
