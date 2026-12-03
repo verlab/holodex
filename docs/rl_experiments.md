@@ -935,3 +935,19 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
     6. **Treina `student6_tfd`** (Aluno D Estágio 2 ponta a ponta, melhor codificador, 1024 envs, 400 iters) + evals.
   * Monitoramento automático configurado a cada 30 min até ~09:00 para acompanhar progresso, registrar resultados no
     diário e disparar gravação de vídeos na RX 7600 via subagente.
+
+### Revisão do trabalho da madrugada (Claude, 2026-12-03)
+* `ODOM_PRESETS["gicp"]` conferido no código: segue o modelo proposto pelo `gicp_sim` (LOST ligado a `|ω|` com
+  recuperação por retorno de direção, deriva por distância/giro, modo degenerado por episódio, cauda pesada nos saltos),
+  sem sync de host. Parece correto.
+* **Cuidado ao ranquear arquiteturas pelos vídeos de 80 s:** cada vídeo é **uma única realização** do `preset=gicp`
+  (n=1). O "GRU melhor nos 80 s" não aparece nos evals de 1024 envs, onde a GRU h=16 tem picos de direção em 10 s
+  (`strafe_l` máx 0.41, `spin` máx 0.53 rad). Os evals são a referência; os vídeos são ilustração.
+* Todos os alunos `student6` foram avaliados **no mesmo preset em que treinaram**. Falta um teste fora da
+  distribuição (por exemplo `lost_w_thresh=0.4`, `jump_pos=0.25`, `degen_p=1` com deriva 2×), como o teste 3 fez
+  para o `student5`.
+* **D congelado:** resolveu o strafe, mas o viés de `+0.02 rad/s` em `forward` (`|head| 0.055` vs `0.006` do C sem
+  odom) indica que a política confia no `wz` do token de profundidade (RMSE 0.037 rad/s) acima do giroscópio. Ideias:
+  dropout do token / só translação do token, e mais dados (1024 envs × 600 iters ainda é ~5× menos que A/B/C).
+* Próximo passo natural: **D + odometria GICP** (o robô real terá os dois). Hoje o `assert` em `train_student.py`
+  impede `--odom` com `tfd`.
