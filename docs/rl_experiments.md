@@ -880,6 +880,33 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
      eval) para testar se o congelamento + mais iters corrige o D; e (b) **`student6_gru_gicp_h32`** (B `gru` com
      `--hist 32 --n-mb 64`, 400 iters, ~1h15m com eval), combinando o vencedor dos vídeos de 80 s (`gru`) com a
      janela dobrada (`h=32`).
+* **Eval `student6_tfd_frozen` (Aluno D com codificador congelado, 600 iters, 2026-12-03 07:43,
+  `runs/eval_student6_tfd_frozen.txt`)**: `dt=2 ms`, 1024 envs, `fell=0`. Confirmou a hipótese em cheio no strafe:
+
+  | cenário (`DepthEnv`, pitch 0°) | `D unfrozen` (3 s / 10 s) | **`D frozen` (3 s / 10 s)** | `D frozen` (+3 cm, 3 s) | `C v5` sem odom (3 s / 10 s) | `C tf h=32` + GICP (10 s) |
+  |---|---:|---:|---:|---:|---:|
+  | `forward` \|e\| / \|head\| | 5.9/0.030 · 14.6/0.042 | 4.1/0.055 · 27.6/0.115 | 4.0 cm / 0.060 | **2.2/0.006 · 5.4/0.007** | **4.5 / 0.012** |
+  | `strafe_l` vy / \|e\| / \|head\| | 0.238 · 25.0 · 77.0 cm | **0.298 · 12.2 · 30.3 cm** (0.021/0.027) | **13.1 cm / 0.009** | 15.2 · 57.9 cm | **26.6 cm** / 0.033 |
+  | `strafe_r` vy / \|e\| / \|head\| | −0.215 · 31.1 · 93.4 cm | **−0.296 · 12.6 · 31.5 cm** (0.017/0.021) | **13.5 cm / 0.013** | 18.3 · 76.7 cm | **29.7 cm** / 0.028 |
+  | `diagonal` \|e\| / \|head\| | 26.1/0.041 · 76.5/0.076 | **14.1**/0.054 · 64.6/0.140 | 14.0 cm / 0.054 | **10.3/0.010 · 31.3/0.011** | **22.8 / 0.032** |
+  | `spin` \|head\| | 0.061 · 0.122 | **0.030 · 0.097** | 0.031 | **0.024 · 0.085** | 0.096 |
+  | `stand` \|e\| / \|head\| | 1.5/0.018 · 3.8/0.032 | **1.6/0.009 · 3.3/0.017** | 1.6 cm / **0.009** | 1.5/0.012 · 2.9/0.017 | 2.8 / 0.011 |
+  | `square` \|e\| / \|head\| | **12.1** / 0.035 | 21.8 / **0.018** | 19.8 cm / **0.018** | 18.6 / **0.008** | 13.0 / 0.010 |
+
+  Conclusões:
+  1. **Prova de conceito decisiva do Aluno D ponta a ponta (sem GICP!):** manter o codificador `motion_p0_s2d_prior`
+     congelado + 600 iters fez o **strafe saltar de `0.238/−0.215` para `0.298/−0.296 m/s` (`|e| 12.2 / 12.6 cm`
+     em 3 s e `30.3 / 31.5 cm` em 10 s)** — **2–2.4× menor que C v5 sem odometria (`57.9 / 76.7 cm`)** e no nível
+     dos alunos com GICP realista (`TF h=16 32.5/43.6`, `GRU 36.9/30.2`, `TF h=32 26.6/29.7`)! Com CoM +3 cm a
+     direção no strafe ficou em `0.009 / 0.013 rad`! Também cortou `spin` (`0.061 → 0.030`), `stand` (`0.018 →
+     0.009`) e `diagonal` 3 s (`26.1 → 14.1 cm`) pela metade.
+  2. **Ponto a melhorar no D:** ganhou um viés angular de `+0.02 rad/s` em `forward` e `diagonal` (`|head| 0.055` em
+     3 s, `0.115/0.140` em 10 s) e piorou `square` (`21.8 cm`, `pos x +21 cm` nos trechos laterais). Mesmo assim,
+     comprova que **congelar o codificador da Etapa 1 é essencial** (descongelar com `aux_w=0.1` destruiu a
+     velocidade lateral).
+* **Nota de infra (`student6_gru_gicp_h32`):** com `8192 envs` e `hist=32`, o forward do `nn.GRU` no rollout tentou
+  alocar `2.05 GiB` sobre `1.94 GiB` livres após o Genesis (`13.52 GiB`), dando CUDA OOM às 07:43. Relançado às
+  07:54 em tmux `gru_h32` com `--n-envs 4096 --n-mb 32` (~50 min com evals → termina ~08:45).
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
