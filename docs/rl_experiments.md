@@ -1013,3 +1013,45 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
     `runs/eval_gicp_v2.txt` terminando em `GICPV2EVALDONE`): aguarda `ROBUST6DONE` do outro agente e avalia os 5
     modelos já treinados (`student5_tf_gicp`, `student6_{mlp,gru,tf}_gicp`, `student6_tf_gicp_h32`) sob
     `--odom preset=gicp_v2` (3 s e 10 s, `dt=2 ms`).
+
+### Robustez fora da distribuição dos alunos `student6` (2026-12-03 10:19–12:17, `runs/eval_robust6.txt`)
+`check_dt.py --seconds 10 --odom preset=gicp` + overrides piores que o treino, 1024 envs, dt 2 ms, `fell=0` nos 21
+blocos. Formato `|e| cm / |head| rad` (10 s). Referência sem odometria (`student5_tf`, teste 3): strafe 57.9 / 76.7 cm,
+diagonal 31.3 cm, quadrado 18.6 cm, `forward |head|` 0.007, `strafe_l |head|` 0.019, `spin` 0.085.
+
+| aluno | condição | forward | strafe_l | strafe_r | diagonal | spin \|head\| | fwd_turn_r | stand | square |
+|---|---|---|---|---|---|---:|---|---|---|
+| C tf h=16 | nominal | 3 / 0.010 | 32 / 0.020 | 44 / 0.020 | 42 / 0.016 | 0.090 | 11 / 0.130 | 3 / 0.010 | 8 / 0.009 |
+| | perdas no giro 2× (`lost_w_thresh 0.4`, `rate 0.7`) | = | = | = | = | 0.088 | 12 / **0.224** | = | = |
+| | saltos 2× (`jump 0.25 m / 0.12 rad`, cauda 30%) | 3 / 0.012 | 33 / 0.021 | 44 / 0.021 | 42 / 0.017 | 0.092 | 11 / 0.137 | 3 / 0.011 | 8 / 0.010 |
+| | sempre degenerado (`degen_p 1`) | 4 / 0.013 | 34 / 0.025 | 42 / 0.019 | 43 / 0.021 | 0.092 | 11 / 0.131 | 3 / 0.010 | 8 / 0.011 |
+| | deriva 2× | 4 / 0.016 | 34 / 0.027 | 44 / 0.023 | 44 / 0.031 | 0.091 | 11 / 0.148 | 3 / 0.012 | 8 / 0.012 |
+| | lenta (10 Hz, 160 ms, 15% rejeições) | 3 / 0.009 | 36 / 0.020 | 45 / 0.020 | 45 / 0.017 | 0.086 | 11 / 0.142 | 3 / 0.010 | 7 / 0.009 |
+| | **tudo junto** | 6 / **0.025** | 40 / **0.041** | 45 / 0.025 | 50 / **0.046** | 0.089 | 13 / **0.248** | 3 / 0.016 | 8 / 0.015 |
+| C tf h=32 | nominal | 4 / 0.012 | 27 / 0.033 | 30 / 0.028 | 23 / 0.032 | 0.096 | 8 / 0.134 | 3 / 0.011 | 13 / 0.010 |
+| | perdas no giro 2× | = | = | = | = | 0.103 | 7 / 0.135 | = | = |
+| | saltos 2× | 5 / 0.014 | 27 / 0.034 | 30 / 0.027 | 23 / 0.034 | 0.096 | 8 / 0.133 | 3 / 0.011 | 13 / 0.011 |
+| | sempre degenerado | 5 / 0.017 | 28 / 0.037 | 29 / 0.032 | 26 / 0.045 | 0.096 | 8 / 0.136 | 3 / 0.011 | 13 / 0.013 |
+| | deriva 2× | 6 / 0.022 | 28 / 0.035 | 30 / 0.028 | 26 / 0.041 | 0.097 | 8 / 0.132 | 3 / 0.013 | 13 / 0.014 |
+| | lenta | 4 / 0.012 | 28 / 0.035 | 31 / 0.028 | 23 / 0.032 | 0.095 | 8 / 0.128 | 3 / 0.011 | 13 / 0.010 |
+| | **tudo junto** | 7 / **0.033** | 31 / 0.045 | 31 / 0.029 | 32 / **0.063** | 0.102 | 7 / 0.133 | 3 / 0.014 | 13 / 0.018 |
+| B gru h=16 | nominal | 5 / 0.012 | 37 / 0.039 | 30 / 0.013 | 43 / 0.038 | 0.107 | 7 / 0.091 | 3 / 0.009 | 7 / 0.006 |
+| | perdas no giro 2× | = | = | = | = | 0.116 | 8 / 0.093 | = | = |
+| | saltos 2× | 5 / 0.013 | 37 / 0.039 | 31 / 0.014 | 43 / 0.039 | 0.105 | 8 / 0.093 | 3 / 0.010 | 7 / 0.007 |
+| | sempre degenerado | 5 / 0.015 | 37 / 0.044 | 31 / 0.014 | 42 / 0.040 | 0.109 | 7 / 0.091 | 3 / 0.009 | 7 / 0.006 |
+| | deriva 2× | 6 / 0.022 | 39 / 0.053 | 32 / 0.019 | 43 / 0.047 | 0.116 | 8 / 0.092 | 3 / 0.010 | 8 / 0.008 |
+| | lenta | 5 / 0.012 | 38 / 0.039 | 31 / 0.012 | 44 / 0.037 | 0.110 | 7 / 0.091 | 3 / 0.008 | 7 / 0.006 |
+| | **tudo junto** | 8 / **0.030** | 42 / **0.081** | 35 / 0.021 | 45 / 0.063 | 0.119 | 8 / 0.094 | 3 / 0.012 | 8 / 0.009 |
+
+Conclusões:
+1. **Nenhum aluno desaba:** `fell=0` em tudo, e mesmo com todas as degradações juntas a posição piora só 3–9 cm em
+   10 s. Strafe e quadrado continuam bem melhores que sem odometria em todas as condições.
+2. **Insensíveis a odometria lenta/atrasada e a saltos maiores.** Perdas no giro 2× só afetam o C h=16 na curva à
+   direita (`0.130 → 0.224 rad`); h=32 e GRU não mudam.
+3. **O ponto fraco é a deriva da pose:** com deriva 2× (e no "tudo junto") a direção em linha reta piora 2–3×
+   (`forward 0.022–0.033` vs `0.007` sem odometria) — os alunos seguem a direção derivada do GICP em vez do BNO086.
+   Mesmo padrão do teste 3 com o `student5`.
+4. **Diagonal de 10 s é pior que sem odometria já no nominal para C h=16 e GRU** (42–43 vs 31 cm, viés residual de
+   `vx`). Só o C h=32 fica abaixo (23 cm nominal, 32 cm no "tudo junto", empatando com sem odometria).
+5. **C h=32 é o mais robusto em posição; GRU segura melhor a curva à direita e o quadrado.** Com o `pointcloud_odometry`
+   v2 (LOST em giro 58% → 3.6%, deriva ~0.4 cm/m), estas condições são bem mais pessimistas que o robô atual.
