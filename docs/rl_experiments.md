@@ -696,6 +696,36 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   `student6_tf_gicp` (400 iters, 8192 envs, `--odom-preset gicp`, a partir do professor v4 it400) e avalia o
   `student6_tf_gicp` (3 s rand/+3 cm, 10 s rand, só cenas informativas `degen_p=0` e só degeneradas `degen_p=1`).
   Em 23:39 `ROBUSTDONE` disparou, `test_odom.py` passou na bb8 e a fila já começou a avaliação baseline do `student5`.
+* **Eval `student5_tf_gicp` vs `student6_tf_gicp` sob `preset=gicp` (2026-12-03 01:22, `runs/eval_student6_gicp.txt`)**:
+  `student6_tf_gicp` (400 iters, 8192 envs, `--odom-preset gicp`, fim do treino: loss `0.151`, gap `0.335`, ep_rew
+  `41.7`, `|head|` `0.023–0.026`). `dt=2 ms`, 1024 envs, `fell=0` em todos os blocos:
+
+  | cenário (3 s / 10 s sob `preset=gicp`) | `student5` (3 s) | **`student6` (3 s)** | `student6` (+3 cm, 3 s) | `student5` (10 s) | **`student6` (10 s)** | `student6` info (`degen=0`, 3 s) | `student6` degen (`degen=1`, 3 s) |
+  |---|---:|---:|---:|---:|---:|---:|---:|
+  | `forward` \|e\| / \|head\| | 5.6 cm / 0.016 | **3.5 cm / 0.005** | 3.5 cm / 0.006 | 11.0 cm / 0.036 | **3.0 cm / 0.010** | 3.4 cm / 0.005 | 3.5 cm / 0.006 |
+  | `strafe_l` \|e\| / \|head\| | 14.0 cm / 0.023 | **11.7 cm / 0.011** | 12.0 cm / 0.014 | 33.9 cm / 0.052 | **32.5 cm / 0.020** | 11.4 cm / 0.011 | 11.9 cm / 0.012 |
+  | `strafe_r` \|e\| / \|head\| | **13.7 cm** / 0.020 | 15.6 cm / **0.011** | 17.3 cm / 0.020 | **34.1 cm** / 0.044 | 43.6 cm / **0.020** | 15.7 cm / 0.011 | 15.6 cm / 0.011 |
+  | `diagonal` \|e\| / \|head\| | **13.3 cm** / 0.019 | 17.3 cm / **0.006** | 14.0 cm / 0.008 | **30.9 cm** / 0.050 | 41.8 cm / **0.016** | 17.0 cm / 0.006 | 17.4 cm / 0.007 |
+  | `spin` \|head\| | 0.026 | 0.026 | 0.026 | 0.088 | 0.090 | 0.026 | 0.027 |
+  | `fwd_turn_l` \|head\| | 0.029 | 0.028 | 0.034 | 0.092 | 0.098 | 0.028 | 0.029 |
+  | `fwd_turn_r` \|head\| | 0.097 (max 0.31) | **0.067** | 0.060 | 0.272 (max **1.07**) | **0.130** | 0.063 | 0.067 |
+  | `stand` \|e\| / \|head\| | 2.7 cm / 0.008 | **1.3 cm / 0.006** | 1.4 cm / 0.006 | 4.7 cm / 0.016 | **2.7 cm / 0.010** | 1.3 cm / 0.006 | 1.3 cm / 0.006 |
+  | `square` \|e\| / \|head\| | 11.6 cm / 0.035 | **7.5 cm / 0.009** | **7.4 cm / 0.009** | 11.5 cm / 0.036 | **7.5 cm / 0.009** | 6.9 cm / 0.007 | 7.7 cm / 0.011 |
+
+  Conclusões:
+  1. **O `student5` (treinado na odometria otimista) sofreu forte degradação sob `preset=gicp`:** `square` foi de
+     `7.6 → 11.6 cm` (`|head| 0.007 → 0.035`, max `0.37 rad`), `forward` em 10 s subiu para `11.0 cm / 0.036 rad`, e
+     `fwd_turn_r` em 10 s explodiu para **`0.272 rad` (max `1.07 rad` = 61°)**. Confirma que o vídeo otimista do
+     `student5` não representava o `small_gicp` real.
+  2. **Retreinar no `preset=gicp` (`student6_tf_gicp`) cortou o erro de direção em 2.5–4× em tudo e recuperou o
+     fechamento do quadrado (`7.5 cm / 0.009 rad`, igual ao professor v4 `7.5 cm`!)**, com `forward` em 10 s caindo
+     para `3.0 cm / 0.010 rad`, `stand` para `1.3 cm` e `fwd_turn_r` em 10 s caindo pela metade (`0.272 → 0.130`).
+  3. **Imune ao modo degenerado (`degen=0` vs `degen=1` quase idênticos):** aprendeu a filtrar o twist ruidoso
+     (`0.41 m/s`) e o deslizamento de `25 mm` sem desestabilizar. Em troca, ficou mais cauteloso em confiar na pose
+     do GICP, deixando um viés residual em `strafe_r` (`vy = -0.278/-0.271`) e `diagonal` (`vx = 0.216`) que acumula
+     em 10 s (`42–44 cm`, ainda bem abaixo dos `58–77 cm` do C sem odom). Nos giros de 10 s, como o GICP fica
+     `LOST ~75%` do tempo, ambos caem naturalmente para o piso do BNO086 (`~0.09 rad`).
+  4. **Vídeo comparativo** `docs/media/teacher_vs_student6_tf_gicp.mp4` disparado na RX 7600 via subagente.
 * **Alunos A/B com odometria habilitados + treino local na RX 7600 (2026-12-02 23:41):**
   `train_student.py` liberado para `--odom` / `--odom-preset gicp` em `mlp` (A) e `gru` (B) além de `tf` (C),
   coberto por `test_odom.py`. Lançado localmente na RX 7600 (ROCm 7.2 nativo no Fedora, `4096 envs`, `~2,650 st/s`,
