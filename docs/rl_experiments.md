@@ -961,3 +961,43 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   dropout do token / só translação do token, e mais dados (1024 envs × 600 iters ainda é ~5× menos que A/B/C).
 * Próximo passo natural: **D + odometria GICP** (o robô real terá os dois). Hoje o `assert` em `train_student.py`
   impede `--odom` com `tfd`.
+
+## `pointcloud_odometry` v2 — correções no robô e re-benchmark no `gicp_sim.py` (2026-12-03 ~12:00)
+* **Alterações aplicadas em `pointcloud_odometry/`** (`icp_odometry_component.{hpp,cpp}`, `recovery_utils.hpp`,
+  `params.yaml`, `test_recovery_utils.cpp`):
+  1. **`max_corr_dist` corrigido (não é mais no-op):** trocado `small_gicp::align(GaussianVoxelMap, ...)` por
+     `small_gicp::Registration<GICPFactor, ParallelReductionOMP>` direto com `rejector.max_dist_sq` (0.30 m normal /
+     0.50 m em `LOST`) e tolerâncias de LM relaxadas (`translation_eps: 0.005`, `rotation_eps_deg: 0.5`).
+  2. **Twist linear corrigido (`computeBodyTwist`):** rotacionado para `base_link` (`R^T * Δp / dt_good`) usando
+     `dt_good = current_stamp - last_good_stamp_` (elimina picos de velocidade após frames rejeitados).
+  3. **Chute inicial com IMU (`use_imu_guess: true`, `/imu/data`):** `angular_velocity` rotacionado de `imu_link`
+     para `base_link` via TF, integrado por trapézio (`integrateImuYawDelta`) e fundido com a translação das rodas
+     (`composeWheelImuDelta`) no modo normal e no dead-reckoning; `keyframe_delta_rot_deg` reduzido de `8° → 5°`.
+  4. **Restrição planar SE(2) (`planar_constraint: true`, `projectToSE2`):** projeta `z = 0, roll = 0, pitch = 0`.
+  5. **Segurança/desempenho:** TF inicializado antes das assinaturas, falha de TF extrínseca descarta o quadro com
+     `WARN`, bbox só no 1º frame, e `horizontalDegeneracyScale(H)` infla covariância até 100× quando
+     `λ_min(H_xy) / inliers < 2.0`. `test_recovery_utils.cpp` compilado com `-Wall -Wextra -Werror` e 100% aprovado.
+* **Benchmark antes × depois (`sim/genesis/rl/gicp_sim.py --v2`, `--backend cpu --n-envs 4`)**:
+  `runs/gicp_sim/` (`v1 @ 0.15 m`) vs `runs/gicp_sim_v2_v15/` (70/70) vs `runs/gicp_sim_v2_v08/` (42/42 em
+  `room_clutter`, `room`, `wall`). Resumo pareado em **`room_clutter + room`**:
+
+  | grupo | versão | erro/quadro T (mm) | erro/quadro R (mrad) | erro final (cm / mrad) | rej % | `LOST`/min | tempo `LOST` % | twV (cm/s) | twW (mrad/s) | **ms (med / p95)** |
+  |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | `trans` (0.3–0.5) | `v1 @ 0.15` | 12.2 | 0.4 | 7.7 / 0 | 1.9 | 0.08 | 0.0 | 24.5 | 25 | 2.9 / 4.5 |
+  | `trans` | `v2 @ 0.15` | 7.0 | 0.4 | 5.2 / 0 | 0.6 | 0.08 | 0.0 | 14.6 | 25 | **1.7 / 2.0** |
+  | `trans` | **`v2 @ 0.08`** | **3.4** | 0.6 | **1.8 / 1** | **0.1** | **0.00** | **0.0** | **7.8** | **24** | **2.0 / 2.3** |
+  | `seq80` (16.9 m) | `v1 @ 0.15` | 7.3 | 1.3 | 3.4 / 1 | 0.3 | 0.00 | 0.0 | 17.4 | 30 | 2.7 / 3.4 |
+  | `seq80` | `v2 @ 0.15` | 5.6 | 1.0 | **1.5 / 2** | **0.0** | **0.00** | **0.0** | 11.5 | 27 | **1.8 / 2.1** |
+  | `seq80` | **`v2 @ 0.08`** | **2.6** | **0.8** | 4.0 / 3 | **0.0** | **0.00** | **0.0** | **5.8** | **23** | 2.6 / 7.8 |
+  | `rot1` (1 rad/s) | `v1 @ 0.15` | 22.6 | 2.6 | 29.4 / 67 | 70.5 | 9.96 | **60.1** | 117.0 | 4969 | 3.2 / 6.5 |
+  | `rot1` | `v2 @ 0.15` | 20.3 | 3.8 | 137.2 / **17** | 17.2 | 3.57 | 9.4 | 49.2 | 128 | **1.9 / 3.2** |
+  | `rot1` | **`v2 @ 0.08`** | **9.3** | 2.9 | **21.3** / 134 | **8.1** | **1.69** | **3.6** | **19.2** | **96** | **2.1 / 2.9** |
+  | `rot2` (2–3 rad/s) | `v1 @ 0.15` | 19.6 | 3.4 | 36.6 / 1104 | 74.7 | 19.55 | **54.7** | 129.2 | 7655 | 3.3 / 6.7 |
+  | `rot2` | `v2 @ 0.15` | 18.3 | 4.5 | 83.6 / 293 | 31.5 | 9.52 | 14.2 | 53.6 | 293 | **2.2 / 3.8** |
+  | `rot2` | **`v2 @ 0.08`** | **14.7** | 4.2 | **13.7 / 23** | **11.1** | **1.50** | **5.9** | **30.8** | **122** | **2.4 / 3.5** |
+
+  *(No resumo completo de 5 cenas, `v2 @ 0.15` também derrubou `seq80` de `7.9 → 3.4 cm`, `rot1` tempo `LOST` de `57.8% → 6.4%`, `rot2` de `55.0% → 11.0%` e erro de twist angular em giro de `5445–7444 → 203–340 mrad/s`.)*
+* **Conclusões para o benchmark na Orange Pi (amanhã):**
+  1. **Surpresa positiva de CPU:** **`v2 @ 0.08 m` foi ~25–30% MAIS RÁPIDO que o `v1 @ 0.15 m`** (`1.8–2.6 ms` vs `2.7–3.3 ms` no PC, apenas +0.2–0.4 ms sobre `v2 @ 0.15 m`), porque o lookup no `GaussianVoxelMap` é O(1) e voxels mais nítidos + chute da IMU + `eps` relaxado fazem o LM convergir em bem menos iterações.
+  2. **Por que `0.08 m` (ou `0.10 m`) supera `0.15 m` em giros:** em `v2 @ 0.15 m` o robô quase não perde mais tracking, mas o voxel de 15 cm ainda escorrega paralelo a paredes lisas durante giros contínuos de 20 s (`rot1` 137 cm); em `0.08 m` esse arrasto cai **~6×** (`137 → 21 cm` em `rot1`, `84 → 14 cm / 23 mrad` em `rot2`, tempo `LOST` `60% → 3.6%`).
+  3. **Testar na Orange Pi:** `voxel_resolution` em `{0.15, 0.10, 0.08}` a 30 Hz (a 30 Hz o passo a 0.8 m/s é 2.6 cm vs 4.0 cm a 20 Hz, eliminando a leve perda do `0.08 m` em `fast 0.8 m/s`). Conferir `/imu/data` + TF `base_link -> imu_link` e medir `icp_ms` / `throughput_hz` em `/icp/telemetry`.

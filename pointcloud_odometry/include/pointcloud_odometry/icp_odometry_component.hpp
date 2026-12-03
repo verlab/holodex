@@ -2,6 +2,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
+#include <sensor_msgs/msg/imu.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
@@ -45,6 +46,7 @@ public:
 private:
     void cloudCallback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
     void initialGuessCallback(const nav_msgs::msg::Odometry::ConstSharedPtr& msg);
+    void imuCallback(const sensor_msgs::msg::Imu::ConstSharedPtr& msg);
 
     void recoveryRefCallback(const nav_msgs::msg::Odometry::ConstSharedPtr& msg);
 
@@ -57,6 +59,8 @@ private:
     GuessInfo computeInitialGuess(double current_stamp, Eigen::Isometry3d& guess_pose);
     // Pose da odometria de referencia do dead-reckoning (EKF se habilitado, senao rodas) mais proxima de t.
     bool lookupRecoveryRef(double t, Eigen::Isometry3d& pose);
+    // Variacao de yaw integrada da IMU em base_link entre t_from e t_to.
+    bool lookupImuYawDelta(double t_from, double t_to, double& delta_yaw);
     void handleSaveMap(const std::shared_ptr<std_srvs::srv::Trigger::Request> req,
                        std::shared_ptr<std_srvs::srv::Trigger::Response> res);
     bool saveMapToFile(const std::string& filepath, size_t* out_saved_points = nullptr);
@@ -80,6 +84,7 @@ private:
     // ROS 2 Communication
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_cloud_;
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_initial_guess_;
+    rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr sub_imu_;
     rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_recovery_ref_;
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pub_odom_;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_telemetry_;
@@ -101,15 +106,21 @@ private:
     std::string base_frame_id_;
     bool publish_tf_;
     bool use_tf_extrinsic_;
+    bool use_imu_guess_{true};
+    std::string imu_topic_{"/imu/data"};
+    bool planar_constraint_{true};
     double voxel_resolution_;
     double min_pos_variance_;
     double min_rot_variance_;
     double lost_variance_;
+    double degen_threshold_{2.0};
     double keyframe_delta_trans_;
     double keyframe_delta_rot_rad_;
     int num_threads_;
     int max_iterations_;
     double max_corr_dist_;
+    double translation_eps_{0.005};
+    double rotation_eps_rad_{0.5 * M_PI / 180.0};
     std::string default_map_path_;
     bool save_on_shutdown_;
     bool publish_submap_cloud_{true};
@@ -117,10 +128,14 @@ private:
     double submap_publish_interval_sec_{1.0};
     rclcpp::Time last_submap_pub_time_{0, 0, RCL_ROS_TIME};
 
-    // Initial Guess Buffer
+    // Initial Guess & IMU Buffers
     std::mutex odom_mutex_;
     std::deque<OdomSample> initial_guess_buffer_;
+    std::deque<ImuSample> imu_buffer_;
     std::deque<OdomSample> recovery_ref_buffer_;   // saida do EKF (so usada se use_ekf_for_recovery)
+    Eigen::Matrix3d R_base_imu_{Eigen::Matrix3d::Identity()};
+    bool imu_tf_cached_{false};
+    std::string imu_frame_id_;
     bool use_ekf_for_recovery_{false};
     std::string recovery_ref_topic_;
     GateParams gate_;

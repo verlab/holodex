@@ -5,6 +5,9 @@
 #include <small_gicp/ann/kdtree.hpp>
 #include <small_gicp/util/fast_floor.hpp>
 #include <small_gicp/util/downsampling_omp.hpp>
+#include <small_gicp/factors/gicp_factor.hpp>
+#include <small_gicp/registration/reduction_omp.hpp>
+#include <small_gicp/registration/registration.hpp>
 
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_eigen/tf2_eigen.hpp>
@@ -27,11 +30,15 @@ IcpOdometryComponent::IcpOdometryComponent(const rclcpp::NodeOptions& options)
     base_frame_id_ = this->declare_parameter<std::string>("base_frame_id", "base_link");
     publish_tf_ = this->declare_parameter<bool>("publish_tf", false); // RIGIDLY FALSE by default to avoid collision with robot_localization
     use_tf_extrinsic_ = this->declare_parameter<bool>("use_tf_extrinsic", false);
+    use_imu_guess_ = this->declare_parameter<bool>("use_imu_guess", true);
+    imu_topic_ = this->declare_parameter<std::string>("imu_topic", "/imu/data");
+    planar_constraint_ = this->declare_parameter<bool>("planar_constraint", true);
     // Pisos de variancia (m^2 / rad^2): H^-1 sozinho e otimista; o EKF deve ponderar o ICP de forma realista.
     min_pos_variance_ = this->declare_parameter<double>("min_pos_variance", 1.0e-4);   // 1 cm
     min_rot_variance_ = this->declare_parameter<double>("min_rot_variance", 1.0e-3);   // ~1.8 deg
     // Variancia usada quando a medicao e invalida (frame rejeitado / TRACKING_LOST): faz o EKF ignora-la.
     lost_variance_ = this->declare_parameter<double>("lost_variance", 1.0e3);
+    degen_threshold_ = this->declare_parameter<double>("degen_threshold", 2.0);
     // Recuperacao de rastreio (dead-reckoning durante frames rejeitados / LOST)
     // O EKF so e usado como referencia enquanto o ICP esta rejeitado (peso ~0 no EKF), sem realimentacao.
     // Mantenha false enquanto a IMU nao estiver validada: o EKF herdaria o erro do giroscopio.
@@ -44,15 +51,28 @@ IcpOdometryComponent::IcpOdometryComponent(const rclcpp::NodeOptions& options)
     gate_.slip_ratio = this->declare_parameter<double>("gate_slip_ratio", 0.5);
     voxel_resolution_ = this->declare_parameter<double>("voxel_resolution", 0.15); // 15 cm otimizado para ruído de profundidade RGB-D indoor
     keyframe_delta_trans_ = this->declare_parameter<double>("keyframe_delta_trans", 0.15); // 15 cm
-    keyframe_delta_rot_rad_ = this->declare_parameter<double>("keyframe_delta_rot_deg", 8.0) * M_PI / 180.0; // 8 degrees
+    keyframe_delta_rot_rad_ = this->declare_parameter<double>("keyframe_delta_rot_deg", 5.0) * M_PI / 180.0; // 5 degrees
     num_threads_ = this->declare_parameter<int>("num_threads", 4);
     max_iterations_ = this->declare_parameter<int>("max_iterations", 30);
     max_corr_dist_ = this->declare_parameter<double>("max_corr_dist", 0.30);
+    translation_eps_ = this->declare_parameter<double>("translation_eps", 0.005); // 5 mm
+    rotation_eps_rad_ = this->declare_parameter<double>("rotation_eps_deg", 0.5) * M_PI / 180.0; // 0.5 deg
     default_map_path_ = this->declare_parameter<std::string>("default_map_path", "/home/orangepi/submap_cloud.ply");
     save_on_shutdown_ = this->declare_parameter<bool>("save_on_shutdown", false);
     publish_submap_cloud_ = this->declare_parameter<bool>("publish_submap_cloud", true);
     submap_cloud_topic_ = this->declare_parameter<std::string>("submap_cloud_topic", "/icp/submap_cloud");
     submap_publish_interval_sec_ = this->declare_parameter<double>("submap_publish_interval_sec", 1.0);
+
+    // TF Broadcaster & Listener (inicializado antes das subscriptions para evitar corrida em container_mt)
+    if (publish_tf_) {
+        tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
+        RCLCPP_WARN(this->get_logger(), "ATENCAO: publish_tf está ATIVADO. Certifique-se de que nao haja conflito com o robot_localization!");
+    } else {
+        RCLCPP_INFO(this->get_logger(), "TF Publishing DESATIVADO (Seguro: evita colisão destrutiva com EKF das rodas Mecanum).");
+    }
+
+    tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
+    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
     // Communication setup
     rclcpp::SensorDataQoS sensor_qos;
@@ -69,6 +89,12 @@ IcpOdometryComponent::IcpOdometryComponent(const rclcpp::NodeOptions& options)
     sub_initial_guess_ = this->create_subscription<nav_msgs::msg::Odometry>(
         initial_guess_topic_, 10,
         std::bind(&IcpOdometryComponent::initialGuessCallback, this, std::placeholders::_1));
+
+    if (use_imu_guess_) {
+        sub_imu_ = this->create_subscription<sensor_msgs::msg::Imu>(
+            imu_topic_, sensor_qos,
+            std::bind(&IcpOdometryComponent::imuCallback, this, std::placeholders::_1));
+    }
 
     if (use_ekf_for_recovery_) {
         sub_recovery_ref_ = this->create_subscription<nav_msgs::msg::Odometry>(
@@ -89,21 +115,13 @@ IcpOdometryComponent::IcpOdometryComponent(const rclcpp::NodeOptions& options)
         "/save_pointcloud_map",
         std::bind(&IcpOdometryComponent::handleSaveMap, this, std::placeholders::_1, std::placeholders::_2));
 
-    // TF Broadcaster & Listener
-    if (publish_tf_) {
-        tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*this);
-        RCLCPP_WARN(this->get_logger(), "ATENCAO: publish_tf está ATIVADO. Certifique-se de que nao haja conflito com o robot_localization!");
-    } else {
-        RCLCPP_INFO(this->get_logger(), "TF Publishing DESATIVADO (Seguro: evita colisão destrutiva com EKF das rodas Mecanum).");
-    }
-
-    tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
-    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
-
     RCLCPP_INFO(this->get_logger(),
-        "IcpOdometryComponent inicializado: in=%s, out=%s, guess=%s, submap_res=%.2fm, kf=(%.2fm, %.1f deg)",
+        "IcpOdometryComponent inicializado: in=%s, out=%s, guess=%s, imu=%s(%s), planar=%s, submap_res=%.2fm, kf=(%.2fm, %.1f deg), eps=(%.1fmm, %.2f deg)",
         input_cloud_topic_.c_str(), odom_topic_.c_str(), initial_guess_topic_.c_str(),
-        voxel_resolution_, keyframe_delta_trans_, keyframe_delta_rot_rad_ * 180.0 / M_PI);
+        imu_topic_.c_str(), use_imu_guess_ ? "ON" : "OFF",
+        planar_constraint_ ? "SE2" : "SE3",
+        voxel_resolution_, keyframe_delta_trans_, keyframe_delta_rot_rad_ * 180.0 / M_PI,
+        translation_eps_ * 1e3, rotation_eps_rad_ * 180.0 / M_PI);
 }
 
 IcpOdometryComponent::~IcpOdometryComponent() {
@@ -131,6 +149,48 @@ void IcpOdometryComponent::initialGuessCallback(const nav_msgs::msg::Odometry::C
     initial_guess_buffer_.push_back({t, pose});
     if (initial_guess_buffer_.size() > 500) {
         initial_guess_buffer_.pop_front();
+    }
+}
+
+void IcpOdometryComponent::imuCallback(const sensor_msgs::msg::Imu::ConstSharedPtr& msg) {
+    const Eigen::Vector3d omega_imu(
+        msg->angular_velocity.x,
+        msg->angular_velocity.y,
+        msg->angular_velocity.z);
+    if (!omega_imu.allFinite()) return;
+
+    // Velocidade angular de corpo rigido independe da posicao da IMU; basta rotacionar para base_link.
+    Eigen::Matrix3d R_base_imu = Eigen::Matrix3d::Identity();
+    const std::string& frame_id = msg->header.frame_id;
+    if (!frame_id.empty() && frame_id != base_frame_id_) {
+        if (imu_tf_cached_ && imu_frame_id_ == frame_id) {
+            R_base_imu = R_base_imu_;
+        } else if (tf_buffer_) {
+            try {
+                geometry_msgs::msg::TransformStamped tf_stamped = tf_buffer_->lookupTransform(
+                    base_frame_id_, frame_id, tf2::TimePointZero);
+                R_base_imu_ = tf2::transformToEigen(tf_stamped.transform).linear();
+                imu_frame_id_ = frame_id;
+                imu_tf_cached_ = true;
+                R_base_imu = R_base_imu_;
+            } catch (const tf2::TransformException& ex) {
+                RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
+                    "[ICP] TF lookup %s -> %s falhou para IMU (%s). Usando identidade como fallback.",
+                    base_frame_id_.c_str(), frame_id.c_str(), ex.what());
+            }
+        }
+    }
+
+    const Eigen::Vector3d omega_base = R_base_imu * omega_imu;
+    const double t = msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9;
+
+    std::lock_guard<std::mutex> lock(odom_mutex_);
+    if (!imu_buffer_.empty() && t <= imu_buffer_.back().timestamp) {
+        return;
+    }
+    imu_buffer_.push_back({t, omega_base.z()});
+    if (imu_buffer_.size() > 2000) {
+        imu_buffer_.pop_front();
     }
 }
 
@@ -168,17 +228,39 @@ bool IcpOdometryComponent::lookupRecoveryRef(double t, Eigen::Isometry3d& pose) 
     return true;
 }
 
+bool IcpOdometryComponent::lookupImuYawDelta(double t_from, double t_to, double& delta_yaw) {
+    if (!use_imu_guess_) return false;
+    std::lock_guard<std::mutex> lock(odom_mutex_);
+    return integrateImuYawDelta(imu_buffer_, t_from, t_to, delta_yaw, 0.10);
+}
+
 IcpOdometryComponent::GuessInfo IcpOdometryComponent::computeInitialGuess(double current_stamp,
                                                                           Eigen::Isometry3d& guess_pose) {
     GuessInfo info;
 
     // A) Dead-reckoning: ha uma ancora (frames rejeitados / LOST). Propaga a pose do ICP desde o ultimo
-    //    frame bom com o incremento TOTAL da referencia, e nao so o do ultimo frame (pose congelada).
+    //    frame bom com o incremento TOTAL da referencia (translacao das rodas + yaw da IMU se disponivel).
     if (dr_anchor_.active) {
         Eigen::Isometry3d ref_now;
-        if (lookupRecoveryRef(current_stamp, ref_now)) {
-            const Eigen::Isometry3d g = propagateFromAnchor(dr_anchor_, ref_now);
+        const bool has_ref = dr_anchor_.has_ref && lookupRecoveryRef(current_stamp, ref_now);
+        double imu_dyaw = 0.0;
+        const bool has_imu = use_imu_guess_ && dr_anchor_.stamp > 0.0 &&
+                             lookupImuYawDelta(dr_anchor_.stamp, current_stamp, imu_dyaw);
+
+        if (has_ref || has_imu) {
+            Eigen::Isometry3d g = dr_anchor_.icp_pose;
+            if (has_ref && has_imu) {
+                const Eigen::Isometry3d delta_ref = dr_anchor_.ref_pose.inverse() * ref_now;
+                g = dr_anchor_.icp_pose * composeWheelImuDelta(delta_ref, imu_dyaw);
+            } else if (has_ref) {
+                g = propagateFromAnchor(dr_anchor_, ref_now);
+            } else {
+                g = dr_anchor_.icp_pose * composeWheelImuDelta(Eigen::Isometry3d::Identity(), imu_dyaw);
+            }
             if (g.matrix().allFinite()) {
+                if (planar_constraint_) {
+                    g = projectToSE2(g);
+                }
                 guess_pose = g;
                 info.available = true;
                 info.dead_reckoning = true;
@@ -187,32 +269,55 @@ IcpOdometryComponent::GuessInfo IcpOdometryComponent::computeInitialGuess(double
                 return info;
             }
         }
-        guess_pose = current_pose_;
+        guess_pose = planar_constraint_ ? projectToSE2(current_pose_) : current_pose_;
         return info;  // sem referencia utilizavel agora
     }
 
-    // B) Normal: incremento relativo das rodas entre o frame anterior e o atual.
-    std::lock_guard<std::mutex> lock(odom_mutex_);
-    if (initial_guess_buffer_.size() >= 2 && last_cloud_stamp_ > 0.0) {
-        const OdomSample* s_prev = findClosestSample(initial_guess_buffer_, last_cloud_stamp_);
-        const OdomSample* s_curr = findClosestSample(initial_guess_buffer_, current_stamp);
-
-        if (s_prev && s_curr) {
-            Eigen::Isometry3d delta_wheel = s_prev->pose.inverse() * s_curr->pose;
-            double step_wheel_trans = delta_wheel.translation().norm();
-            // Validar consistencia do incremento das rodas (< 0.10m em 33ms)
-            if (step_wheel_trans < 0.10 && delta_wheel.matrix().allFinite()) {
-                guess_pose = current_pose_ * delta_wheel;
-                info.available = true;
-                info.pred_trans = step_wheel_trans;
-                info.pred_rot = std::abs(Eigen::AngleAxisd(delta_wheel.linear()).angle());
-                return info;
+    // B) Normal: incremento relativo entre o frame anterior e o atual (translacao das rodas + yaw da IMU).
+    if (last_cloud_stamp_ > 0.0) {
+        std::lock_guard<std::mutex> lock(odom_mutex_);
+        bool wheel_ok = false;
+        Eigen::Isometry3d delta_wheel = Eigen::Isometry3d::Identity();
+        if (initial_guess_buffer_.size() >= 2) {
+            const OdomSample* s_prev = findClosestSample(initial_guess_buffer_, last_cloud_stamp_);
+            const OdomSample* s_curr = findClosestSample(initial_guess_buffer_, current_stamp);
+            if (s_prev && s_curr) {
+                delta_wheel = s_prev->pose.inverse() * s_curr->pose;
+                const double step_wheel_trans = delta_wheel.translation().norm();
+                // Validar consistencia do incremento das rodas (< 0.10m em ~33-50ms)
+                if (step_wheel_trans < 0.10 && delta_wheel.matrix().allFinite()) {
+                    wheel_ok = true;
+                }
             }
+        }
+
+        double imu_dyaw = 0.0;
+        const bool imu_ok = use_imu_guess_ &&
+                            integrateImuYawDelta(imu_buffer_, last_cloud_stamp_, current_stamp, imu_dyaw, 0.10) &&
+                            std::abs(imu_dyaw) < 1.0;
+
+        if (wheel_ok || imu_ok) {
+            Eigen::Isometry3d delta = Eigen::Isometry3d::Identity();
+            if (wheel_ok && imu_ok) {
+                delta = composeWheelImuDelta(delta_wheel, imu_dyaw);
+            } else if (wheel_ok) {
+                delta = delta_wheel;
+            } else {
+                delta = composeWheelImuDelta(Eigen::Isometry3d::Identity(), imu_dyaw);
+            }
+            guess_pose = current_pose_ * delta;
+            if (planar_constraint_) {
+                guess_pose = projectToSE2(guess_pose);
+            }
+            info.available = true;
+            info.pred_trans = delta.translation().norm();
+            info.pred_rot = std::abs(Eigen::AngleAxisd(delta.linear()).angle());
+            return info;
         }
     }
 
     // Sem odometria utilizavel: identidade como incremento (guess = current_pose_).
-    guess_pose = current_pose_;
+    guess_pose = planar_constraint_ ? projectToSE2(current_pose_) : current_pose_;
     return info;
 }
 
@@ -229,20 +334,6 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
         return;
     }
 
-    // Calcular bounding box do source_cloud para diagnóstico
-    float min_x = 1e9f, max_x = -1e9f;
-    float min_y = 1e9f, max_y = -1e9f;
-    float min_z = 1e9f, max_z = -1e9f;
-    for (size_t i = 0; i < source_cloud->size(); ++i) {
-        const auto& pt = source_cloud->points[i];
-        min_x = std::min(min_x, static_cast<float>(pt.x()));
-        max_x = std::max(max_x, static_cast<float>(pt.x()));
-        min_y = std::min(min_y, static_cast<float>(pt.y()));
-        max_y = std::max(max_y, static_cast<float>(pt.y()));
-        min_z = std::min(min_z, static_cast<float>(pt.z()));
-        max_z = std::max(max_z, static_cast<float>(pt.z()));
-    }
-
     // 2. Transformar nuvem para base_frame_id se extrínseca estiver ativa
     if (use_tf_extrinsic_) {
         try {
@@ -253,9 +344,10 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
                 source_cloud->points[i] = T_base_cam * source_cloud->points[i];
             }
         } catch (const tf2::TransformException& ex) {
-            RCLCPP_DEBUG_THROTTLE(this->get_logger(), *this->get_clock(), 5000,
-                "[ICP] TF lookup %s -> %s falhou: %s. Utilizando frame nativo.",
+            RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 3000,
+                "[ICP] TF lookup %s -> %s falhou: %s. Ignorando frame para nao misturar frames no submapa.",
                 base_frame_id_.c_str(), msg->header.frame_id.c_str(), ex.what());
+            return;
         }
     }
 
@@ -265,6 +357,20 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
 
     // 4. Inicialização do Primeiro Frame
     if (is_first_frame_) {
+        // Calcular bounding box apenas no primeiro frame para diagnóstico
+        float min_x = 1e9f, max_x = -1e9f;
+        float min_y = 1e9f, max_y = -1e9f;
+        float min_z = 1e9f, max_z = -1e9f;
+        for (size_t i = 0; i < source_cloud->size(); ++i) {
+            const auto& pt = source_cloud->points[i];
+            min_x = std::min(min_x, static_cast<float>(pt.x()));
+            max_x = std::max(max_x, static_cast<float>(pt.x()));
+            min_y = std::min(min_y, static_cast<float>(pt.y()));
+            max_y = std::max(max_y, static_cast<float>(pt.y()));
+            min_z = std::min(min_z, static_cast<float>(pt.z()));
+            max_z = std::max(max_z, static_cast<float>(pt.z()));
+        }
+
         submap_voxelmap_ = std::make_shared<small_gicp::GaussianVoxelMap>(voxel_resolution_);
         current_pose_ = Eigen::Isometry3d::Identity();
         last_pose_ = current_pose_;
@@ -298,24 +404,21 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
         return;
     }
 
-    // 5. Calcular Chute Inicial (Initial Guess) via Sensor Fusion
+    // 5. Calcular Chute Inicial (Initial Guess) via Sensor Fusion (rodas + IMU)
     Eigen::Isometry3d guess_pose = current_pose_;
     const GuessInfo guess = computeInitialGuess(current_stamp, guess_pose);
+    if (planar_constraint_) {
+        guess_pose = projectToSE2(guess_pose);
+    }
 
-    // 6. Alinhamento Frame-to-Submap (VGICP via small_gicp)
+    // 6. Alinhamento Frame-to-Submap (VGICP via small_gicp::Registration direto)
+    // small_gicp::align(GaussianVoxelMap, ...) ignora setting.max_correspondence_distance; usar Registration direto
+    // garante que rejector.max_dist_sq seja realmente aplicado.
     double align_max_corr_dist = max_corr_dist_; // 0.30 m por padrão
     if (tracking_state_ == TrackingState::LOST && relocalize_attempt_counter_ < 5) {
         align_max_corr_dist = 0.50; // Raio expandido para relocalização no submapa
         relocalize_attempt_counter_++;
     }
-
-
-    small_gicp::RegistrationSetting setting;
-    setting.type = small_gicp::RegistrationSetting::VGICP;
-    setting.voxel_resolution = voxel_resolution_;
-    setting.max_correspondence_distance = align_max_corr_dist;
-    setting.num_threads = num_threads_;
-    setting.max_iterations = max_iterations_;
 
     size_t submap_voxels_before_align = submap_voxelmap_->size();
     if (submap_voxels_before_align <= 5) {
@@ -324,7 +427,14 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
             submap_voxels_before_align, voxel_resolution_);
     }
 
-    small_gicp::RegistrationResult result = small_gicp::align(*submap_voxelmap_, *source_cloud, guess_pose, setting);
+    small_gicp::Registration<small_gicp::GICPFactor, small_gicp::ParallelReductionOMP> registration;
+    registration.rejector.max_dist_sq = align_max_corr_dist * align_max_corr_dist;
+    registration.reduction.num_threads = num_threads_;
+    registration.criteria.translation_eps = translation_eps_;
+    registration.criteria.rotation_eps = rotation_eps_rad_;
+    registration.optimizer.max_iterations = max_iterations_;
+
+    small_gicp::RegistrationResult result = registration.align(*submap_voxelmap_, *source_cloud, *submap_voxelmap_, guess_pose);
 
     double dt = (last_cloud_stamp_ > 0.0) ? (current_stamp - last_cloud_stamp_) : 0.033;
     if (dt <= 0.0) dt = 0.033;
@@ -334,6 +444,9 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
 
     // 1. Validar convergência numérica básica do solver
     bool solver_ok = result.converged && result.T_target_source.matrix().allFinite();
+    if (planar_constraint_ && result.T_target_source.matrix().allFinite()) {
+        result.T_target_source = projectToSE2(result.T_target_source);
+    }
 
     // 2. Validação Cinemática ANTES de atualizar pose ou avaliar Keyframe:
     double step_trans = (result.T_target_source.translation() - current_pose_.translation()).norm();
@@ -387,6 +500,9 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
 
     bool valid_convergence = is_good_frame;
 
+    // Calcular dt_good ANTES de atualizar last_good_stamp_, evitando picos de velocidade apos rejeicoes.
+    const double dt_good = std::max((last_good_stamp_ > 0.0) ? (current_stamp - last_good_stamp_) : dt, 1e-3);
+
     // Ancora de dead-reckoning: desligada em frame bom; armada no primeiro frame rejeitado com a ultima
     // pose boa (current_pose_ ainda e a ultima boa) e a referencia no instante daquele frame bom.
     if (is_good_frame) {
@@ -394,12 +510,16 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
         last_good_stamp_ = current_stamp;
     } else if (!dr_anchor_.active && last_good_stamp_ > 0.0) {
         Eigen::Isometry3d ref_at_good;
-        if (lookupRecoveryRef(last_good_stamp_, ref_at_good)) {
+        const bool has_ref = lookupRecoveryRef(last_good_stamp_, ref_at_good);
+        if (has_ref || use_imu_guess_) {
             dr_anchor_.icp_pose = current_pose_;
-            dr_anchor_.ref_pose = ref_at_good;
+            dr_anchor_.ref_pose = has_ref ? ref_at_good : Eigen::Isometry3d::Identity();
+            dr_anchor_.has_ref = has_ref;
+            dr_anchor_.stamp = last_good_stamp_;
             dr_anchor_.active = true;
-            RCLCPP_INFO(this->get_logger(), "[ICP] Frame rejeitado: dead-reckoning armado (ref=%s).",
-                        use_ekf_for_recovery_ ? "EKF" : "rodas");
+            RCLCPP_INFO(this->get_logger(), "[ICP] Frame rejeitado: dead-reckoning armado (ref=%s, imu=%s).",
+                        has_ref ? (use_ekf_for_recovery_ ? "EKF" : "rodas") : "nenhuma",
+                        use_imu_guess_ ? "ON" : "OFF");
         }
     }
 
@@ -407,9 +527,9 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
         last_pose_ = current_pose_;
         current_pose_ = result.T_target_source;
 
-        linear_vel = (current_pose_.translation() - last_pose_.translation()) / dt;
-        Eigen::AngleAxisd delta_rot(last_pose_.linear().transpose() * current_pose_.linear());
-        angular_vel = delta_rot.axis() * (delta_rot.angle() / dt);
+        const BodyTwist tw = computeBodyTwist(last_pose_, current_pose_, dt_good);
+        linear_vel = tw.linear;
+        angular_vel = tw.angular;
     } else {
         if (!kinematic_sane && solver_ok) {
             RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
@@ -484,8 +604,9 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
     // Nunca abaixo de 1, para nao tornar a covariancia mais otimista que H^-1.
     const double dof = std::max(1.0, 3.0 * static_cast<double>(result.num_inliers) - 6.0);
     const double residual_scale = std::clamp(result.error / dof, 1.0, 100.0);
+    const double degen_scale = horizontalDegeneracyScale(result.H, result.num_inliers, degen_threshold_, 100.0);
     publishOdometry(msg->header.stamp, current_pose_, result.H, linear_vel, angular_vel,
-                    measurement_valid, residual_scale, dt);
+                    measurement_valid, residual_scale * degen_scale, dt_good);
 
     last_cloud_stamp_ = current_stamp;
 
@@ -579,22 +700,24 @@ void IcpOdometryComponent::publishOdometry(const rclcpp::Time& stamp,
             }
         }
         for (int i = 0; i < 3; ++i) {
-            pc[i * 6 + i] = std::max(pc[i * 6 + i], min_pos_variance_);
-            pc[(3 + i) * 6 + (3 + i)] = std::max(pc[(3 + i) * 6 + (3 + i)], min_rot_variance_);
+            pc[i * 6 + i] = std::clamp(pc[i * 6 + i], min_pos_variance_, lost_variance_);
+            pc[(3 + i) * 6 + (3 + i)] = std::clamp(pc[(3 + i) * 6 + (3 + i)], min_rot_variance_, lost_variance_);
         }
         cov_valid = true;
     }
 
     if (!cov_valid) {
         pc.fill(0.0);
-        const double v = measurement_valid ? 1.0e-2 : lost_variance_;  // fallback conservador se H e singular
+        const double v = measurement_valid ? std::min(1.0e-2 * std::max(residual_scale, 1.0), lost_variance_)
+                                           : lost_variance_;  // fallback conservador se H e singular
         for (int i = 0; i < 6; ++i) pc[i * 6 + i] = v;
     }
 
     // Twist por diferenca finita: var(v) ~ 2 * var(pos) / dt^2 (inclui o ruido de dois frames consecutivos).
     const double inv_dt2 = 1.0 / std::max(dt * dt, 1e-6);
     for (int i = 0; i < 6; ++i) {
-        tc[i * 6 + i] = measurement_valid ? 2.0 * pc[i * 6 + i] * inv_dt2 : lost_variance_;
+        tc[i * 6 + i] = measurement_valid ? std::min(2.0 * pc[i * 6 + i] * inv_dt2, lost_variance_)
+                                          : lost_variance_;
     }
 
     pub_odom_->publish(std::move(odom_msg));

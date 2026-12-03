@@ -14,9 +14,12 @@ icp_odometry_component:
   ros__parameters:
     input_cloud_topic: "/camera/filtered_points"
     odom_topic: "/icp/odom"
-    # Chute inicial: SOMENTE odometria de rodas (independente do ICP). NAO usar /odometry/filtered:
-    # o EKF funde /icp/odom, e isso criaria um laco de realimentacao (dupla contagem).
+    # Chute inicial: SOMENTE odometria de rodas (independente do ICP) + yaw da IMU.
+    # NAO usar /odometry/filtered: o EKF funde /icp/odom, e isso criaria um laco de realimentacao.
     initial_guess_topic: "/odom/wheel"
+    use_imu_guess: true
+    imu_topic: "/imu/data"
+    planar_constraint: true       # projeta chute e pose do ICP para SE(2): z=0, roll=0, pitch=0
     odom_frame_id: "odom"
     base_frame_id: "base_link"
     publish_tf: false
@@ -24,6 +27,7 @@ icp_odometry_component:
     voxel_resolution: 0.15
     min_pos_variance: 1.0e-4   # piso de variancia de posicao (m^2) = 1 cm
     min_rot_variance: 1.0e-3   # piso de variancia de rotacao (rad^2)
+    degen_threshold: 2.0       # limiar de lambda_min(H_xy)/inliers abaixo do qual infla covariancia
     # Recuperacao de rastreio: dead-reckoning desde o ultimo frame bom + porta adaptativa
     use_ekf_for_recovery: false   # true = usa /odometry/filtered (EKF) so durante rejeicao; false = rodas
     recovery_ref_topic: "/odometry/filtered"
@@ -34,10 +38,12 @@ icp_odometry_component:
     gate_slip_ratio: 0.5          # + fracao do deslocamento previsto (deslizamento Mecanum)
     lost_variance: 1.0e3       # variancia publicada quando a medicao e invalida/TRACKING_LOST
     keyframe_delta_trans: 0.15
-    keyframe_delta_rot_deg: 8.0
+    keyframe_delta_rot_deg: 5.0
     num_threads: 4
     max_iterations: 30
     max_corr_dist: 0.30
+    translation_eps: 0.005        # 5 mm (tolerancia de convergencia LM)
+    rotation_eps_deg: 0.5         # 0.5 deg (evita rejeicao falsa por max_iterations em rotacoes)
     default_map_path: "/home/orangepi/submap_cloud.ply"
     save_on_shutdown: false
     publish_submap_cloud: true
