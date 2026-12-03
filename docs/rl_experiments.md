@@ -571,3 +571,31 @@ Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mud
   kernels do Genesis. RX 7600 (PC): ~2.6k passos/s; eval completo de uma política leva ~2 h.
 * Teleop: no Windows o viewer do Genesis trava (0xC0000005); no WSL usar `GALLIUM_DRIVER=d3d12` (`runs/teleop.sh`),
   senão renderiza na CPU (llvmpipe, ~10 fps).
+
+## small_gicp do robô em profundidade simulada (2026-12-02 ~23:30, agente, `sim/genesis/rl/gicp_sim.py`)
+* Pipeline idêntico ao da Orange Pi (`pointcloud_odometry`): Astra 640x480, stride 8x8, 0.4–3.8 m, VGICP
+  frame-to-submap com voxel 0.15 m, chute pela odometria de roda, gate adaptativo e LOST após 10 rejeições. 20 Hz,
+  5 cenas × 14 movimentos × 4 layouts. Resultados brutos em `runs/gicp_sim*/`.
+* **Cenas informativas, translação até 0.8 m/s:** deriva ~1 cm/m, direção 0.1–0.2 mrad/m; seq80 (17 m) termina
+  com 8 cm / 2 mrad. Quase nenhuma perda (0.05/min).
+* **Rotação ≥ 1 rad/s:** perde o tracking 55–80% do tempo (LM não converge ou falha no gate; o mapa para de
+  crescer). Episódios de 1.4–5 s; ao voltar, a pose salta ~10 cm / 40 mrad (p90 50 cm / 150 mrad).
+* **Cenas degeneradas (uma parede, chão vazio):** vira odometria de roda; seq80 termina com 26 cm / 0.44 rad.
+* Erro por quadro bimodal, ditado pela geometria e não pela velocidade: ~2–3 mm em vistas bem condicionadas,
+  ~23 mm RMS (até 47 mm) deslizando ao longo de parede ou chão (72% dos quadros em movimento). Causa: voxel de
+  15 cm (5 cm ou GICP com kd-tree < 1 mm).
+* A deriva cresce com a distância e o giro, não com o tempo; parado não deriva.
+* Problemas no código do robô: `max_corr_dist` não tem efeito com GaussianVoxelMap (fica 1.0 m), então o raio
+  maior de relocalização não faz nada; o twist publicado é diferença finita no frame odom rotulado como base_link.
+* **Contra o `Odom` "real" atual:**
+  * a posição está aproximadamente certa;
+  * a direção está 20× pessimista em cenas boas e otimista em cenas degeneradas;
+  * o ruído do twist (0.02) é muito otimista: o real fica em 0.04–0.06 em cenas boas e 0.3–0.5 nas degeneradas;
+  * a **perda de tracking está muito subestimada**: no real ela vem do giro, não de uma taxa constante.
+* Proposta para o modelo:
+  * 20 Hz;
+  * deriva por distância e giro: pos 0.015 m/√m, direção 0.002 rad/√m + 0.01 rad/√rad;
+  * modo degenerado por episódio (~50%, +20 mm em uma direção);
+  * perda com taxa ~0.3/s quando |ω| > 0.7 rad/s, até voltar a ~30° da direção (máx. 5 s); salto N(10 cm, 50 mrad);
+  * twist vindo de roda/IMU em vez do ICP.
+* No robô, também vale corrigir: voxel menor ou GICP com kd-tree, e o tratamento de rotação rápida.
