@@ -1055,3 +1055,45 @@ Conclusões:
    `vx`). Só o C h=32 fica abaixo (23 cm nominal, 32 cm no "tudo junto", empatando com sem odometria).
 5. **C h=32 é o mais robusto em posição; GRU segura melhor a curva à direita e o quadrado.** Com o `pointcloud_odometry`
    v2 (LOST em giro 58% → 3.6%, deriva ~0.4 cm/m), estas condições são bem mais pessimistas que o robô atual.
+
+### Bancada dos alunos atuais sob `preset=gicp_v2` (2026-12-03 13:03, `runs/eval_gicp_v2.txt`)
+Todos os 5 alunos já treinados com odometria avaliados sob o novo `--odom preset=gicp_v2` (`dt=2 ms`, 1024 envs, 3 s e
+10 s, `fell=0` em todos os 10 blocos). Comparação direta **10 s (`|e| cm / |head| rad`)** frente ao `preset=gicp` v1:
+
+| aluno (treino) | `forward` | `strafe_l` | `strafe_r` | `diagonal` | `spin \|head\|` (v1 → **v2**) | `fwd_turn_l` (v1 → **v2**) | `fwd_turn_r` (v1 → **v2**) | `stand` | `square` |
+|---|---|---|---|---|---:|---:|---:|---|---|
+| `student5_tf_gicp` (otimista) | 7.8 / 0.022 | **26.3** / 0.034 | **26.9** / 0.033 | 24.8 / 0.031 | 0.088 → **0.049** | 0.092 → **0.057** | 0.272 → **0.068** | 4.1 / 0.011 | 9.5 / 0.021 |
+| `student6_mlp_gicp` (v1, h=16) | **2.5 / 0.005** | 36.1 / **0.014** | 52.2 / **0.013** | 34.3 / **0.010** | 0.081 → 0.071 | 0.092 → 0.085 | 0.083 → **0.062** | 4.4 / **0.007** | 12.0 / **0.005** |
+| `student6_gru_gicp` (v1, h=16) | 4.6 / 0.008 | 36.3 / 0.034 | 29.4 / **0.012** | 42.9 / 0.036 | 0.107 → 0.077 | 0.081 → **0.057** | 0.091 → 0.088 | 3.1 / **0.007** | 7.3 / **0.005** |
+| `student6_tf_gicp` (v1, h=16) | **2.4 / 0.008** | 30.2 / 0.017 | 43.6 / 0.020 | 39.8 / 0.013 | 0.090 → 0.083 | 0.098 → 0.089 | 0.130 → 0.113 | **2.6** / 0.008 | **7.1** / 0.008 |
+| `student6_tf_gicp_h32` (v1, h=32) | 4.0 / 0.008 | **25.8** / 0.032 | 29.7 / 0.026 | **20.6** / 0.023 | 0.096 → **0.052** | 0.100 → **0.058** | 0.134 → 0.128 | 2.8 / 0.011 | 13.1 / 0.008 |
+
+Resumo em **3 s (`|e| cm / |head| rad`)** sob `preset=gicp_v2`:
+- `student5_tf_gicp`: `fwd 4.5/0.010`, `strafe 12.2/11.9 cm`, `diag 11.9 cm`, `spin 0.019`, `square 9.6 cm / 0.021` (max `0.339`).
+- `student6_mlp_gicp`: `fwd 3.0/0.003`, `strafe 14.5/18.0 cm`, `diag 13.2 cm`, `spin 0.020`, `square 12.0 cm / 0.005`.
+- `student6_gru_gicp`: `fwd 4.3/0.005`, `strafe 14.3/13.6 cm`, `diag 18.6 cm`, `spin 0.018`, `square 7.3 cm / 0.005`.
+- `student6_tf_gicp`: `fwd 3.4/0.005`, `strafe 11.4/15.6 cm`, `diag 17.1 cm`, `spin 0.025`, `square 7.1 cm / 0.008`.
+- `student6_tf_gicp_h32`: `fwd 3.3/0.004`, `strafe 11.9/13.5 cm`, `diag 13.4 cm`, `spin 0.022`, `square 13.1 cm / 0.008`.
+
+Conclusões:
+1. **Ganho imediato em giros sem retreinar nenhum peso:** apenas trocar a odometria de `v1` para `v2` (`LOST` em giro
+   `75% → 15.5%`) cortou o erro de direção em **42–46%** no `student6_tf_gicp_h32` (`spin 0.096 → 0.052`, `fwd_turn_l
+   0.100 → 0.058`, furando o piso do BNO086 `0.085 rad`) e em **28–30%** na `GRU h=16` (`spin 0.107 → 0.077`,
+   `fwd_turn_l 0.081 → 0.057`).
+2. **Confirmação da "desconfiança aprendida" em translação:** nos 4 alunos `student6`, a posição em 10 s (`strafe`,
+   `diagonal`, `square`) quase não mexeu (`0–2 cm`), porque o treino sob `gicp` v1 (55% degenerado) ensinou as políticas
+   a amortecer fortemente a correção da pose/twist do GICP.
+3. **Contraste revelador com o `student5`:** como confia mais na odometria, o `student5` colheu ganhos fortes na v2
+   (`strafe 34 → 26–27 cm`, `diagonal 31 → 24.8 cm`, `spin 0.088 → 0.049`, `fwd_turn_r 0.272 → 0.068` — **4× melhor**),
+   mas continua com picos de direção em linha reta (`forward 0.022` max `0.347`, `square 0.021` max `0.374`) por nunca
+   ter visto o modo degenerado (30%) nem saltos de relocalização.
+4. **Próxima escada de controle (`student7`, em execução na `bb8` desde 13:03, mesma arquitetura `tf h=32`, 8192 envs,
+   400 iters, professor v4 it400):**
+   - `ODOM_PRESETS["ideal"]` adicionado em `train_student.py` + `test_odom.py` (50 Hz, 0 delay, 0 ruído, 0 deriva, 0
+     perdas; commit `e4be2e0`).
+   - **Tmux `train_s7`** (`/draft-nvme/alls/run_student7_v2.sh`, iniciado às 13:03 a `15.7k st/s`): treina
+     **`student7_tf_gicp_v2`** (`--odom-preset gicp_v2`) e avalia em `gicp_v2` (3 s / 10 s / `degen=0` / `degen=1`),
+     `gicp` v1 (OOD) e nos 6 cenários de stress do `robust6` (`runs/eval_student7_tf_gicp_v2.txt`, `STUDENT7DONE`).
+   - **Tmux `train_s7_ideal`** (`/draft-nvme/alls/run_student7_ideal.sh`, enfileirado após `STUDENT7DONE`): treina
+     **`student7_tf_odom_ideal`** (`--odom-preset ideal`) como teto absoluto de desempenho e avalia em `ideal`,
+     `gicp_v2`, `gicp` v1 e stress (`runs/eval_student7_tf_odom_ideal.txt`, `STUDENT7IDEALDONE`).
