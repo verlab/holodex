@@ -12,6 +12,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
+#include <ArduinoOTA.h>
 #include <esp_timer.h>
 
 #include <cmath>
@@ -41,7 +42,7 @@
 static const char* AP_SSID = "HoloDex";
 static const char* AP_PASS = "holodex123";
 static const int LED_PIN = 2;
-static const char* FW_NAME = "holodex-wifi-test 1.0";
+static const char* FW_NAME = "holodex-wifi-test 1.1";
 
 // ---------------------------------------------------------------------------
 // Hardware (legacy main.cpp). Enable is active-LOW (TB6600/A4988/DRV8825).
@@ -61,9 +62,15 @@ static const MotorPins PINS[4] = {
 //   vy -> lever = (x*uy - y*ux) = -(lx+ly)/sqrt2 on every wheel
 //   wz -> uy = (-1,+1,-1,+1)/sqrt2
 // Here they are scaled as mecanum rim speeds: v_i = KX*vx + KY*vy + KW*(lx+ly)*wz.
+// v1.1: tables replaced by the map measured on the robot (2026-12-04, one motor at a time, W +1):
+// M0=FL, M1=RL, M2=FR, M3=RR; electrical "+" turns the left wheels backward, the right ones forward.
+// Standard mecanum in the rolling-forward sense (x fwd, y left, wz CCW, L = lx + ly):
+//   FL = vx - vy - L wz, RL = vx + vy - L wz, FR = vx + vy + L wz, RR = vx - vy + L wz
+// times the electrical forward sign (-1,-1,+1,+1). The legacy NVS motor_sign / invert flags are ignored.
+// If +vy strafes right on the floor the rollers have the other handedness: negate KY.
 static const float KX[4] = {-1.f, -1.f, +1.f, +1.f};
-static const float KY[4] = {-1.f, -1.f, -1.f, -1.f};
-static const float KW[4] = {-1.f, +1.f, -1.f, +1.f};
+static const float KY[4] = {+1.f, -1.f, +1.f, -1.f};
+static const float KW[4] = {+1.f, +1.f, +1.f, +1.f};
 
 // ---------------------------------------------------------------------------
 // Config: legacy defaults, overridden read-only from NVS namespace "holodex".
@@ -97,13 +104,7 @@ struct Config {
             if (p.isKey("max_w")) max_w = p.getFloat("max_w", max_w);
             if (p.isKey("max_hz")) max_hz = p.getUInt("max_hz", max_hz);
             if (p.isKey("max_acc")) max_acc = p.getUInt("max_acc", max_acc);
-            if (p.isKey("inv_vx")) inv_vx = p.getBool("inv_vx", inv_vx);
-            if (p.isKey("inv_vy")) inv_vy = p.getBool("inv_vy", inv_vy);
-            if (p.isKey("inv_w")) inv_w = p.getBool("inv_w", inv_w);
-            const char* mk[4] = {"ms0", "ms1", "ms2", "ms3"};
-            for (int i = 0; i < 4; ++i) {
-                if (p.isKey(mk[i])) ms[i] = p.getInt(mk[i], ms[i]) < 0 ? -1 : 1;
-            }
+            // legacy inv_* / ms* keys are NOT read: the sign tables above encode the measured wiring
             p.end();
         }
 #ifdef STA_SSID
@@ -194,10 +195,19 @@ static bool limitHz(float hz[4]) {
  */
 static void applyHz(const float hz[4]) {
     float delta[4];
-    float max_delta = 1.f;
+    float max_delta = 0.f;
     for (int i = 0; i < 4; ++i) {
         delta[i] = fabsf(hz[i] - target_hz[i]);
         max_delta = fmaxf(max_delta, delta[i]);
+    }
+    // v1.1 fix: a re-sent identical target (watchdog keep-alive) used to set delta = 0 -> acceleration
+    // floored at 100 step/s^2, so wheels crawled toward speed and coasted after stop. Same target: keep
+    // the ramp that is running and only re-arm the watchdog.
+    if (max_delta < 1.f) {
+        bool nz = false;
+        for (int i = 0; i < 4; ++i) nz |= fabsf(target_hz[i]) >= 1.f;
+        wd_armed = nz;
+        return;
     }
     bool nonzero = false;
     for (int i = 0; i < 4; ++i) {
@@ -207,6 +217,7 @@ static void applyHz(const float hz[4]) {
         target_hz[i] = h;
         if (!m) continue;
         uint32_t acc = (uint32_t)((float)cfg.max_acc * delta[i] / max_delta);
+        if (acc < cfg.max_acc / 20) acc = cfg.max_acc / 20;  // tiny-delta wheels still settle quickly
         if (acc < 100) acc = 100;
         m->setAcceleration(acc);
         if (h == 0.f) {
@@ -458,9 +469,18 @@ void setup() {
 
     startNetwork();
     link_was_up = linkUp();
+
+    // OTA (v1.1): pio run -e ota -t upload, with the uploader joined to the robot's network.
+    ArduinoOTA.setHostname("holodex");
+    ArduinoOTA.setPassword("holodex");
+    ArduinoOTA.onStart([]() { stopAll(true, "ota"); setEnabled(false); Serial.println("[OTA] start"); });
+    ArduinoOTA.onError([](ota_error_t e) { Serial.printf("[OTA] error %u\n", (unsigned)e); });
+    ArduinoOTA.begin();
+    Serial.println("[OTA] ready (password holodex)");
 }
 
 void loop() {
+    ArduinoOTA.handle();
     // UDP commands
     for (int k = 0; k < 8; ++k) {
         const int n = udp.parsePacket();
