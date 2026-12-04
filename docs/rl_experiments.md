@@ -1303,3 +1303,29 @@ reduzi-lo; o `ep_rew` estocástico fica pior mesmo que a média determinística 
 Os alunos `s8_tf`/`s8_gru` estão destilando o `model_00600` (como planejado). Enfileirada a comparação determinística
 dos checkpoints 300 / 450 / 600 a 0 e 80 ms (`runs/eval_teacher5_ckpt.txt`); se o 300 for claramente melhor, refazer os
 alunos a partir dele e, no próximo professor, limitar o `std` máximo (p. ex. 0.6) ou baixar o coeficiente de entropia.
+
+### Avaliação com atraso: professores v4/v5 e alunos `s7v2` / `s8` (2026-12-04 07:48, `runs/eval_teacher5.txt`)
+`check_dt`, 10 s por cenário, 1024 envs, atraso fixo. Média dos 9 cenários de `|e|` [cm] e `|head|` [rad];
+entre parênteses, `|e|` de `strafe_l / strafe_r / diagonal`. `fell=0` em tudo.
+
+| política | 0 ms | 40 ms | 80 ms |
+|---|---|---|---|
+| professor v4 (sem atraso no treino) | 6.4 / 0.005 (11/10/12) | 7.2 / 0.006 (13/13/11) | 16.9 / 0.022 (45/45/25) |
+| professor v5 (atraso 0–80 no treino, it 600) | 8.5 / 0.006 (19/15/20) | 10.0 / 0.007 (25/25/21) | **13.1 / 0.009** (39/28/31) |
+| `s7v2` tf h32, `gicp_v2`, sem atraso no treino | 11.3 / 0.049 (21/22/13) | 12.4 / 0.033 (23/26/18) | 24.6 / 0.051 (71/52/35) |
+| `s8_tf` h32, professor v5, atraso no treino | 34.2 / 0.058 (95/82/95) | 32.4 / 0.058 | 32.7 / 0.063 (99/87/76) |
+| `s8_gru`, professor v5, atraso no treino | 34.9 / 0.028 (98/87/96) | 34.8 / 0.028 | 34.0 / 0.030 (100/92/84) |
+
+Observações:
+1. **O atraso de 80 ms prejudica o professor v4** (`|e|` 6.4 → 16.9 cm, direção 0.005 → 0.022, strafe 45 cm) e o `s7v2`
+   (11.3 → 24.6 cm, strafe 52–71 cm). Até 40 ms o efeito é pequeno.
+2. **O professor v5 é mais robusto ao atraso** (8.5 → 13.1 cm, direção ≤ 0.009 em todos), mas paga sem atraso
+   (strafe 15–20 cm vs 10–12 do v4). Melhor que o v4 só a 80 ms.
+3. **Os alunos `s8` falharam**: strafe com ~1 m de erro em 10 s mesmo sem atraso, porque andam devagar de lado
+   (`vy` 0.20–0.23 para comando 0.30). A perda de imitação no fim é 0.25–0.33 (`s7v2`: 0.07), e o gap ação-professor
+   é 0.43–0.47 (`s7v2`: 0.26). O professor `model_00600` tem `action_rate` 4.9 e `action_l2` 2.8 (v4: 2.6 e 1.7):
+   ações grandes e serrilhadas que o aluno não consegue copiar, e a regressão MSE encolhe a ação (sub-atuação no
+   strafe). Também é possível que parte da ação do professor dependa do atraso exato (`act_k`, privilegiado), que o
+   aluno só pode inferir.
+4. Próximo passo: escolher o checkpoint do v5 (`runs/eval_teacher5_ckpt.txt`) e, se ajudar, refazer os alunos dele;
+   no v6, teto de `std` mais baixo e/ou penalidade de `action_rate` maior.
