@@ -92,7 +92,7 @@ def run(a):
     from train_student import ODOM_PRESETS
     ecfg = EnvCfg(dt=a.dt, roller_rolling_friction=(a.rolling,) * 2, pos_err_max=1e9,
                   friction_surface=(a.floor,) * 2, com_shift_x=(a.com_x,) * 2, com_shift_y=(0.0, 0.0),
-                  payload_kg=(0.0, 0.0))
+                  payload_kg=(0.0, 0.0), act_delay=(round(a.act_delay / 20),) * 2)
     env = HolodexEnv(a.n_envs, ecfg, backend=a.backend, seed=0)
     odom_kw = dict(ODOM_PRESETS[a.preset])
     if a.policy:
@@ -133,7 +133,7 @@ def run(a):
         print(f"{name:10s} done", flush=True)
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     torch.save(dict(res=res, gains=None if gains is None else gains.cpu(), n_gains=a.n_gains, policy=a.policy,
-                    floor=a.floor, com_x=a.com_x, preset=a.preset, rolling=a.rolling), a.out)
+                    floor=a.floor, com_x=a.com_x, act_delay=a.act_delay, preset=a.preset, rolling=a.rolling), a.out)
     print("saved", a.out)
 
 
@@ -204,6 +204,7 @@ def main():
     ap.add_argument("--floor", type=float, default=0.8, help="friction_surface multiplier (sliding and rolling)")
     ap.add_argument("--rolling", type=float, default=5e-3, help="roller rolling friction coef [m] (check_dt value)")
     ap.add_argument("--com-x", type=float, default=0.0)
+    ap.add_argument("--act-delay", type=float, default=0.0, help="loop latency [ms] (20 ms steps)")
     ap.add_argument("--preset", default="gicp_v2")
     ap.add_argument("--policy", default="", help="run a student/teacher instead of the PID grid")
     ap.add_argument("--out", default="")

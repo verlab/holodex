@@ -51,6 +51,9 @@ class EnvCfg:
     cmd_resample_s: float = 3.0
     cmd_zero_prob: float = 0.2         # share of "stand still" commands (v2 at 0.1 crept ~6 mm/s standing)
     action_scale: float = 5.0          # rad/s per unit of residual action
+    # loop latency (IMU -> Orange Pi -> serial -> ESP32), as a delay of the residual action in control steps, sampled
+    # per episode. (0, 0) = none (what every policy so far was trained with). Unmeasured; the real stack is likely 1-4.
+    act_delay: tuple = (0, 0)
     # --- domain randomization, sampled at every reset
     friction_surface: tuple = (0.3, 1.2)   # multiplies roller sliding AND rolling friction, same for the 4 wheels
     friction_wheel: tuple = (0.8, 1.2)     # extra per-wheel factor (worn / dirty rollers)
@@ -150,6 +153,8 @@ class HolodexEnv:
         self.last_vel, self.acc_w, self.heading_ref, self.yaw_est = z(3), z(3), z(), z()
         self.yaw_prev = z()
         self.pos_ref = z(2)
+        self.act_buf = z(int(cfg.act_delay[1]) + 1, 4)            # past actions, newest first
+        self.act_k = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
         self._post_build()
@@ -218,6 +223,8 @@ class HolodexEnv:
                   self.yaw_est, self.yaw_prev):
             t[envs] = 0.0                    # heading_ref = yaw_est = 0 = yaw of qpos0
         self.pos_ref[envs] = self.qpos0[:2]
+        self.act_buf[envs] = 0.0
+        self.act_k[envs] = torch.randint(int(c.act_delay[0]), int(c.act_delay[1]) + 1, (k,), device=self.dev)
         self.step_count[envs] = 0
         self._sample_cmd(envs)
 
@@ -230,7 +237,10 @@ class HolodexEnv:
         c = self.cfg
         self.last_action[:] = self.action
         self.action[:] = action.clamp(-1.0, 1.0)
-        goal = (self.cmd @ self.IK.T + c.action_scale * self.action).clamp(-MAX_W, MAX_W)
+        self.act_buf = torch.roll(self.act_buf, 1, 1)
+        self.act_buf[:, 0] = self.action
+        applied = self.act_buf[torch.arange(self.n, device=self.dev), self.act_k]     # action from act_k steps ago
+        goal = (self.cmd @ self.IK.T + c.action_scale * applied).clamp(-MAX_W, MAX_W)
         dw = MAX_DW * c.ctrl_dt                                   # firmware acceleration ramp
         self.wheel_target += (goal - self.wheel_target).clamp(-dw, dw)
         w_now = self.robot.get_dofs_velocity(self.wheel_dofs).abs().clamp(max=MAX_W)
