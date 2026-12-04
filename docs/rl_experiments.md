@@ -1210,3 +1210,17 @@ Conclusões:
 4. **`s7ideal` (`47.5`) perde de quase 2× para o próprio PID clássico (`24.8`) sob `gicp_v2`**, fechando a prova de que
    o modelo realista de falhas do `small_gicp` no treino é o que transforma RL de frágil em superior ao controle
    clássico.
+
+### Ressalva no baseline PID v1 (2026-12-03 ~23:55)
+* **A vitória das políticas sobre o PID v1 não vale como resultado ainda.** O PID v1 tinha a correção limitada a
+  `V_MAX = 0.2 m/s`. Com IK puro o robô simulado escorrega ~50% no strafe (IK puro: `vy ≈ 0.14` de `0.3 m/s`, `v_rms
+  0.16`), então o PID só conseguia pedir 0.5 m/s e chegava a ~0.24 m/s (`v_rms 0.07` contra `0.03` das políticas). Os
+  62–84 cm de erro no strafe e 36–68 cm na diagonal vêm desse limite. As políticas têm ~10 rad/s de residual por roda,
+  o equivalente a ~0.6 m/s.
+* **Fora strafe e diagonal, o PID v1 já ganhava das políticas** na condição nominal (`0.8 / 0`): `forward 2 cm / 0.005`,
+  `spin |head| 0.039`, `fwd_turn_l/r 0.037 / 0.042` e `square 2 cm`, contra `s7v2 0.047 / 0.060 / 0.285` nos giros e
+  `square 13 cm`. O custo `J` agregado esconde isso porque é dominado pelos centímetros do strafe.
+* Relançado como **PID v2** (`145ddbb`, `runs/pid2/`): autoridade 0.6 m/s / 2 rad/s e laço de velocidade no twist do
+  `small_gicp` (`kv_p`). As políticas são as mesmas de `runs/pid/`.
+* A pergunta de calibração passa a ser central: **o robô real escorrega ~50% no strafe com IK puro?** Medir com o
+  sistema de captura de movimento.
