@@ -136,6 +136,9 @@ private:
     Eigen::Matrix3d R_base_imu_{Eigen::Matrix3d::Identity()};
     bool imu_tf_cached_{false};
     std::string imu_frame_id_;
+    // Extrinseca base_link <- camera e rigida: busca uma vez (ultimo TF disponivel) e guarda.
+    Eigen::Isometry3d T_base_cam_{Eigen::Isometry3d::Identity()};
+    std::string cam_frame_id_;
     bool use_ekf_for_recovery_{false};
     std::string recovery_ref_topic_;
     GateParams gate_;

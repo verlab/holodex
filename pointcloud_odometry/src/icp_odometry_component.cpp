@@ -337,11 +337,16 @@ void IcpOdometryComponent::cloudCallback(const sensor_msgs::msg::PointCloud2::Co
     // 2. Transformar nuvem para base_frame_id se extrínseca estiver ativa
     if (use_tf_extrinsic_) {
         try {
-            geometry_msgs::msg::TransformStamped tf_stamped = tf_buffer_->lookupTransform(
-                base_frame_id_, msg->header.frame_id, msg->header.stamp, rclcpp::Duration::from_seconds(0.05));
-            Eigen::Isometry3d T_base_cam = tf2::transformToEigen(tf_stamped.transform);
+            // A extrinseca e rigida, mas o driver da Astra publica camera_link -> optical como TF dinamico a 10 Hz:
+            // pedir no stamp da nuvem extrapolava para o futuro e descartava frames. Usa o ultimo TF e guarda em cache.
+            if (cam_frame_id_ != msg->header.frame_id) {
+                geometry_msgs::msg::TransformStamped tf_stamped = tf_buffer_->lookupTransform(
+                    base_frame_id_, msg->header.frame_id, tf2::TimePointZero);
+                T_base_cam_ = tf2::transformToEigen(tf_stamped.transform);
+                cam_frame_id_ = msg->header.frame_id;
+            }
             for (size_t i = 0; i < source_cloud->size(); ++i) {
-                source_cloud->points[i] = T_base_cam * source_cloud->points[i];
+                source_cloud->points[i] = T_base_cam_ * source_cloud->points[i];
             }
         } catch (const tf2::TransformException& ex) {
             RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 3000,
