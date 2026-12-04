@@ -1242,3 +1242,29 @@ Conclusões:
   `24.8`). Ou seja, o simulador ainda **não reproduz** o "PID precisa ser reajustado para cada piso" do robô real.
   Mecanismos possivelmente ausentes: perda de passo do motor, latência e jitter do laço no ESP32, IMU antiga. O
   argumento do artigo deve se apoiar em "a política vence até o PID reajustado por condição", não no desajuste do PID.
+
+### Baseline PID v2 (autoridade 0.6 m/s / 2 rad/s + laço de velocidade no twist do `small_gicp`, 2026-12-04 ~01:00, `runs/pid2/summary.txt`)
+Mesmas 9 condições, 256 conjuntos de ganhos `(kp_h ki_h kd_h kp_p ki_p kv_p)`, `preset=gicp_v2`, sem atraso, `fell=0`.
+Políticas reaproveitadas de `runs/pid/`.
+
+| controlador | média J | pior J |
+|---|---:|---:|
+| IK puro | 90.8 | 101.2 |
+| **PID retuned por condição** | **6.1** | **7.1** |
+| **PID ganho fixo único** (set 125: `2.53 3.17 0.32 3.16 0.60 0.02`) | **6.4** | **7.5** |
+| professor v4 (privilegiado) | 8.2 | 10.2 |
+| `s7v2` / `tfh32` | 17.4 | 20.8 / 22.2 |
+| `gru` | 20.6 | 25.9 |
+
+Por cenário, PID fixo em `0.8 / 0`: `forward 1 cm / 0.006`, `strafe 4–6 cm / 0.015–0.019`, `diagonal 4 cm / 0.015`,
+`spin 0.036`, `square 2 cm / 0.007`; `v_rms` no strafe `0.05` (v1: `0.07–0.08`). Nas piores condições, strafe 8–9 cm.
+
+Conclusões:
+1. **Sem o limite de 0.2 m/s, o PID cascata (direção + posição + velocidade) com o `small_gicp` v2 vence todas as
+   políticas no simulador, inclusive o professor privilegiado** (J 6.4 vs 8.2), e com strafe ~3× melhor que os alunos.
+   O resultado do PID v1 era artefato do limite.
+2. **O PID quase não precisa de reajuste** (fixo 6.4 vs reajustado 6.1): no simulador atual, sem atraso e com piso de
+   0.4 a 1.2, não aparece o problema do robô real (cerâmica sem overshoot, concreto com ~4 ciclos de oscilação).
+3. Com odometria boa e sem atraso, o problema é fácil para controle clássico. A vantagem do aprendizado, se existir,
+   tem de aparecer onde o PID sofre: atraso no laço, faixa de piso larga, perda do `small_gicp`. O teste
+   `runs/pid_lat/` (atraso 0/40/80 ms × piso 0.2–3.0) e o professor v5 com atraso respondem isso.
