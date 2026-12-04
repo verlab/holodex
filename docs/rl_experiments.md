@@ -1466,3 +1466,16 @@ Conclusões:
    política D disputam os dois núcleos grandes, então D precisa de orçamento de CPU separado (ou CNN menor / NPU).
 5. O GRU com estado acumulado é o mais barato (0.9 ms), mas difere do treino (janela de 16 que recomeça do zero):
    diverge até 0.23 na ação após 16 passos. Usar a janela de 16 (1.7 ms) ou avaliar o modo com estado no simulador.
+
+### Strafe rápido e fim dos testes do dia
+* No strafe lento (0.1 m/s, ~0.98 m), o robô praticamente não girou. O operador atribui isso às **rodas comerciais
+  novas** (Ø 12 cm), muito melhores que as impressas usadas antes. Ressalva: o piso do lab é o melhor caso.
+* No strafe rápido, o robô andou **em diagonal a ~45°** (~40 cm para a esquerda e ~40 cm para frente). Logo depois,
+  **as duas rodas da direita saíram**: uma pelo acoplador roda-eixo quebrado (peça impressa minúscula em PETG), a outra
+  só soltou. Esse resultado está contaminado pela falha mecânica (o lado direito provavelmente já patinava) e não serve
+  de calibração.
+* O acoplador impresso é um ponto de falha recorrente (no concreto foram ~5 trocados). Para o robô novo, usar
+  acoplador metálico (cubo com parafuso de fixação ou acoplador rígido).
+* Consequência para o simulador: a calibração atual (strafe por IK puro ~50% de escorregamento) veio do comportamento
+  com rodas impressas. Com as rodas comerciais, a 0.1 m/s e no piso bom, o escorregamento real é ~2%. Antes de
+  recalibrar, medir strafe a 0.2–0.3 m/s e em outro piso com acoplador firme.
