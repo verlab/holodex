@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""UDP client for the HoloDex wifi_test firmware (stdlib only).
+
+  python3 client.py ping -n 50
+  python3 client.py status
+  python3 client.py enable
+  python3 client.py vel 0.1 0 0 --seconds 2
+  python3 client.py wheels 1 1 1 1 --seconds 2      # rad/s per motor index, raw electrical sense
+  python3 client.py square --side 0.4 --speed 0.15
+  python3 client.py disable
+
+Every command and every reply is logged to a CSV (default wifi_test_<time>.csv):
+host_time_s, event (tx/rx/timeout), seq, rtt_ms, esp_us, message.
+Ctrl-C during a motion command sends STOP (immediate) before exiting.
+"""
+import argparse
+import csv
+import socket
+import statistics
+import sys
+import threading
+import time
+
+DEFAULT_HOST = "192.168.4.1"
+DEFAULT_PORT = 4210
+
+
+class Link:
+    def __init__(self, host, port, csv_path):
+        self.addr = (host, port)
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.settimeout(0.2)
+        self.seq = 0
+        self.sent = {}       # seq -> host send time
+        self.replies = {}    # seq -> (host time, text)
+        self.cv = threading.Condition()
+        self.nacks = 0
+        self.f = open(csv_path, "w", newline="")
+        self.w = csv.writer(self.f)
+        self.w.writerow(["host_time_s", "event", "seq", "rtt_ms", "esp_us", "message"])
+        self.csv_lock = threading.Lock()
+        self.alive = True
+        self.rx = threading.Thread(target=self._rx_loop, daemon=True)
+        self.rx.start()
+        print(f"[log] {csv_path}")
+
+    def _log(self, *row):
+        with self.csv_lock:
+            self.w.writerow(row)
+
+    @staticmethod
+    def _esp_us(tokens):
+        # ACK/NACK <cmd> <t> ...,  PONG <id> <t>,  STATUS/CFG <t> ...
+        if not tokens:
+            return ""
+        idx = {"ACK": 2, "NACK": 2, "PONG": 2, "STATUS": 1, "CFG": 1}.get(tokens[0])
+        if idx is not None and len(tokens) > idx and tokens[idx].lstrip("-").isdigit():
+            return tokens[idx]
+        return ""
+
+    def _rx_loop(self):
+        while self.alive:
+            try:
+                data, _ = self.sock.recvfrom(1024)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            t = time.time()
+            text = data.decode(errors="replace").strip()
+            tokens = text.split()
+            seq = ""
+            if tokens and tokens[0].startswith("@"):
+                seq = tokens[0][1:]
+                tokens = tokens[1:]
+            body = " ".join(tokens)
+            rtt = ""
+            if seq.isdigit() and int(seq) in self.sent:
+                rtt = f"{(t - self.sent[int(seq)]) * 1e3:.2f}"
+            self._log(f"{t:.6f}", "rx", seq, rtt, self._esp_us(tokens), body)
+            if tokens and tokens[0] == "NACK":
+                self.nacks += 1
+                print(f"[esp] {body}")
+            with self.cv:
+                if seq.isdigit():
+                    self.replies[int(seq)] = (t, body)
+                self.cv.notify_all()
+
+    def send(self, cmd):
+        self.seq += 1
+        s = self.seq
+        t = time.time()
+        self.sent[s] = t
+        self.sock.sendto(f"@{s} {cmd}".encode(), self.addr)
+        self._log(f"{t:.6f}", "tx", s, "", "", cmd)
+        return s
+
+    def request(self, cmd, timeout=0.5):
+        """Send and wait for the reply. Returns (rtt_s, text) or None on timeout."""
+        s = self.send(cmd)
+        deadline = time.time() + timeout
+        with self.cv:
+            while s not in self.replies:
+                left = deadline - time.time()
+                if left <= 0:
+                    self._log(f"{time.time():.6f}", "timeout", s, "", "", cmd)
+                    return None
+                self.cv.wait(left)
+            t, text = self.replies[s]
+        return t - self.sent[s], text
+
+    def close(self):
+        time.sleep(0.2)  # let late acks get logged
+        self.alive = False
+        self.rx.join(timeout=1)
+        self.sock.close()
+        self.f.close()
+
+
+def stream(link, cmd, seconds, rate):
+    """Resend a motion command at `rate` Hz for `seconds` (keeps the watchdog fed)."""
+    period = 1.0 / rate
+    t_end = time.time() + seconds
+    nxt = time.time()
+    while time.time() < t_end:
+        link.send(cmd)
+        if link.nacks:
+            raise RuntimeError("firmware refused motion (motors disabled? send 'enable' first)")
+        nxt += period
+        time.sleep(max(0.0, nxt - time.time()))
+
+
+def ramp_stop(link, rate, hold=0.5):
+    """Command zero velocity (ramped stop) and keep sending it for `hold` seconds."""
+    stream(link, "V 0 0 0", hold, rate)
+
+
+def emergency(link):
+    for _ in range(3):
+        link.send("STOP")
+        time.sleep(0.02)
+    print("STOP sent")
+
+
+def cmd_ping(link, a):
+    rtts, lost = [], 0
+    for i in range(a.n):
+        r = link.request(f"PING {i}", timeout=a.timeout)
+        if r is None:
+            lost += 1
+        else:
+            rtts.append(r[0] * 1e3)
+        time.sleep(a.interval)
+    if rtts:
+        rtts.sort()
+        p95 = rtts[min(len(rtts) - 1, int(0.95 * len(rtts)))]
+        print(f"ping {len(rtts)}/{a.n} ok, lost {lost}  rtt ms: min {rtts[0]:.2f}  "
+              f"median {statistics.median(rtts):.2f}  mean {statistics.mean(rtts):.2f}  "
+              f"p95 {p95:.2f}  max {rtts[-1]:.2f}")
+    else:
+        print(f"ping: no replies ({lost} lost)")
+        return 1
+    return 0
+
+
+def cmd_simple(name):
+    def run(link, a):
+        r = link.request(name, timeout=a.timeout)
+        if r is None:
+            print(f"{name}: no reply")
+            return 1
+        print(f"{r[1]}   (rtt {r[0] * 1e3:.1f} ms)")
+        return 0
+    return run
+
+
+def cmd_vel(link, a):
+    stream(link, f"V {a.vx} {a.vy} {a.wz}", a.seconds, a.rate)
+    ramp_stop(link, a.rate)
+    return 0
+
+
+def cmd_wheels(link, a):
+    stream(link, f"W {a.w0} {a.w1} {a.w2} {a.w3}", a.seconds, a.rate)
+    ramp_stop(link, a.rate)
+    return 0
+
+
+def cmd_square(link, a):
+    t_leg = a.side / a.speed
+    s = a.speed
+    for i, (vx, vy) in enumerate([(s, 0), (0, s), (-s, 0), (0, -s)]):
+        print(f"leg {i}: vx={vx} vy={vy} for {t_leg:.2f} s")
+        stream(link, f"V {vx} {vy} 0", t_leg, a.rate)
+        ramp_stop(link, a.rate, a.pause)
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--host", default=DEFAULT_HOST)
+    p.add_argument("--port", type=int, default=DEFAULT_PORT)
+    p.add_argument("--csv", default=None, help="CSV log path (default wifi_test_<time>.csv)")
+    p.add_argument("--timeout", type=float, default=0.5, help="reply timeout [s]")
+    p.add_argument("--rate", type=float, default=25.0, help="motion resend rate [Hz] (20-50)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sp = sub.add_parser("ping")
+    sp.add_argument("-n", type=int, default=20)
+    sp.add_argument("--interval", type=float, default=0.05)
+    sp.set_defaults(fn=cmd_ping)
+    for name in ("status", "cfg", "enable", "disable", "stop"):
+        sub.add_parser(name).set_defaults(fn=cmd_simple(name.upper()))
+
+    sp = sub.add_parser("vel", help="body velocity vx [m/s] vy [m/s] wz [rad/s]")
+    for k in ("vx", "vy", "wz"):
+        sp.add_argument(k, type=float)
+    sp.add_argument("--seconds", type=float, required=True)
+    sp.set_defaults(fn=cmd_vel)
+
+    sp = sub.add_parser("wheels", help="motor speeds [rad/s] by motor index M0..M3")
+    for k in ("w0", "w1", "w2", "w3"):
+        sp.add_argument(k, type=float)
+    sp.add_argument("--seconds", type=float, required=True)
+    sp.set_defaults(fn=cmd_wheels)
+
+    sp = sub.add_parser("square", help="open-loop square: +x, +y, -x, -y")
+    sp.add_argument("--side", type=float, default=0.4)
+    sp.add_argument("--speed", type=float, default=0.15)
+    sp.add_argument("--pause", type=float, default=1.0, help="zero-velocity pause between legs [s]")
+    sp.set_defaults(fn=cmd_square)
+
+    a = p.parse_args()
+    if not 20.0 <= a.rate <= 50.0:
+        p.error("--rate must be within 20-50 Hz")
+    csv_path = a.csv or time.strftime("wifi_test_%Y%m%d_%H%M%S.csv")
+    link = Link(a.host, a.port, csv_path)
+    motion = a.cmd in ("vel", "wheels", "square")
+    rc = 1
+    try:
+        rc = a.fn(link, a)
+    except KeyboardInterrupt:
+        print("\ninterrupted")
+        if motion:
+            emergency(link)
+    except RuntimeError as e:
+        print(f"error: {e}")
+        if motion:
+            emergency(link)
+    finally:
+        link.close()
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
