@@ -1329,3 +1329,32 @@ Observações:
    aluno só pode inferir.
 4. Próximo passo: escolher o checkpoint do v5 (`runs/eval_teacher5_ckpt.txt`) e, se ajudar, refazer os alunos dele;
    no v6, teto de `std` mais baixo e/ou penalidade de `action_rate` maior.
+
+### Checkpoints do professor v5 (`runs/eval_teacher5_ckpt.txt`)
+`|e|` médio [cm] / strafe: it 300 → 13.4 (32–33) a 0 ms, 19.5 (51–53) a 80 ms; it 450 → 7.8 (13) / 13.6 (32–36);
+it 600 → 8.5 (15–18) / 13.1 (28–38). Direção igual (0.006 / 0.009). **O 300 é pior**; 450 ≈ 600. Trocar o
+checkpoint não explica nem resolve a falha dos alunos `s8`: o problema está na destilação (alvo serrilhado / dependente
+do atraso exato), não no professor escolhido.
+
+### Políticas nas condições do PID com atraso (`runs/pid_lat/d{0,80}/summary_pol.txt`)
+J (menor é melhor), CoM 0, pisos 0.2 / 0.4 / 0.8 / 1.6 / 3.0, `fell=0`.
+
+| controlador | 0 ms média / pior | 80 ms média / pior |
+|---|---:|---:|
+| PID reajustado por piso | 6.4 / 8.1 | 7.0 / 8.7 |
+| PID ganho único robusto | 7.9 / 10.4 | 8.9 / 12.1 |
+| PID ajustado no nominal | 9.3 / 22.5 | 15.2 / 48.0 |
+| professor v4 | 13.4 / 31.2 | 28.3 / 44.6 |
+| professor v5 (atraso no treino) | 15.6 / 32.7 | 18.1 / 29.6 |
+| `s7v2` | 22.3 / 36.9 | 33.9 / 44.4 |
+| `s8_gru` / `s8_tf` | 37.5 / 39.1 (média) | 36.8 / 37.9 (média) |
+
+Conclusões:
+1. **O PID com ganho único robusto vence todas as políticas em todas as condições, com e sem 80 ms de atraso**,
+   inclusive o professor privilegiado. Nenhum dos mecanismos testados (atraso, piso fora da faixa) inverte isso.
+2. As políticas falham no piso 3.0 (fora do treino, J ~30–37) e o v4 degrada muito no piso liso com atraso (44.6).
+   O v5 é o único que melhora com o atraso no treino (pior caso 44.6 → 29.6), mas ainda fica longe do PID.
+3. Com `small_gicp` v2 e o simulador atual, **o argumento "RL vence PID" não se sustenta**. Ou o simulador não tem o
+   mecanismo que desajusta o PID real (backlash/folga e quebra do acoplamento roda-eixo, saturação/perda de passo do
+   motor, odometria real pior que o modelo `gicp_v2`), ou o PID real estava mal ajustado/sem laço de posição. Isso
+   precisa ser medido no robô antes de mais treino.
