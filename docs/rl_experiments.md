@@ -1423,3 +1423,46 @@ Robô antigo com rodas novas (Ø 12 cm), drivers soltos mas ligados, sem IMU, se
 * Mesmo assim: o strafe a 50% bate com o escorregamento do strafe por IK puro no simulador (~50%: comando 0.3 →
   ~0.14 m/s). E a lateral lenta quase não girou, o que sugere que o desvio de yaw no strafe depende da velocidade
   (ou da carga/aceleração), não só do piso.
+
+### Firmware `wifi_test` 1.1 e testes no chão refeitos
+O 1.0 tinha um bug: reenviar o mesmo alvo (para alimentar o watchdog) zerava o delta usado para escalar a aceleração,
+que caía para 100 passos/s² (30× menor). As rodas não chegavam à velocidade e continuavam rodando depois do "stop".
+Os contadores de passo mostravam só 66% dos passos no teste de 1 m. **Os 70/50/50% acima eram esse bug, não
+escorregamento.** O 1.1 (commit 65f324d) mantém a rampa quando o alvo não muda, traz a tabela de sinais medida e tem
+OTA. Gravado por USB a 115200; a 460800 dava ruído, e uma gravação interrompida deixou a placa em loop de reset até
+ser regravada. O cliente também faz a própria rampa (2.5 rad/s²) com um pequeno dither (0.2%).
+
+| comando (malha aberta, 0.1 m/s ou 0.3 rad/s) | esperado | medido |
+|---|---|---|
+| frente 10 s | 1.00 m | ~1.05 m |
+| lateral esquerda 10 s | 1.00 m | ~0.98 m |
+| giro 5.24 s | 90° | ~90° |
+
+A baixa velocidade, no piso do lab, o robô quase não escorrega em nenhum eixo, inclusive no strafe, ao contrário do
+simulador (strafe por IK puro ~50%). Próximo: strafe a 0.2/0.3 m/s e medir o yaw por metro.
+
+## Inferência dos alunos na Orange Pi (ONNX Runtime 1.23.2, CPU, small_gicp + câmera rodando)
+Export ONNX (opset 17) de `student6_{mlp,gru,tf,tf_h32,tfd}` e `student7_tf_gicp_v2`; saídas iguais ao PyTorch
+(máx 4e-6). 2000 passos a 50 Hz após aquecimento; batch 1; o tf recalcula a atenção sobre a janela inteira a cada passo.
+Scripts e resultados brutos em `sim/genesis/rl/bench_onboard/`. A CPU é big.LITTLE: núcleos 0–5 A55, 6–7 A76.
+
+| modelo | config | mediana ms | p99 ms | máx ms | passos > 20 ms |
+|---|---|---:|---:|---:|---:|
+| A mlp | 1 thread | 1.4 | 2.9 | 6.2 | 0 |
+| B gru (passo com estado) | 1 thread | 0.9 | 2.2 | 3.7 | 0 |
+| C tf h16 | 1 thread | 3.5 | 5.4 | 8.0 | 0 |
+| C tf h32 (`s7v2`) | 1 thread | 5.4 | 9.8 | 16.1 | 0 |
+| C tf h32 (`s7v2`) | 1 thread fixo num A76 | 2.2 | 3.8 | 6.1 | 0 |
+| C tf h32 (`s7v2`) | 4 threads (spin) | 4.5 | 21.4 | 29.7 | 28 / 2000 |
+| D tfd, passo com quadro novo (CNN) | 1 thread fixo num A76 | 11.8 | 14.1 | 15.7 | 0 |
+| D tfd, passo com quadro novo | 1 thread num A55 | 43.1 | 48.2 | 53.7 | 667 / 2000 |
+| D tfd, passo com quadro novo | 4 threads, sem spin | 13.8 | 21.8 | 24.6 | 34 / 2000 |
+
+Conclusões:
+1. **A, B e C cabem com folga** nos 20 ms junto com o small_gicp, em 1 thread (o tf h32 usa ~25% de um núcleo).
+2. **Usar 1 thread.** 4 threads com spin-wait disputam CPU com o ICP e a câmera e pioram a cauda (p99 21 ms no tf h32).
+3. **Fixar a política num núcleo A76** (`taskset -c 7`): tf h32 cai para 2.2 ms de mediana e 3.8 ms de p99.
+4. **D (profundidade) só cabe num A76**: a CNN custa ~10 ms por quadro no A76 e ~39 ms no A55. Com isso, ICP, câmera e
+   política D disputam os dois núcleos grandes, então D precisa de orçamento de CPU separado (ou CNN menor / NPU).
+5. O GRU com estado acumulado é o mais barato (0.9 ms), mas difere do treino (janela de 16 que recomeça do zero):
+   diverge até 0.23 na ação após 16 passos. Usar a janela de 16 (1.7 ms) ou avaliar o modo com estado no simulador.
