@@ -1227,7 +1227,8 @@ Conclusões:
 
 ### Referência do robô real (artigo LARS 2026, melhor execução, quadrado holonômico)
 * Quadrado de 1.2 m com direção constante, percurso 5.2 m, PID de direção na IMU antiga ativo nos trechos laterais, sem
-  correção de posição: **erro de retorno 0.30 m e Δθ 16.3°** pela estimativa do próprio robô. No vídeo, a rotação
+  correção de posição: **erro de retorno 0.30 m e Δθ 16.3°** pela estimativa do próprio robô. **Foi a melhor de ~10
+  execuções; as outras foram bem piores e muito variáveis**, então não serve como número de calibração. No vídeo, a rotação
   visual após um strafe de 1.2 m parece maior que isso (estimativa do usuário: até ~45° num quadrado). Fora desse
   melhor caso, ~30° por metro de strafe.
 * No simulador, o PID+`small_gicp` v1 fecha o quadrado de 0.6 m em 1–3 cm / ~2°, e o IK puro em 7 cm / ~3°. **O
@@ -1235,3 +1236,9 @@ Conclusões:
   `small_gicp`) é mais forte que o controle usado no artigo. Os dois pontos favorecem o PID na comparação, então
   vencer o PID no simulador é um resultado conservador. A calibração com o sistema de captura de movimento deve
   confirmar o escorregamento lateral e o desvio de direção reais.
+* Decisão (2026-12-04): nada de calibrar o simulador por esses números; esperar o robô montado e medir com o sistema
+  de captura de movimento. Hipótese de trabalho: a calibração atual é correta ou mais branda que o real.
+* **Atenção:** no simulador (PID v1) o PID reajustado por condição quase não ganha do melhor ganho fixo (`J 24.0` vs
+  `24.8`). Ou seja, o simulador ainda **não reproduz** o "PID precisa ser reajustado para cada piso" do robô real.
+  Mecanismos possivelmente ausentes: perda de passo do motor, latência e jitter do laço no ESP32, IMU antiga. O
+  argumento do artigo deve se apoiar em "a política vence até o PID reajustado por condição", não no desajuste do PID.
