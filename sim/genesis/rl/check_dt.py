@@ -75,7 +75,8 @@ def load_policy(path, env, odom=None):
         ac = ActorCritic(ck["n_in"], ck["n_act"]).to(env.dev)
         ac.load_state_dict(ck["model"])
         n_priv = ck["n_in"] - env.num_obs                    # v2 teachers predate pos_err (appended last)
-        act = lambda obs, priv: ac.dist(torch.cat([obs, priv[:, :n_priv]], -1)).mean  # noqa: E731
+        pad = lambda p: torch.nn.functional.pad(p, (0, max(0, n_priv - p.shape[1])))  # delay teacher, no-delay env  # noqa: E731
+        act = lambda obs, priv: ac.dist(torch.cat([obs, pad(priv)[:, :n_priv]], -1)).mean  # noqa: E731
 
     def reset():
         act.fresh = True
@@ -92,11 +93,12 @@ def main():
     ap.add_argument("--seconds", type=float, default=3.0)
     ap.add_argument("--com-x", type=float, default=None, help="fix the CoM x offset [m] (teleop uses 0.03)")
     ap.add_argument("--policy", default="", help="teacher checkpoint (deterministic mean action)")
+    ap.add_argument("--act-delay", type=float, default=0.0, help="loop latency [ms] (20 ms steps)")
     ap.add_argument("--odom", action="append", default=[], metavar="K=V",
                     help="override the student's odometry model, e.g. preset=gicp or lost_p=0.2 drift=0.02")
     a = ap.parse_args()
     # rolling friction fixed (randomized globally during training) so runs stay comparable
-    ecfg = EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3), pos_err_max=1e9,
+    ecfg = EnvCfg(dt=a.dt, roller_rolling_friction=(5e-3, 5e-3), pos_err_max=1e9, act_delay=(round(a.act_delay / 20),) * 2,
                   **({} if a.com_x is None else dict(com_shift_x=(a.com_x,) * 2, com_shift_y=(0.0, 0.0))))
     ck_meta = torch.load(a.policy, map_location="cpu") if a.policy else None
     if ck_meta and ck_meta.get("motion"):

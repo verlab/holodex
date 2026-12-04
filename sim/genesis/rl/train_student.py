@@ -310,6 +310,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save-every", type=int, default=50)
+    ap.add_argument("--act-delay", default="0,0", help="loop latency range [ms] 'lo,hi', sampled per episode (20 ms steps)")
     ap.add_argument("--resume", action="store_true", help="resume weights/iter/(opt) from <out>/last.pt")
     ap.add_argument("--n-mb", type=int, default=8, help="minibatches per epoch (raise for gru/tf: VRAM; tfd ~32)")
     ap.add_argument("--odom", action="store_true", help="add external odometry (with --arch mlp/gru/tf)")
@@ -330,6 +331,7 @@ def main():
     ap.add_argument("--pitch", type=float, nargs=2, default=(0.0, 0.0), help="tfd: camera tilt range, deg down")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
+    a.act_delay = tuple(round(float(x) / 20) for x in a.act_delay.split(","))
     if a.odom_preset:
         a.odom = a.odom_pose = True
     assert (a.arch == "tfd") == bool(a.motion) and not (a.odom and a.arch == "tfd"), "tfd needs --motion; --odom is mlp/gru/tf"
@@ -343,12 +345,12 @@ def main():
         motion, mck = load_motion(a.motion, "cpu")
         dcfg = DepthCfg(res=tuple(mck["res"]), pair_gap=mck["gap"], renderer=a.renderer,
                         pitch=tuple(math.radians(p) for p in a.pitch))
-        env = DepthEnv(a.n_envs, EnvCfg(dt=a.dt), dcfg, backend=a.backend, seed=a.seed)
+        env = DepthEnv(a.n_envs, EnvCfg(dt=a.dt, act_delay=a.act_delay), dcfg, backend=a.backend, seed=a.seed)
         assert env.every == mck["every"], "capture period differs from the motion encoder's data"
         motion = motion.to(env.dev)                     # stays in eval(): BatchNorm statistics frozen
         feat = DepthFeat(env, motion)
     else:
-        env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt), backend=a.backend, seed=a.seed)
+        env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, act_delay=a.act_delay), backend=a.backend, seed=a.seed)
         if a.odom_preset:
             okw = dict(ODOM_PRESETS[a.odom_preset])
             for arg, key in ((a.odom_delay, "delay"), (a.odom_noise, "noise"), (a.odom_hz, "hz"),
@@ -390,6 +392,7 @@ def main():
     def save(path, it):
         torch.save(dict(model=st.state_dict(), opt=opt.state_dict(), arch=a.arch, hist=H, n_obs=n_obs,
                         n_act=env.num_actions, iter=it, teacher=a.teacher, dt=a.dt, action_scale=env.cfg.action_scale,
+                        act_delay=a.act_delay,
                         odom=okw if a.odom else None,
                         motion=dict(model=motion.state_dict(), ckpt=a.motion, dcfg=dcfg.__dict__,
                                     res=mck["res"], s2d=mck.get("s2d", 0), prior=mck.get("prior", False),

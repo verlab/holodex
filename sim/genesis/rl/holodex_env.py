@@ -100,6 +100,9 @@ def wrap(a):
     return torch.remainder(a + math.pi, 2 * math.pi) - math.pi
 
 
+DELAY_MAX = 4                          # [control steps] largest act_delay; fixes the size of the in-flight priv block
+
+
 class HolodexEnv:
     num_obs = 3 + 3 + 3 + 3 + 4 + 4 + 1  # cmd, gyro, accel, gravity, wheel vel, last action, BNO086 yaw - heading ref
     num_privileged = 19                # see PRIV
@@ -153,8 +156,13 @@ class HolodexEnv:
         self.last_vel, self.acc_w, self.heading_ref, self.yaw_est = z(3), z(3), z(), z()
         self.yaw_prev = z()
         self.pos_ref = z(2)
-        self.act_buf = z(int(cfg.act_delay[1]) + 1, 4)            # past actions, newest first
+        assert cfg.act_delay[1] <= DELAY_MAX, f"act_delay up to {DELAY_MAX} steps"
+        self.act_buf = z(DELAY_MAX + 1, 4)                         # past actions, newest first
         self.act_k = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
+        # with latency the teacher also gets the actions still in flight (+ the delay), appended after PRIV so older
+        # teachers keep their slice; without latency the privileged vector is unchanged
+        self.n_delay = int(cfg.act_delay[1])
+        self.num_privileged = HolodexEnv.num_privileged + (4 * DELAY_MAX + 1 if self.n_delay else 0)
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
         self._post_build()
@@ -306,6 +314,10 @@ class HolodexEnv:
         rolling = torch.full((self.n, 1), self.rolling * 100, device=self.dev)   # x100: O(1) for the network
         priv = torch.cat([self.friction, self.payload_m, self.com_offset, self.torque0, heading_err[:, None], twist,
                           rolling, pos_err], -1)
+        if self.n_delay:
+            D = DELAY_MAX
+            fly = torch.arange(D, device=self.dev)[None] < self.act_k[:, None]       # issued but not yet applied
+            priv = torch.cat([priv, (self.act_buf[:, :D] * fly[..., None]).flatten(1), self.act_k[:, None] / D], -1)
         return obs, priv
 
     def _reward(self, priv):

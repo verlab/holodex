@@ -79,12 +79,14 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--action-scale", type=float, default=5.0, help="rad/s per unit of residual action (saved in ckpt)")
+    ap.add_argument("--act-delay", default="0,0", help="loop latency range [ms] 'lo,hi', sampled per episode (20 ms steps)")
     ap.add_argument("--reward", nargs="*", default=[], help="reward scale overrides, e.g. heading=1.0")
     a = ap.parse_args()
     gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.001, 0.01
 
     os.makedirs(a.out, exist_ok=True)
-    cfg = EnvCfg(dt=a.dt, action_scale=a.action_scale)
+    a.act_delay = tuple(round(float(x) / 20) for x in a.act_delay.split(","))
+    cfg = EnvCfg(dt=a.dt, action_scale=a.action_scale, act_delay=a.act_delay)
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
     print("reward scales", cfg.reward_scales, "action_scale", cfg.action_scale)
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)
@@ -102,7 +104,7 @@ def main():
     def save(path, it):
         torch.save(dict(model=ac.state_dict(), opt=opt.state_dict(), lr=lr, iter=it, total_steps=total,
                         n_in=n_in, n_act=env.num_actions, dt=a.dt,
-                        action_scale=a.action_scale), path)
+                        action_scale=a.action_scale, act_delay=a.act_delay), path)
 
     buf = {k: torch.zeros(T, N, *s, device=dev) for k, s in
            dict(x=(n_in,), act=(env.num_actions,), mu=(env.num_actions,), logp=(), val=(), rew=(), done=()).items()}
