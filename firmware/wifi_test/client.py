@@ -131,6 +131,44 @@ CORNER = ((1, -1, -1), (1, +1, -1), (1, +1, +1), (1, -1, +1))   # (cx, cy, cw) f
 FLIP_VY = False
 
 
+def twist_wheels(vx, vy, wz):
+    """Electrical wheel rad/s for a body twist (clamped)."""
+    return [float(x) for x in twist_cmd(vx, vy, wz).split()[1:]]
+
+
+# The firmware scales each wheel's acceleration by |new - old target| / max over wheels. Re-sending the
+# same target (to feed the watchdog) gives delta 0 -> acceleration floors at 100 step/s^2 (~30x slower),
+# so the wheels never reach speed and keep coasting after "stop" (measured 2026-12-04: 66% of the steps).
+# Workaround without reflashing: the client does the ramp itself (WHEEL_ACC, below the firmware's
+# 3000 step/s^2 = 2.95 rad/s^2) and dithers the cruise speed by +-0.2% so the delta is never zero.
+WHEEL_ACC = 2.5      # rad/s^2, client-side ramp
+DITHER = 0.002
+
+
+def profile_stream(link, w, seconds, rate):
+    """Trapezoid in wheel space whose integral equals w * seconds; ends at exactly zero."""
+    peak = max(abs(x) for x in w) or 1.0
+    tr = peak / WHEEL_ACC
+    hold = max(0.0, seconds - tr)
+    total = tr + hold + tr
+    period = 1.0 / rate
+    t0 = time.time(); nxt = t0; k = 0
+    while True:
+        t = time.time() - t0
+        if t >= total:
+            break
+        sc = min(1.0, t / tr, (total - t) / tr) if tr > 0 else 1.0
+        if sc >= 1.0:
+            sc = 1.0 + (DITHER if k % 2 else 0.0)
+        link.send("W " + " ".join(f"{x * sc:.4f}" for x in w))
+        if link.nacks:
+            raise RuntimeError("firmware refused motion (motors disabled? send 'enable' first)")
+        k += 1; nxt += period
+        time.sleep(max(0.0, nxt - time.time()))
+    link.send("W 0 0 0 0")
+    time.sleep(0.3)
+
+
 def twist_cmd(vx, vy, wz):
     vx = max(-MAX_V, min(MAX_V, vx)); vy = max(-MAX_V, min(MAX_V, vy)); wz = max(-MAX_W, min(MAX_W, wz))
     if FLIP_VY:
@@ -201,8 +239,7 @@ def cmd_simple(name):
 
 
 def cmd_vel(link, a):
-    stream(link, twist_cmd(a.vx, a.vy, a.wz), a.seconds, a.rate)
-    ramp_stop(link, a.rate)
+    profile_stream(link, twist_wheels(a.vx, a.vy, a.wz), a.seconds, a.rate)
     return 0
 
 
@@ -217,8 +254,8 @@ def cmd_square(link, a):
     s = a.speed
     for i, (vx, vy) in enumerate([(s, 0), (0, s), (-s, 0), (0, -s)]):
         print(f"leg {i}: vx={vx} vy={vy} for {t_leg:.2f} s")
-        stream(link, twist_cmd(vx, vy, 0.0), t_leg, a.rate)
-        ramp_stop(link, a.rate, a.pause)
+        profile_stream(link, twist_wheels(vx, vy, 0.0), t_leg, a.rate)
+        time.sleep(a.pause)
     return 0
 
 
