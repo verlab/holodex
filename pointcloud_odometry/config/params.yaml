@@ -36,7 +36,7 @@ icp_odometry_component:
     gate_lost_trans: 0.30         # m: tolerancia base durante dead-reckoning/LOST
     gate_lost_rot_deg: 25.0
     gate_slip_ratio: 0.5          # + fracao do deslocamento previsto (deslizamento Mecanum)
-    lost_variance: 1.0e3       # variancia publicada quando a medicao e invalida/TRACKING_LOST
+    lost_variance: 1000.0      # variancia publicada quando a medicao e invalida/TRACKING_LOST
     keyframe_delta_trans: 0.15
     keyframe_delta_rot_deg: 5.0
     num_threads: 4
