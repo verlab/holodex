@@ -1268,3 +1268,28 @@ Conclusões:
 3. Com odometria boa e sem atraso, o problema é fácil para controle clássico. A vantagem do aprendizado, se existir,
    tem de aparecer onde o PID sofre: atraso no laço, faixa de piso larga, perda do `small_gicp`. O teste
    `runs/pid_lat/` (atraso 0/40/80 ms × piso 0.2–3.0) e o professor v5 com atraso respondem isso.
+
+### PID v2 com atraso no laço e faixa de piso larga (2026-12-04 ~02:15, `runs/pid_lat/d{0,40,80}/summary.txt`)
+CoM 0, piso `friction_surface` 0.2 / 0.4 / 0.8 / 1.6 / 3.0 (treino das políticas: 0.3–1.2), atraso fixo de 0 / 40 / 80 ms
+(`act_delay` 0 / 2 / 4 passos), mesmos 256 conjuntos de ganhos, `preset=gicp_v2`, `fell=0` em tudo.
+
+| atraso | PID retuned (média / pior) | PID ajustado no nominal 0.8 (média / pior) | PID ganho único robusto (média / pior) | IK puro |
+|---|---:|---:|---:|---:|
+| 0 ms | 6.4 / 8.1 | 9.3 / 22.5 | 7.9 / 10.4 | 82.7 |
+| 40 ms | 6.7 / 8.8 | 15.0 / 48.2 | 8.5 / 10.7 | 82.7 |
+| 80 ms | 7.0 / 8.7 | 15.2 / 48.0 | 8.9 / 12.1 | 82.7 |
+
+Observações:
+1. **O desajuste entre pisos aparece, mas só no piso 3.0** (fora da faixa de treino) e **não como oscilação**: o PID
+   ajustado em 0.2–1.6 perde o strafe no piso 3.0 (erro de posição `strafe/diagonal` 50–60 cm sem atraso,
+   **~125 cm com 40–80 ms**), com direção e wobble normais (`0.06–0.07 rad/s`). O ganho ajustado no piso 3.0
+   (set 217, `kv_p` baixo 0.46) funciona lá (J 8.1–8.8), mas é o pior nos pisos lisos (J 10.6–12.9).
+2. **Atraso aumenta o wobble só no piso liso**: piso 0.2 com 80 ms, wobble no strafe `0.21–0.24 rad/s` (0 ms: `0.09–0.11`)
+   e direção do ganho robusto até 0.20 rad no `strafe_l`. Não há instabilidade nem queda; os "~4 ciclos de oscilação" do
+   concreto real não são reproduzidos.
+3. **Existe um ganho único razoável** em todas as condições (média 7.9–8.9, pior 10.4–12.1), então "o PID precisa ser
+   reajustado" no simulador vale só no sentido fraco: o ganho ajustado num piso falha em outro, mas um ajuste robusto
+   (que exige conhecer a faixa de pisos) evita isso a ~30% de custo.
+4. Próximo: mesmas condições com as políticas (professor v5 com atraso, `s8_tf`/`s8_gru`, professor v4, `s7v2`) a 80 e
+   0 ms, enfileirado após o T5 (`run_pidlat_pol.sh` → `summary_pol.txt`, `PIDLATPOLDONE`). O piso 0.2 e o 3.0 estão
+   fora da faixa de treino, então isso testa também a generalização das políticas.
