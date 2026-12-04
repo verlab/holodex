@@ -1293,3 +1293,13 @@ Observações:
 4. Próximo: mesmas condições com as políticas (professor v5 com atraso, `s8_tf`/`s8_gru`, professor v4, `s7v2`) a 80 e
    0 ms, enfileirado após o T5 (`run_pidlat_pol.sh` → `summary_pol.txt`, `PIDLATPOLDONE`). O piso 0.2 e o 3.0 estão
    fora da faixa de treino, então isso testa também a generalização das políticas.
+
+### Professor v5 com atraso 0–80 ms (`runs/teacher5_delay`, 601 iterações, 02:15–03:49)
+Receita do v4 (`--action-scale 10 --reward heading=1.0`) + `--act-delay 0,80`; o privilegiado recebe as ações em voo.
+Treino sem quedas, mas **instável no fim**: `action_std` sobe de 0.50 (it 300) até o teto 1.0 (it 600), `ep_rew` cai de
+55.7 (it 300) para 52.7 e o erro de direção de fim de episódio sobe de 0.0066 para 0.012. O v4 também teve `std`
+subindo (0.29 → 0.43), mas bem menos. Hipótese: com atraso, o ruído de exploração custa mais e o PPO não consegue
+reduzi-lo; o `ep_rew` estocástico fica pior mesmo que a média determinística esteja boa.
+Os alunos `s8_tf`/`s8_gru` estão destilando o `model_00600` (como planejado). Enfileirada a comparação determinística
+dos checkpoints 300 / 450 / 600 a 0 e 80 ms (`runs/eval_teacher5_ckpt.txt`); se o 300 for claramente melhor, refazer os
+alunos a partir dele e, no próximo professor, limitar o `std` máximo (p. ex. 0.6) ou baixar o coeficiente de entropia.
