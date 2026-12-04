@@ -1358,3 +1358,31 @@ Conclusões:
    mecanismo que desajusta o PID real (backlash/folga e quebra do acoplamento roda-eixo, saturação/perda de passo do
    motor, odometria real pior que o modelo `gicp_v2`), ou o PID real estava mal ajustado/sem laço de posição. Isso
    precisa ser medido no robô antes de mais treino.
+
+## Orange Pi + Astra Pro: `small_gicp` v2 no hardware real (2026-12-04 tarde, lab)
+Robô desmontado; só a Orange Pi (8 núcleos aarch64, 5.7 GB) com a Astra Pro, pipeline
+`astra_pro_bringup` + `robot_state_publisher` + `pointcloud_odometry` (Release), sem IMU e sem odometria de rodas
+(chute inicial = nenhum). Logs na placa em `~/bench_gicp/`.
+
+Correções feitas no caminho:
+* `lost_variance: 1.0e3` era lido como string pelo parser YAML do ROS (YAML 1.1 exige sinal no expoente) e o nó do
+  ICP nem subia (commit 1d5bb28).
+* O driver da Astra publica `camera_link -> optical` como TF dinâmico a 10 Hz; o ICP pedia a extrínseca no stamp da
+  nuvem, extrapolava para o futuro e descartava a nuvem. Agora usa o último TF e guarda em cache (commit ce22718):
+  vazão 22.8 → **29.9 nuvens/s** (taxa cheia da câmera).
+
+| teste | resultado |
+|---|---|
+| parado, cena 2–6 m, ~1.550 pontos (antes da correção de TF) | ICP mediana 13.9 ms, p95 38.6; deriva 60 s: 2/4 cm, 0.7° |
+| parado, após correção de TF, 220 s | ICP ~4–5 ms; deriva 2 cm, 0.3° |
+| CPU (parado) | ICP 57% de um núcleo; driver da câmera 115%; sistema 22% dos 8 núcleos; ~60 °C |
+| movimento à mão, 3D (antes da correção) | voltou ao ponto inicial (±1 cm) mas a pose terminou a **0.5 m / 33°**; 7 perdas de rastreio |
+| movimento no plano XY (após correção), ~20 s, frente/lado/giro até ±40° e volta | erro no retorno **2 cm / 6.5°**; ICP mediana 7 ms, máx 21; 4 saltos descartados, 1 perda breve |
+
+Observações:
+1. O custo computacional cabe com folga: ~0.6 núcleo para o ICP a 30 Hz, sobra ~6 núcleos para a política.
+2. A translação fecha bem (2 cm), mas **o yaw acumula 6.5° em ~20 s de movimento rápido** (giros de ~40–50°/s,
+   saltos de 0.3–0.4 m em um frame descartados pelo filtro cinemático). O grosso do erro aparece num giro com inliers
+   caindo para 54%. Sem IMU e sem rodas o ICP não tem chute inicial; no robô o chute do giroscópio deve ajudar
+   exatamente nessas rotações. Repetir com IMU antes de concluir.
+3. Para o modelo de odometria do simulador (`gicp_v2`): o erro de yaw por rotação rápida é o termo a conferir.
