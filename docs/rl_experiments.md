@@ -1224,3 +1224,14 @@ Conclusões:
   `small_gicp` (`kv_p`). As políticas são as mesmas de `runs/pid/`.
 * A pergunta de calibração passa a ser central: **o robô real escorrega ~50% no strafe com IK puro?** Medir com o
   sistema de captura de movimento.
+
+### Referência do robô real (artigo LARS 2026, melhor execução, quadrado holonômico)
+* Quadrado de 1.2 m com direção constante, percurso 5.2 m, PID de direção na IMU antiga ativo nos trechos laterais, sem
+  correção de posição: **erro de retorno 0.30 m e Δθ 16.3°** pela estimativa do próprio robô. No vídeo, a rotação
+  visual após um strafe de 1.2 m parece maior que isso (estimativa do usuário: até ~45° num quadrado). Fora desse
+  melhor caso, ~30° por metro de strafe.
+* No simulador, o PID+`small_gicp` v1 fecha o quadrado de 0.6 m em 1–3 cm / ~2°, e o IK puro em 7 cm / ~3°. **O
+  simulador é bem mais brando que o robô real em direção**, e o baseline PID simulado (com laço de posição no
+  `small_gicp`) é mais forte que o controle usado no artigo. Os dois pontos favorecem o PID na comparação, então
+  vencer o PID no simulador é um resultado conservador. A calibração com o sistema de captura de movimento deve
+  confirmar o escorregamento lateral e o desvio de direção reais.
