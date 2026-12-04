@@ -1386,3 +1386,15 @@ Observações:
    caindo para 54%. Sem IMU e sem rodas o ICP não tem chute inicial; no robô o chute do giroscópio deve ajudar
    exatamente nessas rotações. Repetir com IMU antes de concluir.
 3. Para o modelo de odometria do simulador (`gicp_v2`): o erro de yaw por rotação rápida é o termo a conferir.
+
+### Quadrado à mão (~40 cm, giro de 90° num dos lados, volta ao início; 14:33, bag `~/bench_gicp/square_bag2` na Orange Pi)
+* Retorno: **2 cm / 0.6°** (antes `(0.09, 0.23, −5.9°)`, depois `(0.08, 0.21, −6.5°)`). Lados medidos ~0.35 m e ~0.45 m
+  (feito no olho, ~40 cm): translação plausível.
+* **Giro subestimado**: o operador girou com certeza ~90°, o ICP ao vivo marcou no máximo ~57° (−6° → +51°), com 2
+  `TRACKING_LOST` e 2 saltos descartados (13–16 cm) durante o giro. O retorno fecha porque o ICP registra contra o
+  submapa e se realinha ao rever a cena inicial; num trajeto que não volta, o erro ficaria.
+* Replay offline do bag (pose zerada no início do trecho, sem IMU/rodas), pico de yaw: base 72–73°, `voxel 0.10` 76°,
+  `keyframe_delta_rot 3°` 73°, `max_corr_dist 0.5` 77°, sem restrição planar 75°. **Nenhum parâmetro recupera os 90°**
+  e o replay difere do ao vivo (submapa inicial diferente). Próximo: giro no lugar de 90° contra referência, devagar,
+  segurando 5 s; e repetir com IMU no robô (chute de yaw).
+* Rodas novas do robô antigo: **diâmetro 12 cm** (r = 0.06 m; firmware legado dizia 0.05; simulador usa R = 0.0625).
