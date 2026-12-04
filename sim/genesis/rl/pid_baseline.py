@@ -34,8 +34,10 @@ SCEN = dict(forward=(0.3, 0.0, 0.0), strafe_l=(0.0, 0.3, 0.0), strafe_r=(0.0, -0
             square=[(2.0, (0.0, 0.3, 0.0)), (2.0, (0.3, 0.0, 0.0)), (2.0, (0.0, -0.3, 0.0)), (2.0, (-0.3, 0.0, 0.0))])
 # gain search ranges (log-uniform where marked); set 0 = all zero = IK only
 RANGES = dict(kp_h=(0.3, 10.0, True), ki_h=(0.0, 5.0, False), kd_h=(0.0, 0.5, False),
-              kp_p=(0.0, 4.0, False), ki_p=(0.0, 1.5, False))
-V_MAX, W_MAX = 0.2, 1.0           # correction authority [m/s, rad/s]
+              kp_p=(0.0, 4.0, False), ki_p=(0.0, 1.5, False), kv_p=(0.0, 1.5, False))
+# correction authority [m/s, rad/s]. v1 used 0.2 / 1.0: with ~50% lateral roller slip under plain IK that capped the
+# strafe command at 0.5 m/s (~0.24 achieved), an unfair limit next to the policies' 10 rad/s residual. Now ~policy-sized.
+V_MAX, W_MAX = 0.6, 2.0
 
 
 def sample_gains(g, dev):
@@ -62,6 +64,7 @@ class PID:
         self.ih = torch.zeros(n, device=dev)
         self.ep = torch.zeros(n, 2, device=dev)
         self.ip = torch.zeros(n, 2, device=dev)
+        self.tw = torch.zeros(n, 2, device=dev)
         self.nodone = torch.zeros(n, dtype=torch.bool, device=dev)
 
     def __call__(self, obs, priv):
@@ -75,8 +78,10 @@ class PID:
         self.ih = (self.ih + eh * dt).clamp(-0.5, 0.5)
         self.ep = torch.where(valid[:, None], f[:, 25:27], self.ep)
         self.ip = torch.where(valid[:, None], (self.ip + self.ep * dt).clamp(-0.3, 0.3), self.ip)
+        # velocity loop on the gicp twist (held while invalid): makes up for steady roller slip the position loop lags on
+        self.tw = torch.where(valid[:, None], f[:, 21:23], self.tw)
         wz = -(k[:, 0] * eh + k[:, 1] * self.ih + k[:, 2] * (gz - cmd[:, 2]))
-        v = -(k[:, 3, None] * self.ep + k[:, 4, None] * self.ip)
+        v = -(k[:, 3, None] * self.ep + k[:, 4, None] * self.ip) + k[:, 5, None] * (cmd[:, :2] - self.tw)
         corr = torch.cat([v.clamp(-V_MAX, V_MAX), wz.clamp(-W_MAX, W_MAX)[:, None]], -1)
         return (corr @ env.IK.T) / env.cfg.action_scale
 
@@ -156,7 +161,7 @@ def analyze(folder):
     robust = J.max(0).values.argmin()                       # best worst-case single gain set
     nom = conds.index(min(conds, key=lambda c: (abs(c[0] - 0.8), abs(c[1]))))
     print(f"J = mean over 9 scenarios of |e|[cm] + 100|head|[rad] + 10 wobble[rad/s]; {G} gain sets; set 0 = IK only")
-    print("gains (kp_h ki_h kd_h kp_p ki_p):")
+    print("gains (" + ' '.join(RANGES) + "):")
     for i, c in enumerate(conds):
         print(f"  best on {name(c):24s} set {best[i]:3d}  {' '.join(f'{x:5.2f}' for x in gains[best[i]].tolist())}")
     print(f"  robust (min worst case)          set {robust:3d}  {' '.join(f'{x:5.2f}' for x in gains[robust].tolist())}")
