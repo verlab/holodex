@@ -1479,3 +1479,31 @@ Conclusões:
 * Consequência para o simulador: a calibração atual (strafe por IK puro ~50% de escorregamento) veio do comportamento
   com rodas impressas. Com as rodas comerciais, a 0.1 m/s e no piso bom, o escorregamento real é ~2%. Antes de
   recalibrar, medir strafe a 0.2–0.3 m/s e em outro piso com acoplador firme.
+
+### Reavaliação do projeto após os testes com rodas comerciais (2026-12-04, fim do dia)
+Situação: 3 acopladores quebrados, os novos exigem ajustes que não dá para fazer no lab; sem mais testes hoje.
+
+Observação do operador: com as rodas antigas, neste piso e neste teste, esperava-se o erro de strafe do simulador; com
+as comerciais o robô andou quase reto. Se isso se confirmar, a compensação de escorregamento deixa de ser o problema
+central e um PID simples pode bastar para o controle de baixo nível.
+
+Ressalvas e o que ainda sustenta o trabalho:
+1. **O PID do simulador confia numa odometria melhor que a real.** No `gicp_v2` (o que o `pid_baseline.py` usa), o erro
+   de yaw por rotação é `drift_yaw_rad=0.010` (1% por rad). No teste do quadrado de hoje, o small_gicp real reportou um
+   giro de 90° como 57° ao vivo e 72–77° em replay: **15–37% de erro de escala**, 15–35x pior que o modelo. E o
+   heading do PID é `BNO + offset ao gicp` (offset atualizado enquanto o gicp é válido), então esse erro entra direto
+   no controle. Também não estão modelados: distância mínima da câmera (`min_range 0.4 m`; o robô chega perto de
+   objetos para pegá-los), objetos móveis (viés contínuo, não só saltos de relocalização) e a ausência de IMU.
+2. **"Um PID serve para todos os casos" é suspeito por isso mesmo.** Com posição e heading quase ideais, a integral
+   absorve qualquer escorregamento, e um único conjunto de ganhos generaliza. A vantagem do PID depende da qualidade da
+   odometria; a hipótese do projeto passa a ser **política que desconfia da odometria** (estima e rejeita falhas do
+   gicp usando o histórico de comandos e o modelo dinâmico aprendido) e não só compensação de escorregamento.
+3. **As rodas novas foram medidas num só piso, a 0.1 m/s, num só teste por eixo.** Falta strafe a 0.2–0.3 m/s, outro
+   piso, mudança de CoM/bateria, e a carga do braço.
+
+Próximos passos sem robô:
+* Preset de odometria `gicp_real` com falhas medidas: escala de yaw em rotação (0.65–0.85), perda/viés com obstáculo
+  abaixo de 0.4 m, viés por objeto móvel; e cenário sem IMU. Rodar PID e alunos A/B/C nesse preset.
+* Recalibração das rodas no simulador como **segunda** condição (escorregamento baixo), mantendo a antiga como caso
+  difícil, para medir quanto a vantagem da política depende do escorregamento vs. da odometria.
+Com robô: validar o PID real (mesmo ganho em pisos/CoM diferentes) com IMU conectada, que é o teste que decide.
