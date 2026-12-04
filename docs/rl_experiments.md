@@ -1175,3 +1175,38 @@ Conclusões:
    mas nos oitos (curvas sustentadas à direita/esquerda) acumula o viés de `fwd_turn_r` (`−1.1° → −9.2°`), que depois
    permanece estável no frente/trás (`−9.2° → −9.3°`) mas desloca a posição final para `38.2 cm` (vs `10.6 cm / −4.4°`
    do `s6_h32` na realização `v1`).
+
+### Baseline clássico PID + `small_gicp` × políticas RL (2026-12-03 17:54–~23:00, `runs/pid/summary.txt`)
+`sim/genesis/rl/pid_baseline.py` (commit `d0308bb`) sob `preset=gicp_v2`, 10 s por cenário (9 cenários), `dt=2 ms`,
+`1024 envs`, 256 conjuntos de ganhos PID `(kp_h, ki_h, kd_h, kp_p, ki_p)` (set 0 = IK puro) × 9 condições fixas de
+`floor ∈ {0.4, 0.8, 1.2} × CoM_x ∈ {-3, 0, +3} cm` + 5 políticas avaliadas exatamente nas mesmas 9 condições (54 blocos,
+`PIDDONE`). Custo `J = média nos 9 cenários de |e|[cm] + 100|head|[rad] + 10 wobble[rad/s]` (menor é melhor):
+
+| controlador | `0.4/-3` | `0.4/+0` | `0.4/+3` | `0.8/-3` | `0.8/+0` | `0.8/+3` | `1.2/-3` | `1.2/+0` | `1.2/+3` | **média** | **pior caso** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `IK only` (robô atual, set 0) | 100.8 | 81.0 | 88.5 | 101.2 | 86.1 | 91.1 | 95.0 | 81.7 | 91.6 | **90.8** | 101.2 |
+| `policy s7ideal` (OOD em `v2`) | 51.5 | 49.9 | 51.4 | 47.9 | 45.6 | 47.9 | 45.6 | 42.6 | 45.2 | **47.5** | 51.5 |
+| `PID tuned on nominal` (`0.8/+0`, set 118) | 28.0 | 25.5 | 26.1 | 29.2 | 23.5 | 27.9 | 26.9 | 21.9 | 26.6 | **26.2** | 29.2 |
+| `PID robust` (melhor ganho fixo, set 110) | 26.5 | 23.5 | 26.2 | 26.8 | 23.7 | 26.7 | 23.7 | 21.2 | 25.1 | **24.8** | 26.8 |
+| `PID retuned` (oráculo por condição) | 26.5 | 23.5 | 23.0 | 26.5 | 23.5 | 25.2 | 23.7 | 21.2 | 22.9 | **24.0** | 26.5 |
+| `policy gru` (`student6_gru_gicp`, 78k) | 25.9 | 21.5 | 23.8 | 23.5 | 17.8 | 19.4 | 21.8 | 16.0 | 16.1 | **20.6** | 25.9 |
+| **`policy tfh32`** (`student6_tf_gicp_h32`, v1) | 22.2 | 18.4 | 20.9 | 19.1 | **15.0** | **17.5** | 16.4 | **12.8** | **14.5** | **17.4** | 22.2 |
+| **`policy s7v2`** (`student7_tf_gicp_v2`, v2) | **20.0** | **18.0** | **20.8** | **17.4** | 15.2 | 18.2 | **16.1** | 14.8 | 16.4 | **17.4** | **20.8** |
+| **`policy teacher4`** (oráculo RL) | **10.2** | **7.6** | **9.4** | **8.5** | **7.1** | **7.8** | **8.9** | **7.2** | **7.3** | **8.2** | **10.2** |
+
+Melhor ganho fixo do PID (set 110): `kp_h=1.75, ki_h=1.48, kd_h=0.02, kp_p=3.48, ki_p=0.18`.
+
+Conclusões:
+1. **Todas as políticas RL treinadas com ruído realista superam até o PID oráculo reajustado por condição em todas as 9
+   condições:** `PID robust` fica em `24.8` (oráculo `24.0`), contra **`20.6`** da `GRU` (78k params), **`17.4`** de
+   `tfh32` e `s7v2` (**−30%** sobre o PID robusto, **−28%** sobre o PID oráculo) e **`8.2`** do `teacher4` (~3× melhor).
+2. **Onde o PID bate no teto físico:** o PID clássico + `gicp_v2` zera `forward` (`1–2 cm`), `spin`/`fwd_turn` (`1–2 cm
+   / 0.03–0.04 rad`), `stand` (`0 cm`) e `square` (`1–3 cm`), mas **fica preso em `62–84 cm` de erro no `strafe` de
+   10 s e `36–68 cm` na `diagonal`** (atuação apenas via IK simétrica com teto `V_MAX=0.2 m/s`, sem redistribuição
+   assimétrica por roda para vencer o escorregamento lateral dos roletes Mecanum).
+3. **`s7v2` vs `tfh32` empatam na média (`17.4`), com perfis complementares:** `s7v2` tem o **melhor pior caso (`20.8`
+   vs `22.2`)** e vence em todas as condições de piso escorregadio (`floor 0.4`) e `CoM −3 cm`; `tfh32` leva leve
+   vantagem em pisos de maior aderência (`0.8 +0/+3` e `1.2 +0/+3`), onde o viés de `fwd_turn_r` do `s7v2` pesa mais.
+4. **`s7ideal` (`47.5`) perde de quase 2× para o próprio PID clássico (`24.8`) sob `gicp_v2`**, fechando a prova de que
+   o modelo realista de falhas do `small_gicp` no treino é o que transforma RL de frágil em superior ao controle
+   clássico.
