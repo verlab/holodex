@@ -117,6 +117,32 @@ class Link:
         self.f.close()
 
 
+# Inverse kinematics done here and sent as raw W (electrical rad/s per motor), because the firmware's V
+# signs (legacy tables + NVS motor_sign/invert) are wrong for the current wiring and the ESP32 cannot be
+# reflashed on the robot. Measured 2026-12-04 (one motor at a time, W +1): M0=FL, M1=RL, M2=FR, M3=RR;
+# electrical "+" turns the left wheels backward and the right wheels forward.
+# Standard mecanum (x forward, y left, wz CCW), wheel speed in the rolling-forward sense:
+#   FL = vx - vy - L wz, RL = vx + vy - L wz, FR = vx + vy + L wz, RR = vx - vy + L wz, L = lx + ly.
+# If +vy strafes RIGHT on the floor, the rollers are the other handedness: run with --flip-vy.
+R_WHEEL, LX, LY = 0.06, 0.19, 0.195
+MAX_V, MAX_W, MAX_WHEEL = 0.35, 1.5, 11.0          # m/s, rad/s, wheel rad/s (12000 step/s = 11.8)
+FWD = (-1, -1, +1, +1)                              # electrical sign of "wheel forward" per motor M0..M3
+CORNER = ((1, -1, -1), (1, +1, -1), (1, +1, +1), (1, -1, +1))   # (cx, cy, cw) for M0..M3 = FL, RL, FR, RR
+FLIP_VY = False
+
+
+def twist_cmd(vx, vy, wz):
+    vx = max(-MAX_V, min(MAX_V, vx)); vy = max(-MAX_V, min(MAX_V, vy)); wz = max(-MAX_W, min(MAX_W, wz))
+    if FLIP_VY:
+        vy = -vy
+    L = LX + LY
+    w = [FWD[i] * (c[0] * vx + c[1] * vy + c[2] * L * wz) / R_WHEEL for i, c in enumerate(CORNER)]
+    m = max(abs(x) for x in w)
+    if m > MAX_WHEEL:
+        w = [x * MAX_WHEEL / m for x in w]
+    return "W " + " ".join(f"{x:.4f}" for x in w)
+
+
 def stream(link, cmd, seconds, rate):
     """Resend a motion command at `rate` Hz for `seconds` (keeps the watchdog fed)."""
     period = 1.0 / rate
@@ -175,7 +201,7 @@ def cmd_simple(name):
 
 
 def cmd_vel(link, a):
-    stream(link, f"V {a.vx} {a.vy} {a.wz}", a.seconds, a.rate)
+    stream(link, twist_cmd(a.vx, a.vy, a.wz), a.seconds, a.rate)
     ramp_stop(link, a.rate)
     return 0
 
@@ -191,7 +217,7 @@ def cmd_square(link, a):
     s = a.speed
     for i, (vx, vy) in enumerate([(s, 0), (0, s), (-s, 0), (0, -s)]):
         print(f"leg {i}: vx={vx} vy={vy} for {t_leg:.2f} s")
-        stream(link, f"V {vx} {vy} 0", t_leg, a.rate)
+        stream(link, twist_cmd(vx, vy, 0.0), t_leg, a.rate)
         ramp_stop(link, a.rate, a.pause)
     return 0
 
@@ -203,6 +229,7 @@ def main():
     p.add_argument("--csv", default=None, help="CSV log path (default wifi_test_<time>.csv)")
     p.add_argument("--timeout", type=float, default=0.5, help="reply timeout [s]")
     p.add_argument("--rate", type=float, default=25.0, help="motion resend rate [Hz] (20-50)")
+    p.add_argument("--flip-vy", action="store_true", help="mirror strafe (if +vy moves right on the floor)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sp = sub.add_parser("ping")
@@ -231,6 +258,8 @@ def main():
     sp.set_defaults(fn=cmd_square)
 
     a = p.parse_args()
+    global FLIP_VY
+    FLIP_VY = a.flip_vy
     if not 20.0 <= a.rate <= 50.0:
         p.error("--rate must be within 20-50 Hz")
     csv_path = a.csv or time.strftime("wifi_test_%Y%m%d_%H%M%S.csv")

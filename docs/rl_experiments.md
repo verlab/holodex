@@ -1398,3 +1398,28 @@ Observações:
   e o replay difere do ao vivo (submapa inicial diferente). Próximo: giro no lugar de 90° contra referência, devagar,
   segurando 5 s; e repetir com IMU no robô (chute de yaw).
 * Rodas novas do robô antigo: **diâmetro 12 cm** (r = 0.06 m; firmware legado dizia 0.05; simulador usa R = 0.0625).
+
+## Robô antigo, firmware de teste por Wi-Fi (2026-12-04 tarde, lab; `firmware/wifi_test/`)
+Robô antigo com rodas novas (Ø 12 cm), drivers soltos mas ligados, sem IMU, sem encoders. A ESP32 roda o
+`wifi_test` (UDP, porta 4210, AP `HoloDex`). O cliente roda no celular (Termux), que entra na rede do robô.
+* **Latência do link** (celular ↔ ESP32, 100 pings, 0 perdas): ida e volta mín 5.4 ms, mediana 39 ms, média 44 ms,
+  p95 97 ms, máx 171 ms. A ida fica em ~20 ms (mediana) a ~50 ms (p95), dentro da faixa 0–80 ms do treino com atraso.
+  Parte do jitter deve ser a economia de energia do Wi-Fi do celular.
+* **Mapa dos motores** (W +1 rad/s, um por vez, robô suspenso): M0 = FL, M1 = RL, M2 = FR, M3 = RR. "+" elétrico gira as
+  rodas esquerdas para trás e as direitas para frente. Os sinais do firmware legado (tabelas + `motor_sign`/`invert` na
+  NVS) fariam o robô girar no lugar quando mandado para frente, então a cinemática inversa passou para o `client.py`,
+  que manda `W` por motor. Frente, giro e lateral conferidos com o robô suspenso.
+* **No chão, malha aberta** (aceleração salva 3000 passos/s²):
+
+| comando | esperado | medido | razão |
+|---|---|---|---|
+| frente 0.1 m/s × 10 s | 1.0 m | 0.70 m | 70% |
+| lateral esquerda 0.1 m/s × 10 s | 1.0 m | 0.50 m | 50%, yaw quase sem erro |
+| giro 0.3 rad/s × 5.24 s | 90° | ~45° | 50% |
+| giro 0.5 rad/s × 2 s | ~57° | ~15° | ~26% |
+
+* **Ressalva grave:** a roda FL está com o acoplamento roda-eixo frouxo (patina no eixo, "gira por sugestão"). Os números
+  acima incluem essa perda e não servem de calibração até consertar.
+* Mesmo assim: o strafe a 50% bate com o escorregamento do strafe por IK puro no simulador (~50%: comando 0.3 →
+  ~0.14 m/s). E a lateral lenta quase não girou, o que sugere que o desvio de yaw no strafe depende da velocidade
+  (ou da carga/aceleração), não só do piso.
