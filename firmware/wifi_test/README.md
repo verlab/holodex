@@ -2,7 +2,7 @@
 
 Test firmware for the old mecanum HoloDex (ESP32 DevKit v1, 4 STEP/DIR/ENA stepper drivers,
 no encoders, no IMU). The robot is driven over Wi-Fi from a laptop or PC through a plain-text UDP
-protocol. There is no Zenoh, web UI, OTA or IMU code. Pin mapping, stepper setup, kinematic sign
+protocol. There is no Zenoh, web UI or IMU code; OTA (ArduinoOTA) since 1.1, lab-network join since 1.2. Pin mapping, stepper setup, kinematic sign
 patterns and config values come from the legacy firmware (`legacy/main:firmware/src`).
 
 ## Hardware mapping (from legacy)
@@ -27,7 +27,8 @@ patterns and config values come from the legacy firmware (`legacy/main:firmware/
   the legacy NVS key `r_m` (0.05 m, old wheels) is deliberately ignored.
 - Everything else is read **read-only** from NVS namespace `holodex` (same keys as legacy
   `RobotConfig::load`): `sta_ssid`, `sta_pass`, `lx_m`, `ly_m`, `spr`, `max_vx`, `max_vy`, `max_w`,
-  `max_hz`, `max_acc`, `inv_vx`, `inv_vy`, `inv_w`, `ms0..ms3`. Nothing is ever written.
+  `max_hz`, `max_acc`. Since 1.1 the legacy `inv_*` / `ms*` keys are ignored (the sign tables below are
+  the measured wiring). Since 1.2 the only writes are `sta_ssid`, `sta_pass`, `sta_user` (`WIFI` command).
   The board read on 2026-12-04 holds `max_acc=3000`, `inv_w=1`, `ms=-1,-1,1,1` and no STA credentials.
 - `-DSTA_SSID=\"...\" -DSTA_PASS=\"...\"` in `platformio.ini` overrides the NVS credentials.
 - `-DUDP_PORT` (default 4210), `-DCMD_TIMEOUT_MS` (watchdog, default 500).
@@ -36,7 +37,19 @@ patterns and config values come from the legacy firmware (`legacy/main:firmware/
 
 If STA credentials exist, the ESP32 joins that network (15 s timeout). Otherwise, or if joining
 fails, it starts SoftAP `HoloDex` / `holodex123` at 192.168.4.1. Mode and IP are printed on serial
-at boot and every 10 s. There is no STA retry into AP after boot; reboot to re-evaluate.
+at boot and every 10 s, and returned by `WIFI SHOW` and `STATUS` (`ip=`).
+
+Joining the lab network (1.2), from a machine on the SoftAP:
+
+    python3 client.py wifi set "<ssid>" "<password>"            # WPA2-PSK ("-" = open network)
+    python3 client.py wifi set "<ssid>" "<password>" --user <login>   # WPA2-Enterprise (PEAP, no CA check)
+    python3 client.py reboot                                    # joins on boot; falls back to SoftAP if it fails
+    python3 client.py --host holodex-esp.local wifi show        # then find it by mDNS (or the router's DHCP list)
+    python3 client.py --host <ip> wifi clear && python3 client.py --host <ip> reboot   # back to SoftAP
+
+If the STA link is lost for 30 s at runtime, the SoftAP is raised as well (AP+STA, 192.168.4.1) while STA
+keeps reconnecting, so the robot never becomes unreachable. mDNS / OTA hostname: `holodex-esp`
+(`holodex.local` is the Orange Pi).
 
 ## Protocol (UDP text, port 4210)
 
@@ -53,7 +66,11 @@ match replies and compute RTT). `<t>` is the ESP time in microseconds (`esp_time
 | `V vx vy wz` | `ACK V <t> hz0 hz1 hz2 hz3 [clamped]` or `NACK V <t> disabled` |
 | `W w0 w1 w2 w3` | `ACK W <t> hz0 hz1 hz2 hz3 [clamped]` or `NACK W <t> disabled` |
 | `STOP` | `ACK STOP <t>` (immediate stop, no ramp; drivers stay enabled) |
-| `STATUS` | `STATUS <t> en= up_ms= age_ms= cmd_hz=a,b,c,d act_hz=a,b,c,d pos=a,b,c,d net= rssi= wd_ms= wd_trips= link_stops= stop=` |
+| `STATUS` | `STATUS <t> en= up_ms= age_ms= cmd_hz=a,b,c,d act_hz=a,b,c,d pos=a,b,c,d net= ip= rssi= wd_ms= wd_trips= link_stops= stop=` |
+| `WIFI SHOW` | `WIFI <t> mode= ip= rssi= ssid= user= pass=set/- ap_fallback= host=` |
+| `WIFI SET <ssid> <pass\|-> [user]` | `ACK WIFI <t> saved ...` (NVS; `%20` = space; refused while enabled) |
+| `WIFI CLEAR` | `ACK WIFI <t> cleared` |
+| `REBOOT` | `ACK REBOOT <t>`, then restarts (refused while enabled) |
 | `CFG` | `CFG <t> fw= r= lx= ly= spr= max_vx= max_vy= max_w= max_hz= max_acc= inv= ms= nvs=` |
 | other | `ERR ...` |
 
@@ -68,15 +85,14 @@ match replies and compute RTT). `<t>` is the ESP time in microseconds (`esp_time
 
 ### Kinematics
 
-Per motor i: `step_hz_i = ms_i * spr / (2 pi r) * (KX_i vx + KY_i vy + KW_i (lx+ly) wz)` with
+Measured on the robot (2026-12-04, one motor at a time): M0 = FL, M1 = RL, M2 = FR, M3 = RR; electrical
+"+" turns the left wheels backward and the right wheels forward. Since 1.1 the firmware uses standard
+mecanum (x forward, y left, wz CCW, L = lx + ly) times the electrical forward sign (-1, -1, +1, +1):
 
-    KX = (-1, -1, +1, +1)   KY = (-1, -1, -1, -1)   KW = (-1, +1, -1, +1)
+    step_hz_i = spr / (2 pi r) * (KX_i vx + KY_i vy + KW_i L wz)
+    KX = (-1, -1, +1, +1)   KY = (+1, -1, +1, -1)   KW = (+1, +1, +1, +1)
 
-These sign patterns are the columns of the legacy `HolonomicKinematics` (vx -> u_x, vy -> lever,
-wz -> u_y; the legacy code notes that strafe and yaw columns were swapped vs the textbook mapping,
-"confirmed on hardware"). With the NVS values above (`ms=-1,-1,1,1`, `inv_w=1`) the electrical
-patterns are: forward = (+,+,+,+), +vy = (+,+,-,-), +wz = (-,+,+,-). The positive directions of vy
-and wz are therefore whatever the legacy teleop did and **must be checked on the first motion test**.
+Floor-checked at 0.1 m/s (forward ~1.05 m, strafe ~0.98 m, spin ~90 deg for 1 m / 1 m / 90 deg commands).
 
 The magnitudes use a mecanum rim-speed model (|wheel rim speed| = |vx|, |vy| or (lx+ly)|wz|), unlike
 legacy, which scaled normalized sticks by max_step_hz. With r = 0.06 m: 1 m/s = 16977 step/s,
@@ -98,6 +114,8 @@ max_step_hz 12000 = 0.71 m/s rim speed.
     pio run
     pio run -t upload --upload-port /dev/ttyUSB0
     pio device monitor -p /dev/ttyUSB0       # boot log, IP
+    pio run -e ota -t upload                 # OTA over the SoftAP (192.168.4.1), password holodex
+    pio run -e ota-sta -t upload             # OTA on the lab network (holodex-esp.local)
 
 Pinned: platform espressif32 7.0.1 (Arduino core 2.0.17), FastAccelStepper 2.0.2.
 

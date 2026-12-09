@@ -14,6 +14,7 @@
 #include <WiFiUdp.h>
 #include <ArduinoOTA.h>
 #include <esp_timer.h>
+#include <esp_wpa2.h>
 
 #include <cmath>
 #include <cstdarg>
@@ -35,6 +36,9 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
+#ifndef STA_LOST_AP_MS
+#define STA_LOST_AP_MS 30000  // STA down this long -> also raise the SoftAP (AP+STA) as a way back in
+#endif
 #ifndef WIFI_TX_POWER
 #define WIFI_TX_POWER WIFI_POWER_8_5dBm  // legacy value (brownout-safe on weak supplies)
 #endif
@@ -42,7 +46,8 @@
 static const char* AP_SSID = "HoloDex";
 static const char* AP_PASS = "holodex123";
 static const int LED_PIN = 2;
-static const char* FW_NAME = "holodex-wifi-test 1.1";
+static const char* FW_NAME = "holodex-wifi-test 1.2";
+static const char* MDNS_HOST = "holodex-esp";  // holodex.local is the Orange Pi
 
 // ---------------------------------------------------------------------------
 // Hardware (legacy main.cpp). Enable is active-LOW (TB6600/A4988/DRV8825).
@@ -77,6 +82,7 @@ static const float KW[4] = {+1.f, +1.f, +1.f, +1.f};
 struct Config {
     char sta_ssid[33] = "";
     char sta_pass[65] = "";
+    char sta_user[65] = "";  // non-empty -> WPA2-Enterprise (PEAP/TTLS, identity = username)
     float r_m = WHEEL_RADIUS_M;  // compile-time only, never read from NVS
     float lx_m = 0.19f;
     float ly_m = 0.195f;
@@ -96,6 +102,7 @@ struct Config {
             from_nvs = true;
             if (p.isKey("sta_ssid")) p.getString("sta_ssid", sta_ssid, sizeof(sta_ssid));
             if (p.isKey("sta_pass")) p.getString("sta_pass", sta_pass, sizeof(sta_pass));
+            if (p.isKey("sta_user")) p.getString("sta_user", sta_user, sizeof(sta_user));
             if (p.isKey("lx_m")) lx_m = p.getFloat("lx_m", lx_m);
             if (p.isKey("ly_m")) ly_m = p.getFloat("ly_m", ly_m);
             if (p.isKey("spr")) spr = p.getFloat("spr", spr);
@@ -147,6 +154,8 @@ static char stop_reason[16] = "boot";
 // Network state
 static WiFiUDP udp;
 static bool net_sta = false;  // true: STA, false: SoftAP
+static bool ap_fallback = false;  // STA mode, link lost > STA_LOST_AP_MS: SoftAP raised as well
+static uint32_t sta_down_since = 0;
 static bool link_was_up = false;
 
 static inline int64_t nowUs() { return esp_timer_get_time(); }
@@ -308,6 +317,91 @@ static void handleMotion(const char* name, const float hz_in[4], bool clamped, i
           target_hz[2], target_hz[3], clamped ? " clamped" : "");
 }
 
+/** In-place %XX decoding, so SSIDs/passwords with spaces can travel as one token (%20). */
+static void pctDecode(char* s) {
+    char* o = s;
+    for (char* i = s; *i; ++i) {
+        if (i[0] == '%' && isxdigit((unsigned char)i[1]) && isxdigit((unsigned char)i[2])) {
+            const char h[3] = {i[1], i[2], 0};
+            *o++ = (char)strtol(h, nullptr, 16);
+            i += 2;
+        } else {
+            *o++ = *i;
+        }
+    }
+    *o = '\0';
+}
+
+/**
+ * WIFI SHOW | WIFI SET <ssid> <pass> [user] | WIFI CLEAR. Credentials go to NVS ("holodex") and take effect
+ * after REBOOT. Tokens are %-decoded; pass "-" for an open network. Refused while motors are enabled.
+ */
+static void handleWifi(int64_t t) {
+    char* sub = strtok(nullptr, " \t\r\n");
+    if (!sub || !strcasecmp(sub, "SHOW")) {
+        reply("WIFI %lld mode=%s ip=%s rssi=%d ssid=%s user=%s pass=%s ap_fallback=%d host=%s.local",
+              (long long)t, net_sta ? "STA" : "AP",
+              (net_sta ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
+              net_sta ? (int)WiFi.RSSI() : 0, cfg.sta_ssid[0] ? cfg.sta_ssid : "-",
+              cfg.sta_user[0] ? cfg.sta_user : "-", cfg.sta_pass[0] ? "set" : "-", ap_fallback,
+              MDNS_HOST);
+        return;
+    }
+    if (enabled) {
+        reply("NACK WIFI %lld enabled (send DISABLE first)", (long long)t);
+        return;
+    }
+    Preferences p;
+    if (!p.begin("holodex", false)) {
+        reply("ERR WIFI nvs open failed");
+        return;
+    }
+    if (!strcasecmp(sub, "CLEAR")) {
+        p.remove("sta_ssid");
+        p.remove("sta_pass");
+        p.remove("sta_user");
+        p.end();
+        cfg.sta_ssid[0] = cfg.sta_pass[0] = cfg.sta_user[0] = '\0';
+        reply("ACK WIFI %lld cleared (REBOOT -> SoftAP)", (long long)t);
+        return;
+    }
+    if (strcasecmp(sub, "SET")) {
+        p.end();
+        reply("ERR WIFI usage: WIFI SHOW | WIFI SET <ssid> <pass|-> [user] | WIFI CLEAR (%%20 = space)");
+        return;
+    }
+    char* ssid = strtok(nullptr, " \t\r\n");
+    char* pass = strtok(nullptr, " \t\r\n");
+    char* user = strtok(nullptr, " \t\r\n");
+    if (!ssid || !pass) {
+        p.end();
+        reply("ERR WIFI usage: WIFI SET <ssid> <pass|-> [user]");
+        return;
+    }
+    pctDecode(ssid);
+    pctDecode(pass);
+    if (user) pctDecode(user);
+    if (!strcmp(pass, "-")) pass[0] = '\0';
+    if (strlen(ssid) > 32 || strlen(pass) > 64 || (user && strlen(user) > 64)) {
+        p.end();
+        reply("ERR WIFI too long (ssid<=32, pass/user<=64)");
+        return;
+    }
+    p.putString("sta_ssid", ssid);
+    p.putString("sta_pass", pass);
+    if (user && user[0]) {
+        p.putString("sta_user", user);
+    } else {
+        p.remove("sta_user");
+    }
+    p.end();
+    strncpy(cfg.sta_ssid, ssid, sizeof(cfg.sta_ssid) - 1);
+    strncpy(cfg.sta_pass, pass, sizeof(cfg.sta_pass) - 1);
+    strncpy(cfg.sta_user, user ? user : "", sizeof(cfg.sta_user) - 1);
+    reply("ACK WIFI %lld saved ssid=%s user=%s (REBOOT to join)", (long long)t, ssid,
+          user && user[0] ? user : "-");
+}
+
 static void handlePacket(char* msg) {
     const int64_t t = nowUs();
     seq_prefix[0] = '\0';
@@ -358,12 +452,24 @@ static void handlePacket(char* msg) {
         }
         const long age = last_motion_us < 0 ? -1 : (long)((t - last_motion_us) / 1000);
         reply("STATUS %lld en=%d up_ms=%lu age_ms=%ld cmd_hz=%.0f,%.0f,%.0f,%.0f "
-              "act_hz=%.0f,%.0f,%.0f,%.0f pos=%ld,%ld,%ld,%ld net=%s rssi=%d "
+              "act_hz=%.0f,%.0f,%.0f,%.0f pos=%ld,%ld,%ld,%ld net=%s ip=%s rssi=%d "
               "wd_ms=%d wd_trips=%lu link_stops=%lu stop=%s",
               (long long)t, enabled ? 1 : 0, (unsigned long)millis(), age, target_hz[0],
               target_hz[1], target_hz[2], target_hz[3], act[0], act[1], act[2], act[3], pos[0],
-              pos[1], pos[2], pos[3], net_sta ? "STA" : "AP", net_sta ? (int)WiFi.RSSI() : 0,
+              pos[1], pos[2], pos[3], net_sta ? "STA" : "AP",
+              (net_sta ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
+              net_sta ? (int)WiFi.RSSI() : 0,
               CMD_TIMEOUT_MS, (unsigned long)wd_trips, (unsigned long)link_stops, stop_reason);
+    } else if (!strcasecmp(tok, "WIFI")) {
+        handleWifi(t);
+    } else if (!strcasecmp(tok, "REBOOT")) {
+        if (enabled) {
+            reply("NACK REBOOT %lld enabled (send DISABLE first)", (long long)t);
+            return;
+        }
+        reply("ACK REBOOT %lld", (long long)t);
+        delay(100);
+        ESP.restart();
     } else if (!strcasecmp(tok, "CFG")) {
         reply("CFG %lld fw=%s r=%.4f lx=%.4f ly=%.4f spr=%.0f max_vx=%.3f max_vy=%.3f max_w=%.3f "
               "max_hz=%lu max_acc=%lu inv=%d,%d,%d ms=%d,%d,%d,%d nvs=%d",
@@ -392,11 +498,18 @@ static void startAp() {
 static void startNetwork() {
     WiFi.persistent(false);
     if (cfg.sta_ssid[0] != '\0') {
+        WiFi.setHostname(MDNS_HOST);  // before mode(): applied when STA starts
         WiFi.mode(WIFI_STA);
         WiFi.setTxPower(WIFI_TX_POWER);
         WiFi.setAutoReconnect(true);
-        WiFi.begin(cfg.sta_ssid, cfg.sta_pass);
-        Serial.printf("[NET] STA connecting to '%s'", cfg.sta_ssid);
+        if (cfg.sta_user[0]) {
+            // WPA2-Enterprise (eduroam-style PEAP/TTLS-MSCHAPv2), no CA check (test firmware).
+            WiFi.begin(cfg.sta_ssid, WPA2_AUTH_PEAP, cfg.sta_user, cfg.sta_user, cfg.sta_pass);
+        } else {
+            WiFi.begin(cfg.sta_ssid, cfg.sta_pass[0] ? cfg.sta_pass : nullptr);
+        }
+        Serial.printf("[NET] STA connecting to '%s'%s", cfg.sta_ssid,
+                      cfg.sta_user[0] ? " (enterprise)" : "");
         const uint32_t t0 = millis();
         while (WiFi.status() != WL_CONNECTED && millis() - t0 < STA_CONNECT_TIMEOUT_MS) {
             delay(250);
@@ -423,6 +536,24 @@ static void startNetwork() {
 static bool linkUp() {
     if (net_sta) return WiFi.status() == WL_CONNECTED;
     return WiFi.softAPgetStationNum() > 0;
+}
+
+/** STA mode only: lost for STA_LOST_AP_MS -> raise the SoftAP too (AP+STA), STA keeps reconnecting. */
+static void staFallback(bool up) {
+    if (!net_sta || ap_fallback) return;
+    if (up) {
+        sta_down_since = 0;
+        return;
+    }
+    if (sta_down_since == 0) sta_down_since = millis() | 1;
+    if (millis() - sta_down_since < STA_LOST_AP_MS) return;
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1),
+                      IPAddress(255, 255, 255, 0));
+    const bool ok = WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
+    ap_fallback = true;
+    Serial.printf("[NET] STA lost %d s -> SoftAP %s too (192.168.4.1)\n", STA_LOST_AP_MS / 1000,
+                  ok ? "up" : "FAILED");
 }
 
 // ---------------------------------------------------------------------------
@@ -471,7 +602,7 @@ void setup() {
     link_was_up = linkUp();
 
     // OTA (v1.1): pio run -e ota -t upload, with the uploader joined to the robot's network.
-    ArduinoOTA.setHostname("holodex");
+    ArduinoOTA.setHostname(MDNS_HOST);  // also starts mDNS: holodex-esp.local
     ArduinoOTA.setPassword("holodex");
     ArduinoOTA.onStart([]() { stopAll(true, "ota"); setEnabled(false); Serial.println("[OTA] start"); });
     ArduinoOTA.onError([](ota_error_t e) { Serial.printf("[OTA] error %u\n", (unsigned)e); });
@@ -501,8 +632,10 @@ void loop() {
         Serial.println("[MOT] watchdog stop");
     }
 
-    // Link loss
-    const bool up = linkUp();
+    // Link loss (in AP fallback a client on the SoftAP also counts as a link)
+    const bool sta_up = linkUp();
+    staFallback(sta_up);
+    const bool up = sta_up || (ap_fallback && WiFi.softAPgetStationNum() > 0);
     if (!up && (wd_armed || anyRunning())) {
         stopAll(false, "link");
         ++link_stops;

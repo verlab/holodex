@@ -1507,3 +1507,29 @@ Próximos passos sem robô:
 * Recalibração das rodas no simulador como **segunda** condição (escorregamento baixo), mantendo a antiga como caso
   difícil, para medir quanto a vantagem da política depende do escorregamento vs. da odometria.
 Com robô: validar o PID real (mesmo ganho em pisos/CoM diferentes) com IMU conectada, que é o teste que decide.
+
+## 2026-12-09: preparação para os testes com OptiTrack
+O lab tem um OptiTrack (7 câmeras, área de ~5x5 m). Sem robô (acopladores em conserto) e sem acesso ao
+OptiTrack hoje, foi preparado o software para que o dia de medição só precise rodar os testes.
+
+* **Firmware wifi_test 1.2** (compilado, ainda não gravado; gravar por OTA pelo AP `HoloDex`):
+  * comando `WIFI SET <ssid> <senha> [usuário]` grava as credenciais da rede do lab na NVS (WPA2-PSK ou
+    WPA2-Enterprise/PEAP); `WIFI SHOW`, `WIFI CLEAR`, `REBOOT` (recusados com motores habilitados);
+  * se a rede cair por 30 s, a ESP32 levanta também o AP `HoloDex` (AP+STA), então nunca fica inacessível;
+  * hostname mDNS/OTA `holodex-esp` (o `holodex.local` é a Orange Pi); `STATUS` passa a informar o IP.
+* **`hwlab/`** (stdlib, roda em qualquer notebook):
+  * `natnet.py`: cliente NatNet 2.6–4.x (multicast ou unicast), converte o Y-up do Motive para x, y, yaw;
+  * `run_trials.py`: planos `smoke`, `calib`, `latency` (degraus sem rampa) e `phase1` (x e y a 0.1/0.2/0.3 m/s,
+    giro a 0.3/0.6/1.0 rad/s, diagonal a 0.1/0.2 m/s; ida e volta, 3 repetições, 66 trials, ~12 min de
+    movimento). Grava pose do OptiTrack, comandos UDP e contadores de passos. Para com STOP se o robô sair da
+    arena, se o rastreamento cair por 250 ms ou com Ctrl-C;
+  * `analyze.py`: calibra corpo rígido → base_link (offset de yaw pelos trials para frente; centro de rotação
+    pelos giros), e por condição calcula eficiência, desvio lateral, yaw por metro, eficiência do giro e atraso
+    do comando (ajuste ao perfil da rampa do firmware);
+  * `fake_lab.py`: ESP32 + Motive falsos com escorregamento conhecido.
+* **Validação com o fake** (verdade → estimado): eficiência x 0.98 → 0.981, y 0.85 → 0.850, giro 0.93 → 0.930,
+  yaw no strafe 8°/m comandado → 9.40°/m percorrido (= 8/0.85), atraso 30 ms → 29–30 ms, centro de rotação
+  (−0.048, +0.033) m recuperado. Robusto a 5% de perda de respostas UDP e a quedas de rastreamento.
+* Limitação conhecida: uma deriva lateral constante ao andar para frente não se distingue do offset de yaw do
+  corpo rígido (no fake, 2% de deriva virou 1.2° de offset). Se isso importar, alinhar o corpo rígido no Motive
+  com o robô encostado numa referência e passar `--rb-yaw-deg 0`.

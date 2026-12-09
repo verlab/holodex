@@ -8,6 +8,8 @@
   python3 client.py wheels 1 1 1 1 --seconds 2      # rad/s per motor index, raw electrical sense
   python3 client.py square --side 0.4 --speed 0.15
   python3 client.py disable
+  python3 client.py wifi set "Lab SSID" "password" [--user login]   # firmware >= 1.2, then: reboot
+  python3 client.py wifi show | wifi clear | reboot
 
 Every command and every reply is logged to a CSV (default wifi_test_<time>.csv):
 host_time_s, event (tx/rx/timeout), seq, rtt_ms, esp_us, message.
@@ -259,6 +261,29 @@ def cmd_square(link, a):
     return 0
 
 
+def _pct(x):
+    """%-encode what would break the firmware's whitespace tokenizer (and '%' itself)."""
+    return "".join(f"%{ord(c):02X}" if c in " \t\r\n%" else c for c in x)
+
+
+def cmd_wifi(link, a):
+    if a.action == "set":
+        if a.ssid is None or a.password is None:
+            print("usage: wifi set <ssid> <password|-> [--user login]")
+            return 1
+        cmd = f"WIFI SET {_pct(a.ssid)} {_pct(a.password)}" + (f" {_pct(a.user)}" if a.user else "")
+    else:
+        cmd = f"WIFI {a.action.upper()}"
+    r = link.request(cmd, timeout=a.timeout)
+    if r is None:
+        print("wifi: no reply")
+        return 1
+    print(r[1])
+    if a.action != "show" and r[1].startswith("ACK"):
+        print("-> takes effect after: client.py reboot")
+    return 0 if not r[1].startswith(("NACK", "ERR")) else 1
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--host", default=DEFAULT_HOST)
@@ -273,7 +298,13 @@ def main():
     sp.add_argument("-n", type=int, default=20)
     sp.add_argument("--interval", type=float, default=0.05)
     sp.set_defaults(fn=cmd_ping)
-    for name in ("status", "cfg", "enable", "disable", "stop"):
+    sp = sub.add_parser("wifi", help="lab network credentials (firmware >= 1.2)")
+    sp.add_argument("action", choices=("show", "set", "clear"))
+    sp.add_argument("ssid", nargs="?")
+    sp.add_argument("password", nargs="?", help='"-" for an open network')
+    sp.add_argument("--user", default=None, help="WPA2-Enterprise login (PEAP)")
+    sp.set_defaults(fn=cmd_wifi)
+    for name in ("status", "cfg", "enable", "disable", "stop", "reboot"):
         sub.add_parser(name).set_defaults(fn=cmd_simple(name.upper()))
 
     sp = sub.add_parser("vel", help="body velocity vx [m/s] vy [m/s] wz [rad/s]")
