@@ -1579,3 +1579,18 @@ visto com as impressas.
 Parcial do `odom_stress2` (2026-12-11 19:47), `gicp_v2`: melhor ganho após as duas etapas = set 50, custo 10.5 em 128 robôs (o
 set 125 deu 10.9 em 8 robôs). Antes era ~6. O `s7v2` tinha 16.9 nas 9 condições: com odometria boa, o PID perde parte da vantagem, mas
 segue na frente. Falta a avaliação com sementes novas e os níveis de odometria degradada.
+
+`odom_stress2`, nível nominal (`gicp_v2`), avaliação com sementes novas, 2048 robôs, `fell=0`. cm / graus; custo = cm + 100 rad:
+
+| controlador | frente | strafe | frente + giro à direita | média dos 9 | custo |
+|---|---|---|---|---|---:|
+| IK puro | 18.3 / 0.7 | 176.9 / 22.2 | 15.8 / 24.5 | 64.1 / 15.1 | 90.5 |
+| professor v4 | 3.1 / 0.2 | 10.1 / 0.4 | 5.3 / 0.2 | 6.3 / 0.3 | **6.9** |
+| PID (set 50) | 5.2 / 2.1 | **6.7** / 2.8 | 9.4 / 3.4 | 6.4 / 2.6 | 11.0 |
+| `s7v2` | 3.3 / 0.6 | 19.9 / **0.8** | 10.6 / 15.1 | 10.7 / 2.8 | 15.7 |
+| `tfh32` | 3.8 / 0.5 | 26.6 / 1.6 | 7.0 / 7.2 | 12.0 / 2.1 | 15.7 |
+
+* O PID ainda ganha dos alunos com odometria boa, mas **não do professor**: a conclusão antiga de que ele vencia até o
+  professor era viés de seleção.
+* O PID ganha na posição do strafe; o aluno segura melhor a direção em frente, strafe e diagonal. O ponto fraco do `s7v2` é a
+  curva à direita (15.1°).
