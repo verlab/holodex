@@ -1,0 +1,72 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2cm,top=1.6cm,bottom=1.4cm]{geometry}
+\usepackage[brazilian]{babel}
+\usepackage[default]{sourcesanspro}
+\usepackage{graphicx,xcolor,enumitem,titlesec}
+\usepackage[hidelinks]{hyperref}
+\definecolor{lar}{HTML}{D95F0E}\definecolor{azul}{HTML}{2060D0}\definecolor{verde}{HTML}{168A36}
+\titleformat{\section}{\large\bfseries}{}{0pt}{}
+\titlespacing*{\section}{0pt}{9pt}{2pt}
+\setlist{leftmargin=1.3em,itemsep=2pt,topsep=2pt}
+\setlength{\parindent}{0pt}\setlength{\parskip}{3pt}
+\pagestyle{empty}
+\hyphenpenalty=10000 \exhyphenpenalty=10000 \emergencystretch=2em
+
+% ---- Links dos vídeos: colar a URL do Google Drive entre as chaves ----
+\newcommand{\urlA}{}
+\newcommand{\urlB}{}
+\newcommand{\video}[2]{\if\relax\detokenize\expandafter{#1}\relax #2 \textcolor{red}{[link pendente]}\else
+  \href{#1}{\textcolor{azul}{\underline{#2}}}\fi}
+\newcommand{\num}[4]{\begin{minipage}[t]{.24\linewidth}\centering\leavevmode\rule{0pt}{3ex}{\color{#1}\bfseries\LARGE #2}\\[1pt]#3\\{\small #4}\end{minipage}}
+
+\begin{document}
+{\LARGE\bfseries HoloDex: andamento do controle por aprendizado}\\[2pt]
+Alisson \,·\, 11 de dezembro de 2026
+
+\section{Em resumo}
+O treinamento em simulação funciona: a rede corrige a maior parte do erro de movimento do robô. Mas, na mesma
+simulação, um PID bem ajustado ainda erra menos. Antes de treinar mais, precisamos medir o robô real
+e conferir se a simulação representa bem o problema.
+
+\section{Treinamento (em simulação)}
+Ao andar de lado, o robô escorrega e gira, e o erro muda com o piso e com a posição da bateria. Treinamos em duas
+etapas: um \textcolor{azul}{\textbf{professor}}, que enxerga o estado exato do simulador, e um
+\textcolor{verde}{\textbf{aluno}}, que aprende a imitá-lo só com o que o robô consegue medir (IMU e odometria da câmera).
+
+\medskip
+Erro depois de andar 3 m de lado (média de 3 pisos e 3 posições da bateria):
+
+\smallskip
+\num{lar}{180 cm}{sem correção}{gira 25°}\hfill
+\num{verde}{24 cm}{aluno}{gira 1°}\hfill
+\num{azul}{12 cm}{professor}{gira menos de 1°}\hfill
+\num{black}{7 cm}{PID}{gira 1°}
+
+\medskip
+\includegraphics[width=\linewidth]{trajetos.png}\\
+{\small Mesmo comando nos três, após 62 s. Cinza: trajeto pedido. Da esquerda para a direita: \textcolor{lar}{sem correção},
+\textcolor{azul}{professor}, \textcolor{verde}{aluno}.}
+
+\smallskip
+\textbf{Vídeos:} \video{\urlA}{os três lado a lado (80 s)} \,·\, \video{\urlB}{andando de lado, sem correção e com uma versão anterior do professor (10 s)}
+
+\section{No hardware}
+\begin{itemize}
+\item \textbf{Computação resolvida:} na Orange Pi, o aluno roda em 5 ms (o limite é 20 ms), junto com a odometria a 30 Hz.
+\item \textbf{Odometria ainda fraca em giros:} em um giro de 90° feito à mão, sem IMU, ela marcou só 57°. A simulação supõe
+  um erro bem menor, o que pode estar favorecendo o PID.
+\item \textbf{Rodas novas escorregam pouco:} pedindo 1 m a 0,1 m/s, o robô andou 1,05 m para frente e 0,98 m de lado, quase
+  sem girar. Foi um teste lento e em um só piso, mas a simulação pode estar exagerando o problema.
+\item \textbf{Parado no momento:} os acopladores entre roda e motor quebraram, e os testes dependem desse conserto.
+\end{itemize}
+
+\section{Próximos passos}
+\begin{enumerate}
+\item Consertar os acopladores, de preferência com peças de metal.
+\item Medir no OptiTrack o escorregamento, o erro da odometria e o PID no robô real, variando piso e carga.
+  Os programas de teste e análise estão prontos, mas só foram testados com dados simulados.
+\item Ajustar a simulação com essas medidas e repetir a comparação entre PID e aluno.
+\end{enumerate}
+\textbf{O que isso decide:} se o PID bastar no robô real, ele fica no controle da base, e o aprendizado passa a focar nos
+casos em que a odometria falha, como perto de objetos ou com pessoas passando. Se não bastar, levamos o aluno para o robô.
+\end{document}

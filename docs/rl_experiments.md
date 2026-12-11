@@ -1533,3 +1533,22 @@ OptiTrack hoje, foi preparado o software para que o dia de medição só precise
 * Limitação conhecida: uma deriva lateral constante ao andar para frente não se distingue do offset de yaw do
   corpo rígido (no fake, 2% de deriva virou 1.2° de offset). Se isso importar, alinhar o corpo rígido no Motive
   com o robô encostado numa referência e passar `--rb-yaw-deg 0`.
+
+## 2026-12-11: sem testes no lab; resumo para o orientador
+Os acopladores roda-eixo deram problemas de novo e o OptiTrack não ficou disponível: nenhuma medição nova.
+
+Resumo de uma página em `docs/relatorio_2026-12-11/`. Para ele, os dados brutos de `runs/pid2/*.pt` (bb8) foram
+refeitos em cm e graus, média das 9 condições (piso 0.4/0.8/1.2 × CoM −3/0/+3 cm), `gicp_v2`, 10 s por cenário, sem
+atraso. "Strafe" = média de `strafe_l` e `strafe_r` (3 m a 0.3 m/s); "todos" = média dos 9 cenários.
+
+| controlador | strafe | todos |
+|---|---|---|
+| IK puro | 179.5 cm / 24.6° | 64.3 cm / 15.0° |
+| aluno `s7v2` | 23.6 cm / 0.9° | 11.9 cm / 2.9° |
+| professor v4 | 12.5 cm / 0.5° | 7.0 cm / 0.3° |
+| PID ganho fixo (set 125) | 6.9 cm / 1.3° | 3.6 cm / 1.3° |
+
+* O PID ganha em posição; o professor gira menos que o PID, e o aluno também no strafe.
+* Vídeo `docs/media/ik_teacher_student7.mp4`: IK, professor v4 e `s7v2` lado a lado, montado a partir de
+  `ik_vs_student.mp4` e `teacher_vs_student7_tf_gicp_v2.mp4` (mesma sequência de comandos, CoM +3 cm, atrito 0.7; tempos
+  conferidos em 5 instantes). É uma única realização, só ilustrativa.
