@@ -1575,3 +1575,7 @@ atraso. "Strafe" = média de `strafe_l` e `strafe_r` (3 m a 0.3 m/s); "todos" = 
 
 Nota: a simulação não foi calibrada com nenhuma das rodas; os ~50% de escorregamento no strafe reproduzem só o tipo de erro
 visto com as impressas.
+
+Parcial do `odom_stress2` (2026-12-11 19:47), `gicp_v2`: melhor ganho após as duas etapas = set 50, custo 10.5 em 128 robôs (o
+set 125 deu 10.9 em 8 robôs). Antes era ~6. O `s7v2` tinha 16.9 nas 9 condições: com odometria boa, o PID perde parte da vantagem, mas
+segue na frente. Falta a avaliação com sementes novas e os níveis de odometria degradada.

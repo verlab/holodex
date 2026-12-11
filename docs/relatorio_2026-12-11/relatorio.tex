@@ -13,8 +13,8 @@
 \hyphenpenalty=10000 \exhyphenpenalty=10000 \emergencystretch=2em
 
 % ---- Links dos vídeos: colar a URL do Google Drive entre as chaves ----
-\newcommand{\urlA}{}
-\newcommand{\urlB}{}
+\newcommand{\urlA}{https://drive.google.com/file/d/1zy2TRD9JXQJxwRook7M3rRD0vfwwMRzk/view?usp=sharing}
+\newcommand{\urlB}{https://drive.google.com/file/d/1aLyd4yRgfpOay9ZEI3FVka8ZFi5DD4fc/view?usp=sharing}
 \newcommand{\video}[2]{\if\relax\detokenize\expandafter{#1}\relax #2 \textcolor{red}{[link pendente]}\else
   \href{#1}{\textcolor{azul}{\underline{#2}}}\fi}
 \newcommand{\num}[4]{\begin{minipage}[t]{.32\linewidth}\centering\leavevmode\rule{0pt}{3ex}{\color{#1}\bfseries\LARGE #2}\\[1pt]#3\\{\small #4}\end{minipage}}
@@ -49,9 +49,9 @@ Erro depois de andar 3 m de lado (média de 3 pisos e 3 posições da bateria):
 \textbf{Vídeos:} \video{\urlA}{os três lado a lado (80 s)} \,·\, \video{\urlB}{sem correção e versão anterior do professor (10 s)}
 
 \smallskip
-\textbf{E o PID?} A comparação está sendo refeita: a primeira usou poucos robôs simulados e favorecia o PID. A nova inclui
-odometria boa, ruim e ausente. O PID corrige a posição confiando na odometria; a rede é treinada com odometria
-falha e pode aprender a desconfiar dela. Essa é a hipótese em teste.
+\textbf{E o PID?} A comparação está sendo refeita com mais robôs simulados, porque a primeira favorecia o PID. O resultado
+parcial indica que, com odometria boa, ele ainda erra menos que o aluno. Falta testar com odometria ruim ou ausente: o
+PID confia nela para corrigir a posição, e a rede, treinada com odometria falha, pode aprender a desconfiar.
 
 \section{No hardware}
 \begin{itemize}
