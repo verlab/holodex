@@ -1548,7 +1548,30 @@ atraso. "Strafe" = média de `strafe_l` e `strafe_r` (3 m a 0.3 m/s); "todos" = 
 | professor v4 | 12.5 cm / 0.5° | 7.0 cm / 0.3° |
 | PID ganho fixo (set 125) | 6.9 cm / 1.3° | 3.6 cm / 1.3° |
 
-* O PID ganha em posição; o professor gira menos que o PID, e o aluno também no strafe.
+* ~~O PID ganha em posição; o professor gira menos que o PID, e o aluno também no strafe.~~ A linha do PID não vale: ver a
+  correção abaixo.
 * Vídeo `docs/media/ik_teacher_student7.mp4`: IK, professor v4 e `s7v2` lado a lado, montado a partir de
   `ik_vs_student.mp4` e `teacher_vs_student7_tf_gicp_v2.mp4` (mesma sequência de comandos, CoM +3 cm, atrito 0.7; tempos
   conferidos em 5 instantes). É uma única realização, só ilustrativa.
+
+### Correção: a vantagem do PID v2 tinha viés de seleção
+* Em `pid_baseline.py` cada um dos 256 ganhos roda em 4 robôs, e o melhor é escolhido e avaliado nesses mesmos 4. A
+  semente é a mesma em todo cenário e condição, então a sorte com a odometria se repete: a correlação do erro de um mesmo
+  robô entre condições é ~0.98.
+* Evidência: escolhendo o ganho em 3 robôs e medindo no quarto, o custo (cm + 100 rad, sem o termo de wobble) vai de
+  4.4–5.8 para 11–28 (`s7v2`: 16.9; professor v4: 7.6). O set 125 em 512 robôs (piso 0.8, CoM +3 cm) dá `forward`
+  5.9 cm / 2.4° e strafe ~10.7 cm / 3.3°; com 4 robôs dava 1 cm / 0.3° e 5–8 cm.
+* **Ficam suspensas as conclusões que dependem do PID ajustado** (PID v1, PID v2, atraso e piso largo, e "RL vence PID não
+  se sustenta"). IK, professor e alunos não são afetados: 1024 robôs (256 no teste de atraso), sem escolha.
+* Refazendo em `sim/genesis/rl/odom_stress.py` (bb8, `runs/odom_stress2/`): 2048 robôs, piso 0.4–1.2 e CoM ±3 cm sorteados,
+  uma semente por cenário, ajuste do PID em duas etapas e avaliação com sementes novas. Quatro níveis de odometria,
+  fixados antes de rodar: `gicp_v2`, `all_bad` (o estresse de 03/12), perda em ~50% do tempo e sem odometria.
+
+### Linhas para o artigo (CROS, prazo previsto 2027-01-11)
+1. **Odometria não confiável:** controle que continua funcionando quando a odometria falha. Depende do teste acima.
+2. **Roda barata com software:** se as rodas comerciais quase não escorregarem, verificar se as impressas com correção por
+   software chegam ao desempenho delas, com custo menor. Mesmo robô e piso, matriz roda × (sem correção, PID, aluno).
+   As rodas impressas não tinham acoplamento frouxo, então não há esse fator de confusão.
+
+Nota: a simulação não foi calibrada com nenhuma das rodas; os ~50% de escorregamento no strafe reproduzem só o tipo de erro
+visto com as impressas.

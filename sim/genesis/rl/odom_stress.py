@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""PID vs policies, with the PID tuned and scored on DIFFERENT robots, as the external odometry degrades.
+
+Why: pid_baseline.py ran each of its 256 gain sets on 4 envs and picked the winner on those same envs, reusing the same
+odometry luck in every scenario and condition, so the reported PID error was optimistic (2026-12-11).
+
+One env batch, physics drawn per robot: floor 0.4-1.2, CoM x +-3 cm. Every scenario uses its own seed.
+  tune (per odometry level): 256 gain sets x n/256 robots -> best 16 x n/16 robots (new seed) -> best one
+  eval (new seeds): IK, teacher, students and PID, all on the same draws. Away from the nominal level the PID runs twice:
+  gains tuned on nominal ("pid_nom") and re-tuned on that level ("pid_ret"), half of the robots each.
+Levels: nominal (gicp_v2, what both were tuned/trained on), all_bad (the robust6 stress of 2026-12-03, unchanged),
+drop50 (gicp_v2, tracking lost ~50% of the time in 0.5-3 s gaps), blind (no odometry at all; the BNO086 yaw stays).
+
+  python sim/genesis/rl/odom_stress.py --teacher runs/teacher4_bb8/model_00400.pt \
+      --policy s7v2:runs/student7_tf_gicp_v2/last.pt --out runs/odom_stress2/r.pt
+"""
+import argparse
+import os
+import sys
+
+import torch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pid_baseline as pb  # noqa: E402
+
+ALL_BAD = dict(lost_w_thresh=0.4, lost_w_rate=0.7, jump_pos=0.25, jump_yaw=0.12, jump_tail_p=0.3, degen_p=1.0,
+               drift_pos_m=0.04, drift_yaw_m=0.008, drift_yaw_rad=0.03, degen_drift_pos=0.1, degen_drift_yaw=0.16,
+               hz=10.0, delay=8, reject_p=0.15)
+LEVELS = dict(nominal=("gicp_v2", {}), all_bad=("gicp", ALL_BAD),
+              drop50=("gicp_v2", dict(lost_p=0.6, lost_s=(0.5, 3.0))),
+              blind=("gicp_v2", dict(lost_p=1e3, lost_s=(100.0, 200.0))))
+SCEN = list(pb.SCEN)
+
+
+def run(a):
+    from check_dt import load_policy
+    from holodex_env import PRIV, EnvCfg, HolodexEnv
+    from train_student import ODOM_PRESETS
+    env = HolodexEnv(a.n_envs, EnvCfg(dt=0.002, roller_rolling_friction=(5e-3,) * 2, pos_err_max=1e9,
+                                      friction_surface=(0.4, 1.2), com_shift_x=(-0.03, 0.03), com_shift_y=(0.0, 0.0),
+                                      payload_kg=(0.0, 0.0)), backend=a.backend, seed=0)
+    n, ar = env.n, torch.arange(env.n, device=env.dev)
+    g = pb.sample_gains(256, env.dev)
+
+    def roll(act, base):
+        """-> {scenario: (|e| cm, |head| deg, fell)} per robot."""
+        out = {}
+        for i, name in enumerate(SCEN):
+            legs = pb.SCEN[name] if isinstance(pb.SCEN[name], list) else [(10.0, pb.SCEN[name])]
+            torch.manual_seed(1000 * base + i)
+            env.reset_idx(ar)
+            env.cmd_steps = 10 ** 9
+            act.reset()
+            obs, priv = env.observe()
+            fell = torch.zeros(n, dtype=torch.bool, device=env.dev)
+            for sec, cmd in legs:
+                env.cmd[:] = torch.tensor(cmd, device=env.dev)
+                for _ in range(int(sec / env.cfg.ctrl_dt)):
+                    with torch.no_grad():
+                        obs, priv, _, _, info = env.step(act(obs, priv))
+                    fell |= info["fell"]
+            out[name] = (100 * priv[:, PRIV["pos_err"]].norm(dim=-1).cpu(),
+                         57.2958 * priv[:, PRIV["heading_err"]][:, 0].abs().cpu(), fell.cpu())
+        return out
+
+    def pid(gid, kw):
+        env.cfg.action_scale = 10.0
+        return pb.PID(env, g[gid], kw)
+
+    def J(r):                        # cm + 100 rad, as pid_baseline without the wobble term; a fall costs 1e3
+        return sum(e + h / 0.572958 + 1e3 * f for e, h, f in r.values()) / len(r)
+
+    def show(lev, tag, r, sl=slice(None)):
+        c = {s: (r[s][0][sl].mean().item(), r[s][1][sl].mean().item()) for s in SCEN}
+        av = lambda ss: tuple(sum(c[s][i] for s in ss) / len(ss) for i in (0, 1))  # noqa: E731
+        print(f"RES {lev:8s} {tag:8s} " + " ".join(f"{s}:{x[0]:.1f}/{x[1]:.1f}" for s, x in c.items())
+              + " | strafe %.1f/%.1f all %.1f/%.1f" % (*av(["strafe_l", "strafe_r"]), *av(SCEN))
+              + f" J {J(r)[sl].mean():.1f} fell {sum(int(r[s][2][sl].sum()) for s in SCEN)}", flush=True)
+
+    res, best = {}, {}
+
+    def tune(lev, kw):
+        gid = ar % 256
+        j = torch.zeros(256).index_add_(0, gid.cpu(), J(roll(pid(gid, kw), 1))) / (n // 256)
+        top = j.argsort()[:16]
+        gid = top.to(env.dev)[ar % 16]
+        j2 = torch.zeros(16).index_add_(0, ar.cpu() % 16, J(roll(pid(gid, kw), 2))) / (n // 16)
+        best[lev] = int(top[j2.argmin()])
+        print(f"TUNE {lev}: set {best[lev]} gains {[round(x, 2) for x in g[best[lev]].tolist()]} "
+              f"J stage1 {j[best[lev]]:.1f} stage2 {j2.min():.1f}; set 125: stage1 {j[125]:.1f}", flush=True)
+
+    for lev, (preset, ovr) in LEVELS.items():
+        kw = {**ODOM_PRESETS[preset], **ovr}
+        tune(lev, kw)
+        if lev == "nominal":
+            for tag, ck in (("ik", ""), ("teacher", a.teacher)):
+                res[lev, tag] = roll(load_policy(ck, env), 3)
+                show(lev, tag, res[lev, tag])
+            res[lev, "pid_nom"] = roll(pid(torch.full_like(ar, best[lev]), kw), 3)
+            show(lev, "pid_nom", res[lev, "pid_nom"])
+        else:
+            gid = torch.where(ar < n // 2, best["nominal"], best[lev])
+            r = res[lev, "pid_half"] = roll(pid(gid, kw), 3)
+            show(lev, "pid_nom", r, slice(0, n // 2))
+            show(lev, "pid_ret", r, slice(n // 2, None))
+        for p in a.policy:
+            tag, ck = p.split(":")
+            res[lev, tag] = roll(load_policy(ck, env, kw), 3)
+            show(lev, tag, res[lev, tag])
+        os.makedirs(os.path.dirname(a.out), exist_ok=True)
+        torch.save(dict(res=res, best=best, gains=g.cpu()), a.out)
+    print("ODOMSTRESS2DONE", flush=True)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--backend", default="cuda")
+    ap.add_argument("--n-envs", type=int, default=2048, help="multiple of 256")
+    ap.add_argument("--teacher", default="")
+    ap.add_argument("--policy", action="append", default=[], metavar="TAG:CKPT")
+    ap.add_argument("--out", required=True)
+    run(ap.parse_args())
