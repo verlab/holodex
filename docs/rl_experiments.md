@@ -1643,3 +1643,19 @@ Referências que não dependem da odometria: IK puro 64.1 / 15.1 (90.5), profess
 
 Próximo teste (não iniciado): PID com direção da IMU, filtro de saltos e compensação fixa do strafe, ajustado com o mesmo método.
 Se os alunos ainda ganharem em `drop50` e `all_bad`, a linha A fica sustentada em simulação. Dados: `runs/odom_stress2/{log.txt,r.pt}`.
+
+### Proposta: aluno adaptável a qualquer qualidade de odometria (2026-12-11, não iniciado)
+Média simples do custo nos 4 níveis do `odom_stress2`, sem trocar nada entre eles: PID (ganho do nominal) 43.2, `s7v2` 22.8,
+`tfh32` 20.4. Reajustar o PID por nível só baixa para 38.8: a limitação é de estrutura, não de ganho.
+
+Onde está o limite dos alunos (leitura dos dados existentes, a confirmar com ablação):
+* **Não parece ser tamanho.** A mesma rede, com odometria ideal, quase alcança o professor (`student7_tf_odom_ideal`, loss 0.010 contra 0.074).
+* **Provavelmente é memória.** A janela é de 0.64 s, as perdas simuladas duram até ~5.5 s e a leitura inválida chega zerada: depois de
+  0.64 s o aluno não sabe mais o último erro de posição. O PID guarda esse valor. Dobrar a janela de 16 para 32 já melhorou strafe e diagonal.
+* **Treino com uma qualidade só:** cada aluno viu um único preset, com os mesmos parâmetros em todos os robôs.
+* **Imitação pura:** sem informação suficiente, o aluno aprende a média das ações do professor, não a melhor ação sob incerteza.
+
+Ordem proposta, uma mudança por vez: (1) qualidade da odometria sorteada por robô e mudando no meio do episódio, incluindo o erro de
+escala de giro medido no robô (15–37%), e escorregamento numa faixa larga; (2) memória longa: último erro válido, idade da leitura e
+histórico esparso de alguns segundos; (3) ajuste fino com PPO e crítico privilegiado; (4) só então rede maior. Entrada extra possível: indicador de
+qualidade do `small_gicp`. Avaliar com falhas que não entraram no treino e com a odometria mudando durante o percurso, contra o PID forte.
