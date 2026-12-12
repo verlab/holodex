@@ -1788,3 +1788,20 @@ Três controladores, um único conjunto de ganhos cada, para todas as rodas e od
 
 **Fila** (bb8, `run_s9v2.sh`, log `adapt/s9v2.log`): assume depois da checagem do professor v7, ajusta os três controladores, depois segue com os alunos. A avaliação
 `eval_s9` põe alunos e controladores nos mesmos 10 níveis, com `mid_slip` (2e-3) novo.
+
+### 2026-12-12 14:50: professor v7 passa na conferência de escorregamento
+`runs/slip_t7.txt` (bb8, ~170 robôs por controlador, 5 s). Strafe, média esquerda/direita, cm:
+
+| rolagem | IK puro | v4 | v6 | v7 it800 | **v7 it900** | v7 it1000 |
+|---|---:|---:|---:|---:|---:|---:|
+| 1e-4 | 18.7 | 23.2 | 2.4 | 2.0 | **1.8** | 2.0 |
+| 5e-4 | 20.5 | 22.8 | 2.2 | 1.9 | **1.6** | 1.8 |
+| 2e-3 | 38.1 | 18.4 | 1.1 | 1.8 | **1.7** | 1.9 |
+| 3.5e-3 | 60.4 | 11.2 | 7.8 | 2.4 | **2.4** | 2.7 |
+| 5e-3 | 80.4 | 4.6 | 23.1 | 6.0 | **5.4** | 5.2 |
+
+* Um só professor cobre toda a faixa, com direção até 0.5° no strafe. O escorregamento por robô no treino resolveu a falha do v6 em 5e-3.
+* Média em todos os comandos e rolagens: v7 2.5 cm, v6 4.7, v4 10.0, IK 26.7. Os alunos usam o it900 (empate com o it1000 na média).
+* it800 a it1000 quase iguais: mais iterações não devem render muito. O desvio do ruído de exploração subiu de 0.37 para 0.71 sem mudar a recompensa; não
+  afeta os alunos, que copiam a ação média, mas a suavidade dessa ação ainda não foi medida.
+* O professor usa informação que o robô não tem: este é o teto dos alunos, não o resultado deles.
