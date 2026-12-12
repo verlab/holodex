@@ -1692,3 +1692,64 @@ variado e erro de posição até 1 m no treino (antes 25 cm, mas o teste não te
 * Níveis novos na avaliação: `switch` (boa → ruim → boa), `yaw_scale` (28% do giro perdido), `moving_obj` (viés de 5 cm/s, **fora de
   qualquer treino**), `low_slip` e `low_slip_bad`. Os 4 níveis antigos ficam dentro da faixa do treino variado.
 * O modelo de odometria antigo ficou idêntico bit a bit com as opções novas desligadas.
+
+### 2026-12-12 manhã/tarde: resultado dos alunos `s8`, três problemas achados e fila nova (`s9`)
+**Resultado bruto** (`runs/eval_s8.txt`, bb8, 9 níveis, física 2 ms). Custo J; a fila rodou com o professor v6 it600:
+
+| controlador | nominal | all_bad | blind | low_slip | low_slip_bad |
+|---|---:|---:|---:|---:|---:|
+| IK puro | 90.2 | 90.2 | 90.2 | 31.9 | 31.9 |
+| professor v6 | 19.8 | 19.8 | 19.8 | 3.1 | 3.1 |
+| `s7v2` | 16.2 | 25.4 | 30.0 | 62.9 | 78.9 |
+| `tfh32` | 15.7 | 21.1 | 25.7 | 68.2 | 72.1 |
+| `s8_mix` | 59.7 | 56.8 | 54.9 | 17.2 | 14.0 |
+| `s8_mem` | 95.0 | 91.3 | 105.1 | 97.1 | 92.0 |
+| `s8_mixmem` | 88.8 | 88.6 | 87.2 | 98.6 | 98.1 |
+
+Como estão, os `s8` não servem com muito escorregamento. A bb8 reiniciou sozinha às 12:22 (`last`: crash), com o `s8_base` perto da it 350; a avaliação
+do `s8_mixmem_big` e do `s8_base` prevista na fila não rodou.
+
+**Problema 1, bug nos treinos com memória.** O `--long` guardava as entradas em `float16`, mas o aluno dirigia com `float32`. A gravidade em z
+tem desvio de ~5e-6 m/s² na simulação e o arredondamento é de 0.0025 (~500 desvios): a entrada era uma no treino e outra ao dirigir. Sinal que
+passou despercebido: erro de treino 0.02 e erro dirigindo (`act_gap`) 0.6–0.8. Arredondando a entrada também na avaliação (160 robôs cada):
+
+| aluno | nominal, como estava | nominal, corrigido | all_bad, corrigido |
+|---|---:|---:|---:|
+| `s8_mem` | 95.2 | 51.9 | 56.4 |
+| `s8_mixmem` | 88.8 | 50.1 | 50.8 |
+| `s8_mixmem_big` | – | 52.6 | 52.3 |
+| `s8_mix` (sem bug) | 59.2 | – | 56.6 |
+| `s8_base` it300 (sem bug) | 37.2 | – | 38.6 |
+
+O `s8_mixmem` corrigido quase não muda entre odometria boa e ruim e segura a direção melhor que o `s8_mix` (2.1° contra 7.6° na média nominal). O que
+sobra de erro é quase todo strafe com muito escorregamento (~122 cm). Os treinos também foram conduzidos com o bug, então isto não é o limite do método.
+
+**Problema 2, escorregamento igual para todos os robôs do lote.** O coeficiente de rolagem era global, então cada lote via quase um só valor.
+Erro de strafe depois de 5 s (`slip_sweep.py`, novo, média esquerda/direita, cm):
+
+| rolagem | 1e-4 | 5e-4 | 2e-3 | 3.5e-3 | 5e-3 | 7e-3 |
+|---|---:|---:|---:|---:|---:|---:|
+| IK puro | 19 | 21 | 38 | 60 | 80 | 100 |
+| professor v4 | 23 | 23 | 18 | 11 | **4.5** | 46 |
+| professor v6 | 2.4 | 2.2 | 1.2 | 7.9 | **23** | 53 |
+
+* **Correção importante:** o v4 não se adapta ao escorregamento. Ele aprendeu uma compensação média que acerta em 5e-3, o único valor usado nas
+  avaliações até ontem. Os resultados do v4, do `s7v2` e do `tfh32` (e a comparação com o PID no `odom_stress2`) valem **só** para esse ponto.
+* O v6 se adapta de 1e-4 a 3.5e-3 e falha de 5e-3 para cima. A conferência automática da noite só barrava o v6 por roda boa, por isso deixou passar.
+* Limite físico: com 5e-3, 0.3 m/s de strafe pede ~5 rad/s a mais por roda (há 10). Com 1e-2, nem 10 bastam (0.24 m/s). A faixa de treino agora vai
+  até 7e-3 (0.33 m/s no máximo).
+* Solução: `--rolling-per-env`. O piso leva o coeficiente e o multiplicador de atrito por robô faz a variação. Com o mesmo coeficiente, os dois
+  caminhos concordam (IK, strafe 5 s, rolagem 1e-2 / 5e-3 / 2e-3: global 118.1 / 80.3 / 38.3 cm, por robô 117.1 / 79.7 / 38.4; abaixo de 2e-3 não conferido).
+
+**Problema 3, inclinação (risco no robô real).** Com 1° a mais na leitura da IMU (gravidade e aceleração), o `s7v2` vai de 15.5 para **44.5** (nominal) e de 25.4
+para 52.9 (all_bad). A causa provável é a mesma normalização: na simulação o piso e a IMU são perfeitamente nivelados. Não levar `s7v2` ao robô sem zerar a
+inclinação medida em repouso. O `tfh32` não foi testado, mas treinou nas mesmas condições.
+
+**Mudanças:** desvio mínimo de 0.05 no normalizador do aluno (`--std-floor`; checkpoints antigos ficam iguais), `--tilt` (até 2° de montagem
+da IMU e até 2° de piso por episódio, só nos sensores do aluno), nível `tilt` na avaliação (1° + 1°), gravação atômica de checkpoint.
+
+**Fila nova** (bb8, `/draft-nvme/alls/run_s9.sh`, log `adapt/s9.log`, lançada 13:37; rodar de novo retoma de onde parou): professor v7 = v6 it600 + 400
+iterações com um escorregamento por robô → `slip_sweep.py` escolhe a melhor versão e **para tudo** se o pior strafe até 5e-3 passar de 15 cm →
+`s9_mixmem`, `s9_mix`, avaliação → `s9_mixmem_big`, `s9_mem`, `s9_base`, avaliação.
+
+**Consequência para o PID forte:** ajustar e avaliar em vários escorregamentos, não só em 5e-3.

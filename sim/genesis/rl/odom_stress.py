@@ -35,6 +35,7 @@ LEVELS2 = dict(**LEVELS,
                switch=("gicp_v2", dict(sched=[(3.0, BAD), (6.0, GOOD)])),      # good -> all_bad -> good
                yaw_scale=("gicp_v2", dict(yaw_scale=0.28)),                    # small_gicp missing 28% of every turn
                moving_obj=("gicp_v2", dict(obj_v=0.05)),                       # bias NOT in any training
+               tilt=("gicp_v2", {}, dict(tilt=1.0)),      # 1 deg of IMU mounting tilt + 1 deg of floor slope
                low_slip=("gicp_v2", {}, dict(roller_rolling_friction=(5e-4, 5e-4))),   # closer to commercial wheels
                low_slip_bad=("gicp", ALL_BAD, dict(roller_rolling_friction=(5e-4, 5e-4))))
 SCEN = list(pb.SCEN)
@@ -43,7 +44,7 @@ SCEN = list(pb.SCEN)
 def run(a):
     from check_dt import load_policy
     from holodex_env import PRIV, EnvCfg, HolodexEnv
-    from train_student import ODOM_PRESETS
+    from train_student import ODOM_PRESETS, Tilt
     env = HolodexEnv(a.n_envs, EnvCfg(dt=0.002, roller_rolling_friction=(5e-3,) * 2, pos_err_max=1e9,
                                       friction_surface=(0.4, 1.2), com_shift_x=(-0.03, 0.03), com_shift_y=(0.0, 0.0),
                                       payload_kg=(0.0, 0.0)), backend=a.backend, seed=0)
@@ -121,9 +122,18 @@ def run(a):
             assert len(set(scales)) == 1, scales
             group = ar % len(acts)
 
+            deg = (phys[0] if phys else {}).get("tilt", 0.0)
+            tilt = [None]
+
             def act(obs, priv):
-                return torch.stack([f(obs, priv) for f in acts], 1)[ar, group]
-            act.reset = lambda: [f.reset() for f in acts]
+                o = tilt[0](obs) if deg else obs    # students only; the teacher is the clean upper bound
+                return torch.stack([f(o if i > 1 else obs, priv) for i, f in enumerate(acts)], 1)[ar, group]
+
+            def reset():
+                tilt[0] = Tilt(env, deg, exact=True)
+                for f in acts:
+                    f.reset()
+            act.reset = reset
             r = roll(act, 3)
             for i, tag in enumerate(tags):
                 res[lev, tag] = {s: tuple(x[i::len(acts)] for x in v) for s, v in r.items()}

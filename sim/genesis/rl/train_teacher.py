@@ -21,10 +21,12 @@ from holodex_env import PRIV, EnvCfg, HolodexEnv  # noqa: E402
 
 
 class Normalizer(nn.Module):
-    """Running mean/std of the inputs (saved with the policy, frozen at deploy)."""
+    """Running mean/std of the inputs (saved with the policy, frozen at deploy). floor: smallest std used. Gravity z
+    barely changes in simulation (std ~5e-6 m/s^2), so without a floor any rounding or tilt saturates that input."""
 
-    def __init__(self, n):
+    def __init__(self, n, floor=0.0):
         super().__init__()
+        self.floor = floor
         self.register_buffer("mean", torch.zeros(n))
         self.register_buffer("var", torch.ones(n))
         self.register_buffer("count", torch.tensor(1e-4))
@@ -37,7 +39,7 @@ class Normalizer(nn.Module):
         self.count = tot
 
     def forward(self, x):
-        return ((x - self.mean) / (self.var.sqrt() + 1e-6)).clamp(-5, 5)
+        return ((x - self.mean) / (self.var.sqrt().clamp(min=self.floor) + 1e-6)).clamp(-5, 5)
 
 
 def mlp(i, o, hidden=(512, 256, 128)):
@@ -81,6 +83,7 @@ def main():
     ap.add_argument("--action-scale", type=float, default=5.0, help="rad/s per unit of residual action (saved in ckpt)")
     ap.add_argument("--act-delay", default="0,0", help="loop latency range [ms] 'lo,hi', sampled per episode (20 ms steps)")
     ap.add_argument("--rolling", type=float, nargs=2, default=None, help="roller rolling friction range (slip), log-uniform")
+    ap.add_argument("--rolling-per-env", action="store_true", help="each robot draws its own slip (EnvCfg.rolling_per_env)")
     ap.add_argument("--rolling-resample", type=float, default=10.0, help="[s], one value for all robots")
     ap.add_argument("--reward", nargs="*", default=[], help="reward scale overrides, e.g. heading=1.0")
     a = ap.parse_args()
@@ -89,6 +92,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     a.act_delay = tuple(round(float(x) / 20) for x in a.act_delay.split(","))
     cfg = EnvCfg(dt=a.dt, action_scale=a.action_scale, act_delay=a.act_delay, rolling_resample_s=a.rolling_resample,
+                 rolling_per_env=a.rolling_per_env,
                  **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {}))
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
     print("reward scales", cfg.reward_scales, "action_scale", cfg.action_scale)

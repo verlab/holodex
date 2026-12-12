@@ -50,7 +50,8 @@ def load_policy(path, env, odom=None):
                 motion, _ = load_motion(m["ckpt"], env.dev)
             motion.load_state_dict(m["model"])
             motion.eval()
-        st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"], ck.get("d", 128), ck.get("layers", 2)).to(env.dev).eval()
+        st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"], ck.get("d", 128), ck.get("layers", 2),
+                     ck.get("std_floor", 0.0)).to(env.dev).eval()
         st.load_state_dict(ck["model"])
         nodone = torch.zeros(env.n, dtype=torch.bool, device=env.dev)
         window = None

@@ -35,9 +35,9 @@ TOKEN, MAX_AGE = 128, 15        # motion token size (train_motion.TOKEN); age bu
 
 
 class Student(nn.Module):
-    def __init__(self, arch, n_obs, n_act, hist, d=128, layers=2):
+    def __init__(self, arch, n_obs, n_act, hist, d=128, layers=2, std_floor=0.0):
         super().__init__()
-        self.arch, self.n_obs, self.norm = arch, n_obs, Normalizer(n_obs)
+        self.arch, self.n_obs, self.norm = arch, n_obs, Normalizer(n_obs, std_floor)
         if arch == "mlp":
             self.net = mlp(n_obs * hist, n_act, (512, 256, 128))
         elif arch == "gru":
@@ -100,6 +100,38 @@ class Hist:
             self.long = torch.cat([self.long[:, 1:], self.acc[:, None] / self.stride], 1)
             self.acc, self.k = torch.zeros_like(f), 0
         return torch.cat([self.long, self.short], 1)
+
+
+class Tilt:
+    """Student sensors on a real robot: the IMU is not mounted perfectly level (fixed in the body) and the floor slopes
+    (fixed in the world). Rotates gravity and accel by both and the gyro by the first; small angles. Each robot draws
+    up to `deg` of each per episode (exact=True: exactly `deg`, random direction). The teacher keeps the clean obs."""
+
+    def __init__(self, env, deg, exact=False):
+        self.env, self.rad, self.exact, self.mount = env, math.radians(deg), exact, None
+
+    def _draw(self):
+        n, dev = self.env.n, self.env.dev
+        ang, mag = 2 * math.pi * torch.rand(n, device=dev), torch.rand(n, device=dev)
+        mag = self.rad * (torch.ones_like(mag) if self.exact else mag)
+        return torch.stack([mag * torch.cos(ang), mag * torch.sin(ang)], -1)
+
+    @staticmethod
+    def _rot(t, v):                                         # v + theta x v, theta = (tx, ty, 0)
+        x, y = t[:, 0], t[:, 1]
+        return v + torch.stack([y * v[:, 2], -x * v[:, 2], x * v[:, 1] - y * v[:, 0]], -1)
+
+    def __call__(self, obs, done=None):
+        if self.mount is None:
+            self.mount, self.slope = self._draw(), self._draw()
+        elif done is not None:
+            self.mount = torch.where(done[:, None], self._draw(), self.mount)
+            self.slope = torch.where(done[:, None], self._draw(), self.slope)
+        yaw = self.env.yaw()
+        c, s, w = torch.cos(yaw), torch.sin(yaw), self.slope
+        t = self.mount + torch.stack([c * w[:, 0] + s * w[:, 1], -s * w[:, 0] + c * w[:, 1]], -1)
+        return torch.cat([obs[:, :3], self._rot(self.mount, obs[:, 3:6]), self._rot(t, obs[:, 6:9]),
+                          self._rot(t, obs[:, 9:12]), obs[:, 12:]], -1)
 
 
 # Calibrated from gicp_sim.py (robot's exact small_gicp VGICP pipeline at 20 Hz on noisy Astra depth), then inflated
@@ -455,7 +487,10 @@ def main():
     ap.add_argument("--accum", type=int, default=1, help="split each minibatch to save VRAM (same optimizer steps)")
     ap.add_argument("--d", type=int, default=128, help="gru/tf width")
     ap.add_argument("--layers", type=int, default=2, help="tf layers")
+    ap.add_argument("--std-floor", type=float, default=0.05, help="smallest input std in the normalizer (older runs: 0)")
     ap.add_argument("--rolling", type=float, nargs=2, default=None, help="roller rolling friction range (slip), log-uniform")
+    ap.add_argument("--rolling-per-env", action="store_true", help="each robot draws its own slip (EnvCfg.rolling_per_env)")
+    ap.add_argument("--tilt", type=float, default=0.0, help="[deg] IMU mounting tilt and floor slope, up to this each")
     ap.add_argument("--rolling-resample", type=float, default=10.0, help="[s], one value for all robots")
     ap.add_argument("--pos-err-max", type=float, default=0.25,
                     help="[m]; beyond the teacher's 0.25 its label uses the position error shortened to 0.25")
@@ -487,7 +522,7 @@ def main():
         feat = DepthFeat(env, motion)
     else:
         env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, act_delay=a.act_delay, pos_err_max=a.pos_err_max,
-                                          rolling_resample_s=a.rolling_resample,
+                                          rolling_resample_s=a.rolling_resample, rolling_per_env=a.rolling_per_env,
                                           **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {})), backend=a.backend, seed=a.seed)
         if a.odom_preset:
             okw = dict(ODOM_PRESETS[a.odom_preset])
@@ -513,7 +548,7 @@ def main():
     teacher.load_state_dict(tk["model"])
     teacher.eval()
     env.cfg.action_scale = tk.get("action_scale", 5.0)         # the student acts in the teacher's action units
-    st = Student(a.arch, n_obs, env.num_actions, H, a.d, a.layers).to(dev)
+    st = Student(a.arch, n_obs, env.num_actions, H, a.d, a.layers, a.std_floor).to(dev)
     groups = [dict(params=st.parameters())] + ([dict(params=motion.parameters(), lr=a.enc_lr)] if motion else [])
     opt = torch.optim.Adam(groups, lr=a.lr)
     start_it = 0
@@ -529,19 +564,22 @@ def main():
         print(f"resumed {last_path} from iter {start_it}", flush=True)
     print(f"student {a.arch}: {sum(p.numel() for p in st.parameters()):,} params, window {H}")
 
-    def save(path, it):
-        torch.save(dict(model=st.state_dict(), opt=opt.state_dict(), arch=a.arch, hist=H, long=a.long, stride=a.stride, d=a.d, layers=a.layers, n_obs=n_obs,
+    def save(path, it):                                     # atomic: a power cut must not leave a truncated last.pt
+        torch.save(dict(model=st.state_dict(), opt=opt.state_dict(), arch=a.arch, hist=H, long=a.long, stride=a.stride, d=a.d, layers=a.layers,
+                        std_floor=a.std_floor, tilt=a.tilt, n_obs=n_obs,
                         n_act=env.num_actions, iter=it, teacher=a.teacher, dt=a.dt, action_scale=env.cfg.action_scale,
                         act_delay=a.act_delay,
                         odom=okw if a.odom else None,
                         motion=dict(model=motion.state_dict(), ckpt=a.motion, dcfg=dcfg.__dict__,
                                     res=mck["res"], s2d=mck.get("s2d", 0), prior=mck.get("prior", False),
                                     every=mck["every"], gap=mck["gap"]) if motion else None),
-                   path)
+                   path + ".tmp")
+        os.replace(path + ".tmp", path)
 
     obs, priv = env.reset()
     env.step_count[:] = torch.randint(0, env.max_steps, (N,), device=dev)  # desync, as in the teacher run
-    f = feat(obs, priv, nodone.to(dev))
+    tilt = Tilt(env, a.tilt) if a.tilt else (lambda obs, done=None: obs)
+    f = feat(tilt(obs), priv, nodone.to(dev))
     window = Hist(a.hist, a.long, a.stride)
     hist = window(f)
 
@@ -589,7 +627,7 @@ def main():
                 df = done.float()
                 ep_stats += torch.stack([df.sum(), (ep_rew * df).sum(), (head * df).sum(), info["fell"].float().sum()])
                 ep_rew.masked_fill_(done, 0.0)
-                hist = window(feat(obs, priv, done), done)
+                hist = window(feat(tilt(obs, done), priv, done), done)
         # ------------------------------------------------------------ supervised update on this rollout
         st.train()
         st.norm.update((buf_h[:, ::8].float() if a.long else buf_h)[..., :n_obs].flatten(0, 2))

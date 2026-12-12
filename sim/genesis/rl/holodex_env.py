@@ -62,6 +62,10 @@ class EnvCfg:
     # randomized; Genesis only has a global setter -> one value for all envs, resampled every rolling_resample_s.
     roller_rolling_friction: tuple = (2e-3, 1e-2)  # [m] torque = coef x normal force; (0, 0) = off
     rolling_resample_s: float = 10.0
+    # one value per robot, redrawn at reset: the rollers' coefficient is set to 0 and the floor carries it, because
+    # Genesis' per-env friction ratio also scales rolling friction (contact = max of the pair). Half the robots draw
+    # log-uniform from the range, half uniform from its upper part (the slippery wheels log-uniform rarely gives).
+    rolling_per_env: bool = False
     rolling_log: bool = False              # log-uniform draw, for ranges that reach near-zero slip (good wheels)
     roller_frictionloss: tuple = (1e-4, 1e-4)  # [N m] bearing friction per roller (MJCF default; barely matters)
     roller_damping: tuple = (2e-4, 2e-4)       # [N m s/rad] per roller (MJCF default)
@@ -101,6 +105,7 @@ def wrap(a):
     return torch.remainder(a + math.pi, 2 * math.pi) - math.pi
 
 
+FLOOR_ROLLING = 0.015                  # [m] floor coefficient with rolling_per_env; its ratio (<= 1) sets the rest
 DELAY_MAX = 4                          # [control steps] largest act_delay; fixes the size of the in-flight priv block
 
 
@@ -124,7 +129,8 @@ class HolodexEnv:
             vis_options=gs.options.VisOptions(show_world_frame=False), show_viewer=viewer,
             viewer_options=gs.options.ViewerOptions(camera_pos=(-2.0, -2.5, 1.8), camera_lookat=(-0.6, 0.0, 0.1),
                                                     refresh_rate=30)), **self._scene_opts()})
-        self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.01))
+        self.floor = self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(
+            friction=0.01, **(dict(friction_rolling=FLOOR_ROLLING) if cfg.rolling_per_env else {})))
         self.robot = self.scene.add_entity(gs.morphs.MJCF(file=MJCF, pos=(0, 0, Z0)))
         self.cam = self.scene.add_camera(res=camera_res, fov=40, GUI=False, debug=True) if camera_res else None
         self._add_entities()
@@ -166,6 +172,9 @@ class HolodexEnv:
         self.num_privileged = HolodexEnv.num_privileged + (4 * DELAY_MAX + 1 if self.n_delay else 0)
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
+        if cfg.rolling_per_env:
+            self.rolling = z(1)
+            self.solver.set_geoms_friction_rolling(0.0, self.roller_geoms)
         self._post_build()
         self._resample_rolling()
         self.reset_idx(torch.arange(n_envs, device=self.dev))
@@ -195,6 +204,8 @@ class HolodexEnv:
         self.cmd[envs] = self._new_cmd(len(envs))
 
     def _resample_rolling(self):
+        if self.cfg.rolling_per_env:
+            return                               # drawn in reset_idx
         lo, hi = self.cfg.roller_rolling_friction
         self.rolling = (math.exp(self._u((math.log(lo), math.log(hi)), 1).item()) if self.cfg.rolling_log
                         else self._u((lo, hi), 1).item())
@@ -213,6 +224,14 @@ class HolodexEnv:
         rb.set_qpos(self.qpos0.repeat(k, 1), envs_idx=envs, zero_velocity=True)
         # friction: surface factor x per-wheel factor, applied to the 14 rollers of each wheel
         self.friction[envs] = self._u(c.friction_surface, k, 1) * self._u(c.friction_wheel, k, 4)
+        if c.rolling_per_env:
+            lo, hi = c.roller_rolling_friction
+            r = torch.where(torch.rand(k, 1, device=self.dev) < 0.5, self._u((max(lo, 0.2 * hi), hi), k, 1),
+                            torch.exp(self._u((math.log(lo), math.log(hi)), k, 1)))
+            self.rolling[envs] = r
+            # x surface friction, as the global path does through the rollers' ratio (per-wheel factor averaged)
+            self.solver.set_geoms_friction_ratio(r * self.friction[envs].mean(-1, keepdim=True) / FLOOR_ROLLING,
+                                                 [self.floor.geoms[0].idx], envs_idx=envs)
         links = [l for w in self.roller_links for l in w]
         rb.set_friction_ratio(self.friction[envs].repeat_interleave(14, dim=1), links, envs_idx=envs)
         rb.set_dofs_frictionloss(self._u(c.roller_frictionloss, k, 56), self.roller_dofs, envs_idx=envs)
@@ -314,7 +333,8 @@ class HolodexEnv:
         pos_err = torch.stack([cy * e[:, 0] + sy * e[:, 1], -sy * e[:, 0] + cy * e[:, 1]], -1)
         yaw_obs = wrap(self.yaw_est - self.heading_ref)
         obs = torch.cat([self.cmd, gyro, accel, gravity, wheel_vel, self.action, yaw_obs[:, None]], -1)
-        rolling = torch.full((self.n, 1), self.rolling * 100, device=self.dev)   # x100: O(1) for the network
+        # x100: O(1) for the network
+        rolling = self.rolling * 100 if c.rolling_per_env else torch.full((self.n, 1), self.rolling * 100, device=self.dev)
         priv = torch.cat([self.friction, self.payload_m, self.com_offset, self.torque0, heading_err[:, None], twist,
                           rolling, pos_err], -1)
         if self.n_delay:
