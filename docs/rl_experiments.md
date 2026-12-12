@@ -1753,3 +1753,38 @@ iterações com um escorregamento por robô → `slip_sweep.py` escolhe a melhor
 `s9_mixmem`, `s9_mix`, avaliação → `s9_mixmem_big`, `s9_mem`, `s9_base`, avaliação.
 
 **Consequência para o PID forte:** ajustar e avaliar em vários escorregamentos, não só em 5e-3.
+
+### 2026-12-12 tarde: controladores clássicos fortes (`classical.py`)
+Três controladores, um único conjunto de ganhos cada, para todas as rodas e odometrias:
+
+| nome | o que é |
+|---|---|
+| `pid` | o PID antigo em cascata, só reajustado |
+| `pidff` (PID forte) | direção pela IMU com correção lenta do GICP, rejeição de saltos, posição por odometria de rodas quando o GICP some, compensação **fixa** do escorregamento, observador da perturbação de giro |
+| `kf` (adaptativo) | `pidff` + filtro de Kalman que estima o escorregamento em x e y durante o movimento |
+
+* Com a velocidade das rodas conhecida, o modelo do `kf` é linear (posição e eficiência da roda), então o filtro é exato fora o atraso. Leituras atrasadas são
+  comparadas com a estimativa do instante em que foram tiradas (no robô: carimbo de tempo). `pidff` e `kf` desconfiam mais da odometria quando ela surpreende muito.
+* Ajuste: busca por entropia cruzada, 12 gerações × 128 ganhos, 8192 robôs, rolagem 1e-4 a 7e-3 por robô e odometria `mix`, como no treino dos
+  alunos. Robôs novos na escolha final e no número reportado. Usa os mesmos 9 cenários da avaliação (os alunos treinam com comandos
+  aleatórios) e recebe o atraso exato da odometria (os alunos não): as duas coisas favorecem o lado clássico.
+
+**Conferência antes do ajuste** (valores iniciais escolhidos à mão, 256 robôs, 5 s, 5 comandos; não comparar com as tabelas de 10 s). Strafe, cm / graus:
+
+| rolagem, odometria | `pid` | `pidff` | `kf` |
+|---|---:|---:|---:|
+| 5e-3, ideal | 6.4 / 1.4 | 3.2 / 0.5 | **1.3** / 0.5 |
+| 5e-3, `gicp_v2` | 7.6 / 2.7 | 5.6 / 0.6 | **4.5** / 0.6 |
+| 5e-3, `all_bad` | 17.9 / 10.4 | **14.6** / 0.5 | 15.5 / 0.6 |
+| 5e-3, sem odometria | 70.5 / 0.6 | 27.6 / 0.4 | 27.6 / 0.4 |
+| 5e-4, `gicp_v2` | 4.0 / 1.7 | 9.4 / 0.2 | **3.9** / 0.2 |
+| 5e-4, `all_bad` | 17.1 / 10.0 | 22.5 / 0.2 | **15.9** / 0.2 |
+| 5e-4, sem odometria | **8.0** / 0.1 | 66.8 / 0.1 | 66.8 / 0.1 |
+
+* O `kf` acerta o escorregamento (eficiência estimada 0.52 e 0.92, real 0.52 e 0.92 com odometria ideal).
+* Sem odometria o escorregamento não é observável por ele, e a compensação fixa atrapalha nas rodas boas. É onde um aluno ainda pode ganhar, se
+  conseguir inferir a roda pela IMU e pelos encoders.
+* Com odometria boa, a referência clássica ficou bem mais forte que a usada até aqui. O aluno precisa vencer esta, não a antiga.
+
+**Fila** (bb8, `run_s9v2.sh`, log `adapt/s9v2.log`): assume depois da checagem do professor v7, ajusta os três controladores, depois segue com os alunos. A avaliação
+`eval_s9` põe alunos e controladores nos mesmos 10 níveis, com `mid_slip` (2e-3) novo.

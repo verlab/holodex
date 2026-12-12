@@ -21,6 +21,7 @@ import sys
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import classical  # noqa: E402
 import pid_baseline as pb  # noqa: E402
 
 ALL_BAD = dict(lost_w_thresh=0.4, lost_w_rate=0.7, jump_pos=0.25, jump_yaw=0.12, jump_tail_p=0.3, degen_p=1.0,
@@ -36,6 +37,7 @@ LEVELS2 = dict(**LEVELS,
                yaw_scale=("gicp_v2", dict(yaw_scale=0.28)),                    # small_gicp missing 28% of every turn
                moving_obj=("gicp_v2", dict(obj_v=0.05)),                       # bias NOT in any training
                tilt=("gicp_v2", {}, dict(tilt=1.0)),      # 1 deg of IMU mounting tilt + 1 deg of floor slope
+               mid_slip=("gicp_v2", {}, dict(roller_rolling_friction=(2e-3, 2e-3))),
                low_slip=("gicp_v2", {}, dict(roller_rolling_friction=(5e-4, 5e-4))),   # closer to commercial wheels
                low_slip_bad=("gicp", ALL_BAD, dict(roller_rolling_friction=(5e-4, 5e-4))))
 SCEN = list(pb.SCEN)
@@ -117,7 +119,7 @@ def run(a):
             for p in a.policy:
                 tag, ck = p.split(":")
                 tags.append(tag)
-                acts.append(load_policy(ck, env, kw))
+                acts.append(classical.load(ck[4:], env, kw) if ck.startswith("ctl@") else load_policy(ck, env, kw))
                 scales.append(env.cfg.action_scale)
             assert len(set(scales)) == 1, scales
             group = ar % len(acts)
@@ -166,7 +168,8 @@ if __name__ == "__main__":
     ap.add_argument("--backend", default="cuda")
     ap.add_argument("--n-envs", type=int, default=2048, help="multiple of 256")
     ap.add_argument("--teacher", default="")
-    ap.add_argument("--policy", action="append", default=[], metavar="TAG:CKPT")
+    ap.add_argument("--policy", action="append", default=[], metavar="TAG:CKPT",
+                    help="student checkpoint, or ctl@FILE saved by classical.py (with --policies-only)")
     ap.add_argument("--policies-only", action="store_true", help="no PID; adds the LEVELS2 conditions")
     ap.add_argument("--levels", default="", help="comma-separated subset")
     ap.add_argument("--out", required=True)
