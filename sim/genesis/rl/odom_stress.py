@@ -29,6 +29,14 @@ ALL_BAD = dict(lost_w_thresh=0.4, lost_w_rate=0.7, jump_pos=0.25, jump_yaw=0.12,
 LEVELS = dict(nominal=("gicp_v2", {}), all_bad=("gicp", ALL_BAD),
               drop50=("gicp_v2", dict(lost_p=0.6, lost_s=(0.5, 3.0))),
               blind=("gicp_v2", dict(lost_p=1e3, lost_s=(100.0, 200.0))))
+GOOD, BAD = ("gicp_v2", {}), ("gicp", ALL_BAD)
+# added 2026-12-12 for the adaptive students; a third entry changes the physics
+LEVELS2 = dict(**LEVELS,
+               switch=("gicp_v2", dict(sched=[(3.0, BAD), (6.0, GOOD)])),      # good -> all_bad -> good
+               yaw_scale=("gicp_v2", dict(yaw_scale=0.28)),                    # small_gicp missing 28% of every turn
+               moving_obj=("gicp_v2", dict(obj_v=0.05)),                       # bias NOT in any training
+               low_slip=("gicp_v2", {}, dict(roller_rolling_friction=(5e-4, 5e-4))),   # closer to commercial wheels
+               low_slip_bad=("gicp", ALL_BAD, dict(roller_rolling_friction=(5e-4, 5e-4))))
 SCEN = list(pb.SCEN)
 
 
@@ -41,6 +49,7 @@ def run(a):
                                       payload_kg=(0.0, 0.0)), backend=a.backend, seed=0)
     n, ar = env.n, torch.arange(env.n, device=env.dev)
     g = pb.sample_gains(256, env.dev)
+    os.makedirs(os.path.dirname(a.out), exist_ok=True)
 
     def roll(act, base):
         """-> {scenario: (|e| cm, |head| deg, fell)} per robot."""
@@ -89,8 +98,38 @@ def run(a):
         print(f"TUNE {lev}: set {best[lev]} gains {[round(x, 2) for x in g[best[lev]].tolist()]} "
               f"J stage1 {j[best[lev]]:.1f} stage2 {j2.min():.1f}; set 125: stage1 {j[125]:.1f}", flush=True)
 
-    for lev, (preset, ovr) in LEVELS.items():
+    def params(preset, ovr):
         kw = {**ODOM_PRESETS[preset], **ovr}
+        if "sched" in kw:
+            kw["sched"] = [(t, params(*c)) for t, c in kw["sched"]]
+        return kw
+
+    for lev, (preset, ovr, *phys) in (LEVELS2 if a.policies_only else LEVELS).items():
+        if a.levels and lev not in a.levels.split(","):
+            continue
+        kw = params(preset, ovr)
+        if a.policies_only:                     # every controller in one batch, robots interleaved
+            env.cfg.roller_rolling_friction = (phys[0] if phys else {}).get("roller_rolling_friction", (5e-3,) * 2)
+            env._resample_rolling()
+            tags, acts, scales = ["ik", "teacher"], [load_policy("", env), load_policy(a.teacher, env)], []
+            scales.append(env.cfg.action_scale)
+            for p in a.policy:
+                tag, ck = p.split(":")
+                tags.append(tag)
+                acts.append(load_policy(ck, env, kw))
+                scales.append(env.cfg.action_scale)
+            assert len(set(scales)) == 1, scales
+            group = ar % len(acts)
+
+            def act(obs, priv):
+                return torch.stack([f(obs, priv) for f in acts], 1)[ar, group]
+            act.reset = lambda: [f.reset() for f in acts]
+            r = roll(act, 3)
+            for i, tag in enumerate(tags):
+                res[lev, tag] = {s: tuple(x[i::len(acts)] for x in v) for s, v in r.items()}
+                show(lev, tag, res[lev, tag])
+            torch.save(dict(res=res), a.out)
+            continue
         tune(lev, kw)
         if lev == "nominal":
             for tag, ck in (("ik", ""), ("teacher", a.teacher)):
@@ -118,5 +157,7 @@ if __name__ == "__main__":
     ap.add_argument("--n-envs", type=int, default=2048, help="multiple of 256")
     ap.add_argument("--teacher", default="")
     ap.add_argument("--policy", action="append", default=[], metavar="TAG:CKPT")
+    ap.add_argument("--policies-only", action="store_true", help="no PID; adds the LEVELS2 conditions")
+    ap.add_argument("--levels", default="", help="comma-separated subset")
     ap.add_argument("--out", required=True)
     run(ap.parse_args())

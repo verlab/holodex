@@ -35,7 +35,7 @@ TOKEN, MAX_AGE = 128, 15        # motion token size (train_motion.TOKEN); age bu
 
 
 class Student(nn.Module):
-    def __init__(self, arch, n_obs, n_act, hist, d=128):
+    def __init__(self, arch, n_obs, n_act, hist, d=128, layers=2):
         super().__init__()
         self.arch, self.n_obs, self.norm = arch, n_obs, Normalizer(n_obs)
         if arch == "mlp":
@@ -49,7 +49,7 @@ class Student(nn.Module):
                 self.tok, self.age = nn.Linear(TOKEN, d), nn.Embedding(MAX_AGE + 1, d)
             self.pos = nn.Parameter(torch.zeros(hist, d))
             layer = nn.TransformerEncoderLayer(d, 4, 2 * d, dropout=0.0, batch_first=True, norm_first=True)
-            self.tf = nn.TransformerEncoder(layer, 2, enable_nested_tensor=False)
+            self.tf = nn.TransformerEncoder(layer, layers, enable_nested_tensor=False)
             self.head = mlp(d, n_act, (128,))
             # causal, so the deployed model can stream with a KV cache and give the same answer
             self.register_buffer("mask", nn.Transformer.generate_square_subsequent_mask(hist))
@@ -73,6 +73,33 @@ def push(hist, obs, done):
     """Slide the window; a reset env restarts its window filled with its first observation."""
     new = torch.cat([hist[:, 1:], obs[:, None]], 1)
     return torch.where(done[:, None, None], obs[:, None].expand_as(hist), new)
+
+
+class Hist:
+    """Student input window: the last H steps, optionally preceded by L older tokens, each the mean of `stride` steps
+    (L=32, stride=10 -> 6.4 s of context). A reset env restarts with its first observation everywhere."""
+
+    def __init__(self, H, L=0, stride=10):
+        self.H, self.L, self.stride, self.short, self.k = H, L, stride, None, 0
+
+    def __call__(self, f, done=None):
+        if self.short is None:
+            self.short = f[:, None].repeat(1, self.H, 1)
+            if self.L:
+                self.long, self.acc = f[:, None].repeat(1, self.L, 1), torch.zeros_like(f)
+        else:
+            done = torch.zeros(len(f), dtype=torch.bool, device=f.device) if done is None else done
+            self.short = push(self.short, f, done)
+            if self.L:
+                self.long = torch.where(done[:, None, None], f[:, None], self.long)
+                self.acc = torch.where(done[:, None], f * self.k, self.acc)
+        if not self.L:
+            return self.short
+        self.acc, self.k = self.acc + f, self.k + 1
+        if self.k == self.stride:
+            self.long = torch.cat([self.long[:, 1:], self.acc[:, None] / self.stride], 1)
+            self.acc, self.k = torch.zeros_like(f), 0
+        return torch.cat([self.long, self.short], 1)
 
 
 # Calibrated from gicp_sim.py (robot's exact small_gicp VGICP pipeline at 20 Hz on noisy Astra depth), then inflated
@@ -121,12 +148,36 @@ ODOM_PRESETS = dict(
 )
 
 
+# Odom(mix=True): every robot draws its own odometry quality, redrawn every 2-10 s, so one episode goes good -> bad ->
+# gone -> good. (best, worst) per parameter; quality q in [0, 1] interpolates, with a per-parameter factor 0.5-1.5.
+MIX = dict(noise=(0.04, 0.12), pose_noise=(0.0005, 0.004), yaw_noise=(0.0005, 0.004), speed_pos_noise=(0.0, 0.02),
+           speed_yaw_noise=(0.0, 0.008), drift_pos_m=(0.003, 0.05), drift_yaw_m=(0.001, 0.01),
+           drift_yaw_rad=(0.003, 0.04), degen_p=(0.0, 1.0), degen_pos_noise=(0.01, 0.03),
+           degen_yaw_noise=(0.003, 0.01), degen_twist_noise=(0.1, 0.45), degen_drift_pos=(0.03, 0.12),
+           degen_drift_yaw=(0.05, 0.18), reject_p=(0.0, 0.2), lost_w_rate=(0.0, 0.9), jump_pos=(0.03, 0.3),
+           jump_yaw=(0.01, 0.15), jump_tail_p=(0.1, 0.35), yaw_scale=(0.0, 0.35))
+MAX_DELAY = 8                          # [control steps] ring size when the delay varies (mix, sched)
+
+
+def on(x):
+    return torch.is_tensor(x) or x > 0.0
+
+
+def col(x):
+    return x[:, None] if torch.is_tensor(x) else x
+
+
 class Odom:
     """obs + external odometry, delayed and noisy (the bound for D). twist only (default): the true body twist.
     pose=True also gives what scan-matching odometry (small_gicp on Orbbec) lets the robot compute: heading error and
     position error vs the commanded reference, plus a valid flag. Supports both legacy time-based drift/loss and the
     gicp_sim-calibrated model (distance/rotation drift, speed-dependent and degenerate-axis noise, single-frame
-    rejections, rotation-driven LOST with heading-return recovery, and heavy-tailed relocalization jumps)."""
+    rejections, rotation-driven LOST with heading-return recovery, and heavy-tailed relocalization jumps).
+    yaw_scale: fraction of every rotation the scan matcher misses (real small_gicp, 2026-12-04: 0.15-0.37).
+    obj_v [m/s]: pose and twist follow a moving object, constant direction per robot (held out: never trained on).
+    sched: [(from_s, params)], switches the parameters during the run (eval). mix: see MIX (training).
+    mem: adds what a controller would remember through a loss: heading from the BNO re-anchored to the last valid pose,
+    last valid position error, and the age of that reading."""
 
     def __init__(self, delay, noise, pose=False, hz=50.0, pose_noise=0.005, drift=0.0, lost_p=0.0, lost_s=(0.5, 3.0),
                  jump=0.02, ctrl_dt=0.02, yaw_noise=None, speed_pos_noise=0.0, speed_yaw_noise=0.0,
@@ -134,7 +185,10 @@ class Odom:
                  degen_p=0.0, degen_pos_noise=0.0, degen_yaw_noise=0.0, degen_twist_noise=0.0,
                  degen_drift_pos=0.0, degen_drift_yaw=0.0, reject_p=0.0,
                  lost_w_thresh=0.7, lost_w_rate=0.0, lost_min_s=0.8, lost_max_s=5.0, lost_recover_rad=0.52,
-                 jump_pos=None, jump_yaw=None, jump_tail_p=0.0, jump_tail_mult=3.0):
+                 jump_pos=None, jump_yaw=None, jump_tail_p=0.0, jump_tail_mult=3.0,
+                 yaw_scale=0.0, obj_v=0.0, sched=(), mix=False, mem=False):
+        self.yaw_scale, self.obj_v = float(yaw_scale), float(obj_v)
+        self.mix, self.mem, self.sched = bool(mix), bool(mem), list(sched)
         self.delay, self.noise, self.pose, self.ring = int(round(delay)), float(noise), bool(pose), None
         self.hz, self.dt = float(hz), float(ctrl_dt)
         self.every = max(1, round(1.0 / (self.hz * self.dt)))        # kept for inspection; cadence uses exact floor
@@ -158,7 +212,33 @@ class Odom:
         self.jump_yaw = self.jump if jump_yaw is None else float(jump_yaw)
         self.jump_tail_p, self.jump_tail_mult = float(jump_tail_p), float(jump_tail_mult)
         self.dim = 3 + 4 * self.pose
+        self.out_dim = self.dim + 4 * self.mem
+        self.n_ring = 1 + (max(MAX_DELAY, self.delay) if self.mix or self.sched else self.delay)
         self.k = 0
+
+    def _remix(self, m, ep):
+        """New odometry quality for the robots in m; ep = those starting an episode (also delay, rate, blind)."""
+        n, dev = len(m), m.device
+        u = lambda lo=0.0, hi=1.0: lo + (hi - lo) * torch.rand(n, device=dev)  # noqa: E731
+        sel = u()
+        q = torch.where(sel < 0.4, u(0.0, 0.2), torch.where(sel < 0.75, u(0.2, 0.8), u(0.7, 1.0)))
+        new = {k: lo + (hi - lo) * (q * u(0.5, 1.5)).clamp(max=1.0) for k, (lo, hi) in MIX.items()}
+        new["lost_p"] = torch.where(sel < 0.4, 0.01, 0.8 * u() ** 3)
+        new["yaw_scale"] = new["yaw_scale"] * (u() < 0.3)
+        for k, v in new.items():
+            old = getattr(self, k)
+            setattr(self, k, torch.where(m, v, old) if torch.is_tensor(old) else v)
+        dg, ddir = self._sample_degen(n, dev)
+        self.degen = torch.where(m, dg, self.degen)
+        self.degen_dir = torch.where(m[:, None], ddir, self.degen_dir)
+        self.delay = torch.where(ep, torch.randint(2, MAX_DELAY + 1, (n,), device=dev), self.delay)
+        self.hz = torch.where(ep, u(10.0, 20.0), self.hz)
+        self.blind = torch.where(ep, u() < 0.08, self.blind)
+        seg = torch.randint(round(2.0 / self.dt), round(10.0 / self.dt), (n,), device=dev)
+        self.seg = torch.where(m, seg, self.seg)
+        black = m & (self.blind | (u() < 0.1))
+        self.lost = torch.where(black, torch.where(self.blind, 10 ** 6, seg), self.lost)
+        self.lost_rot = self.lost_rot & ~black
 
     def _sample_degen(self, n, dev):
         degen = torch.rand(n, device=dev) < self.degen_p
@@ -168,10 +248,17 @@ class Odom:
     def __call__(self, obs, priv, done):
         tw = priv[:, PRIV["twist"]]
         if not self.pose:
-            self.ring = tw[:, None].repeat(1, self.delay + 1, 1) if self.ring is None else push(self.ring, tw, done)
+            self.ring = tw[:, None].repeat(1, self.n_ring, 1) if self.ring is None else push(self.ring, tw, done)
             return torch.cat([obs, self.ring[:, 0] + self.noise * torch.randn_like(tw)], -1)
         n, dev = len(obs), obs.device
-        if self.ring is None:
+        for t0, kw in self.sched:
+            if self.k == round(t0 / self.dt):
+                o = Odom(**{**kw, "pose": True, "ctrl_dt": self.dt})
+                assert o.delay < self.n_ring
+                for key in vars(o).keys() - {"ring", "k", "mem", "out_dim", "n_ring", "sched", "mix"}:
+                    setattr(self, key, getattr(o, key))
+        first = self.ring is None
+        if first:
             self.off = torch.zeros(n, 3, device=dev)            # drift of (heading, pos x, pos y)
             self.lost = torch.zeros(n, dtype=torch.long, device=dev)
             self.lost_rot = torch.zeros(n, dtype=torch.bool, device=dev)
@@ -180,8 +267,14 @@ class Odom:
             self.rej = torch.zeros(n, dtype=torch.bool, device=dev)
             self.degen, self.degen_dir = self._sample_degen(n, dev)
             self.held = torch.zeros(n, self.dim, device=dev)
+            self.m_off, self.m_ep = torch.zeros(n, device=dev), torch.zeros(n, 2, device=dev)
+            self.m_age, self.obj_dir = torch.zeros(n, device=dev), None
+            if self.mix:
+                self.seg = torch.zeros(n, dtype=torch.long, device=dev)
+                self.delay, self.hz = torch.zeros_like(self.seg), torch.zeros(n, device=dev)
+                self.blind = torch.zeros(n, dtype=torch.bool, device=dev)
         # Reset done envs (fully masked, no host sync)
-        if self.degen_p > 0.0:
+        if not self.mix and self.degen_p > 0.0:
             nd, ndir = self._sample_degen(n, dev)
             self.degen = torch.where(done, nd, self.degen)
             self.degen_dir = torch.where(done[:, None], ndir, self.degen_dir)
@@ -191,6 +284,10 @@ class Odom:
         self.lost_dyaw = torch.where(done, 0.0, self.lost_dyaw)
         self.lost_age = torch.where(done, 0, self.lost_age)
         self.rej = self.rej & ~done
+        if self.mix:
+            self.seg = self.seg - 1
+            ep = torch.ones_like(done) if first else done
+            self._remix(ep | (self.seg <= 0), ep)
 
         v_mag = tw[:, :2].norm(dim=-1)
         w_abs = tw[:, 2].abs()
@@ -200,7 +297,7 @@ class Odom:
         active = (~done).float()
         if self.drift > 0.0:
             self.off = self.off + (self.drift * math.sqrt(self.dt)) * active[:, None] * torch.randn_like(self.off)
-        if self.drift_pos_m > 0.0 or self.drift_yaw_m > 0.0 or self.drift_yaw_rad > 0.0 or self.degen_drift_pos > 0.0 or self.degen_drift_yaw > 0.0:
+        if any(map(on, (self.drift_pos_m, self.drift_yaw_m, self.drift_yaw_rad, self.degen_drift_pos, self.degen_drift_yaw))):
             ds = v_mag * self.dt * active
             dth = w_abs * self.dt * active
             s_pos = torch.where(self.degen, self.degen_drift_pos, self.drift_pos_m)
@@ -208,6 +305,14 @@ class Odom:
             dyaw = torch.sqrt(s_yaw_m.square() * ds + (self.drift_yaw_rad ** 2) * dth) * torch.randn(n, device=dev)
             dpos = (s_pos * torch.sqrt(ds))[:, None] * torch.randn(n, 2, device=dev)
             self.off = self.off + torch.cat([dyaw[:, None], dpos], -1)
+
+        if on(self.yaw_scale):
+            self.off = self.off - torch.nn.functional.pad((self.yaw_scale * tw[:, 2] * self.dt * active)[:, None], (0, 2))
+        if on(self.obj_v):
+            if self.obj_dir is None:
+                ang = 2 * math.pi * torch.rand(n, device=dev)
+                self.obj_dir = torch.stack([torch.cos(ang), torch.sin(ang)], -1)
+            self.off = self.off + torch.nn.functional.pad(self.obj_v * self.dt * active[:, None] * self.obj_dir, (1, 0))
 
         # Tracking loss state machine: advance active LOST, relocalize (with jump), then trigger new LOST
         in_lost = self.lost > 0
@@ -218,15 +323,15 @@ class Odom:
         self.lost = torch.where(rot_back, 0, (self.lost - 1).clamp(min=0))
         back = in_lost & (self.lost == 0)
         self.lost_rot = self.lost_rot & (self.lost > 0)
-        if self.jump_pos > 0.0 or self.jump_yaw > 0.0:
-            mult = torch.where(torch.rand(n, device=dev) < self.jump_tail_p, self.jump_tail_mult, 1.0) if self.jump_tail_p > 0.0 else 1.0
+        if on(self.jump_pos) or on(self.jump_yaw):
+            mult = torch.where(torch.rand(n, device=dev) < self.jump_tail_p, self.jump_tail_mult, 1.0) if on(self.jump_tail_p) else 1.0
             j = torch.cat([(self.jump_yaw * mult * torch.randn(n, device=dev))[:, None],
-                           (self.jump_pos * (mult[:, None] if torch.is_tensor(mult) else mult)) * torch.randn(n, 2, device=dev)], -1)
+                           (col(self.jump_pos) * col(mult)) * torch.randn(n, 2, device=dev)], -1)
             self.off = self.off + torch.where(back[:, None], j, 0.0)
 
         not_lost = (self.lost == 0) & ~back & ~done
         start_rot = torch.zeros(n, dtype=torch.bool, device=dev)
-        if self.lost_w_rate > 0.0:
+        if on(self.lost_w_rate):
             p_rot = torch.where(w_abs > self.lost_w_thresh,
                                 self.lost_w_rate * (w_abs / max(self.lost_w_thresh, 1e-6)) * self.dt, 0.0)
             start_rot = not_lost & (torch.rand(n, device=dev) < p_rot)
@@ -234,7 +339,7 @@ class Odom:
             self.lost_rot = self.lost_rot | start_rot
             self.lost_age = torch.where(start_rot, 0, self.lost_age)
             self.lost_dyaw = torch.where(start_rot, 0.0, self.lost_dyaw)
-        if self.lost_p > 0.0:
+        if on(self.lost_p):
             start_rand = not_lost & ~start_rot & (torch.rand(n, device=dev) < self.lost_p * self.dt)
             dur = torch.randint(*self.lost_steps, (n,), device=dev)
             self.lost = torch.where(start_rand, dur, self.lost)
@@ -243,8 +348,13 @@ class Odom:
             self.lost_dyaw = torch.where(start_rand, 0.0, self.lost_dyaw)
 
         pose = torch.cat([priv[:, PRIV["heading_err"]], priv[:, PRIV["pos_err"]]], -1) + self.off
-        x = torch.cat([tw, pose], -1)
-        self.ring = x[:, None].repeat(1, self.delay + 1, 1) if self.ring is None else push(self.ring, x, done)
+        tw_m = tw
+        if on(self.yaw_scale):
+            tw_m = torch.cat([tw[:, :2], ((1 - self.yaw_scale) * tw[:, 2])[:, None]], -1)
+        if on(self.obj_v):
+            tw_m = tw_m + torch.nn.functional.pad(self.obj_v * self.obj_dir, (0, 1))
+        x = torch.cat([tw_m, pose], -1)
+        self.ring = x[:, None].repeat(1, self.n_ring, 1) if self.ring is None else push(self.ring, x, done)
 
         # Measurement noise (white + speed-dependent + degenerate sliding axis)
         tw_sig = self.noise + torch.where(self.degen, self.degen_twist_noise * move, 0.0)
@@ -253,22 +363,37 @@ class Odom:
         n_tw = tw_sig[:, None] * torch.randn_like(tw)
         n_yaw = (yaw_sig * torch.randn(n, device=dev))[:, None]
         n_pos = pos_sig[:, None] * torch.randn(n, 2, device=dev)
-        if self.degen_pos_noise > 0.0:
+        if on(self.degen_pos_noise):
             n_pos = n_pos + (torch.where(self.degen, self.degen_pos_noise * move, 0.0)[:, None]
                              * torch.randn(n, 1, device=dev) * self.degen_dir)
-        y = self.ring[:, 0] + torch.cat([n_tw, n_yaw, n_pos], -1)
+        past = (self.ring[torch.arange(n, device=dev), self.n_ring - 1 - self.delay] if torch.is_tensor(self.delay)
+                else self.ring[:, self.n_ring - 1 - self.delay])
+        y = past + torch.cat([n_tw, n_yaw, n_pos], -1)
 
         # Exact fractional cadence (e.g. 20 Hz = 2/3-step alternation at 50 Hz) + single-frame rejections
-        due = (self.k == 0) or (math.floor(self.k * self.hz * self.dt + 1e-9)
-                                > math.floor((self.k - 1) * self.hz * self.dt + 1e-9))
-        if due and self.reject_p > 0.0:
-            self.rej = (self.lost == 0) & ~done & (torch.rand(n, device=dev) < self.reject_p * move)
+        if self.mix:
+            c = self.k * self.hz * self.dt
+            due = done | (torch.floor(c) > torch.floor(c - self.hz * self.dt)) | (self.k == 0)
+        else:
+            due = (self.k == 0) or (math.floor(self.k * self.hz * self.dt + 1e-9)
+                                    > math.floor((self.k - 1) * self.hz * self.dt + 1e-9))
+        if self.mix or (due and self.reject_p > 0.0):
+            rej = (self.lost == 0) & ~done & (torch.rand(n, device=dev) < self.reject_p * move)
+            self.rej = torch.where(due, rej, self.rej) if self.mix else rej
         ok = (self.lost == 0) & ~self.rej
         y = torch.cat([torch.where(ok[:, None], y, 0.0), ok[:, None].float()], -1)
         upd = done | due | ~ok                                  # loss/rejection shows at once (tracker reports it)
         self.held = torch.where(upd[:, None], y, self.held)
         self.k += 1
-        return torch.cat([obs, self.held], -1)
+        if not self.mem:
+            return torch.cat([obs, self.held], -1)
+        wrap = lambda a: torch.remainder(a + math.pi, 2 * math.pi) - math.pi  # noqa: E731
+        valid, bno, keep = self.held[:, 6] > 0.5, obs[:, 20], ~done
+        self.m_off = torch.where(valid, wrap(self.held[:, 3] - bno), self.m_off * keep)
+        self.m_ep = torch.where(valid[:, None], self.held[:, 4:6], self.m_ep * keep[:, None])
+        self.m_age = torch.where(valid, 0.0, self.m_age * keep + self.dt)
+        return torch.cat([obs, self.held, wrap(bno + self.m_off)[:, None], self.m_ep,
+                          (self.m_age / 5.0).clamp(max=1.0)[:, None]], -1)
 
 
 class DepthFeat:
@@ -323,6 +448,17 @@ def main():
     ap.add_argument("--odom-pose-noise", type=float, default=None, help="std, rad and m")
     ap.add_argument("--odom-drift", type=float, default=None, help="legacy pose random walk, rad and m per sqrt(s)")
     ap.add_argument("--odom-lost", type=float, default=None, help="baseline tracking-loss events per second")
+    ap.add_argument("--odom-mix", action="store_true", help="odometry quality drawn per robot, changing mid-episode (MIX)")
+    ap.add_argument("--mem", action="store_true", help="add the last valid heading/position and its age to the input")
+    ap.add_argument("--long", type=int, default=0, help="extra older tokens, each the mean of --stride steps")
+    ap.add_argument("--stride", type=int, default=10)
+    ap.add_argument("--accum", type=int, default=1, help="split each minibatch to save VRAM (same optimizer steps)")
+    ap.add_argument("--d", type=int, default=128, help="gru/tf width")
+    ap.add_argument("--layers", type=int, default=2, help="tf layers")
+    ap.add_argument("--rolling", type=float, nargs=2, default=None, help="roller rolling friction range (slip), log-uniform")
+    ap.add_argument("--rolling-resample", type=float, default=10.0, help="[s], one value for all robots")
+    ap.add_argument("--pos-err-max", type=float, default=0.25,
+                    help="[m]; beyond the teacher's 0.25 its label uses the position error shortened to 0.25")
     ap.add_argument("--motion", default="", help="tfd: stage-1 motion encoder checkpoint (train_motion.py)")
     ap.add_argument("--freeze-enc", type=int, default=50, help="tfd: encoder frozen for these iters")
     ap.add_argument("--aux-w", type=float, default=0.1, help="tfd: weight of the auxiliary twist NLL")
@@ -350,7 +486,9 @@ def main():
         motion = motion.to(env.dev)                     # stays in eval(): BatchNorm statistics frozen
         feat = DepthFeat(env, motion)
     else:
-        env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, act_delay=a.act_delay), backend=a.backend, seed=a.seed)
+        env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, act_delay=a.act_delay, pos_err_max=a.pos_err_max,
+                                          rolling_resample_s=a.rolling_resample,
+                                          **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {})), backend=a.backend, seed=a.seed)
         if a.odom_preset:
             okw = dict(ODOM_PRESETS[a.odom_preset])
             for arg, key in ((a.odom_delay, "delay"), (a.odom_noise, "noise"), (a.odom_hz, "hz"),
@@ -365,15 +503,17 @@ def main():
                            pose_noise=0.005 if a.odom_pose_noise is None else a.odom_pose_noise,
                            drift=0.0 if a.odom_drift is None else a.odom_drift,
                            lost_p=0.0 if a.odom_lost is None else a.odom_lost)
+        if a.odom:
+            okw.update(mix=a.odom_mix, mem=a.mem)
         feat = Odom(**okw) if a.odom else (lambda obs, priv, done: obs)
-    dev, N, T, H = env.dev, env.n, a.steps, a.hist
-    n_obs = env.num_obs + (feat.dim if a.odom else 0)                   # normalized part; tfd appends token + age after it
+    dev, N, T, H = env.dev, env.n, a.steps, a.hist + a.long
+    n_obs = env.num_obs + (feat.out_dim if a.odom else 0)                   # normalized part; tfd appends token + age after it
     tk = torch.load(a.teacher, map_location=dev)
     teacher = ActorCritic(tk["n_in"], tk["n_act"]).to(dev)
     teacher.load_state_dict(tk["model"])
     teacher.eval()
     env.cfg.action_scale = tk.get("action_scale", 5.0)         # the student acts in the teacher's action units
-    st = Student(a.arch, n_obs, env.num_actions, H).to(dev)
+    st = Student(a.arch, n_obs, env.num_actions, H, a.d, a.layers).to(dev)
     groups = [dict(params=st.parameters())] + ([dict(params=motion.parameters(), lr=a.enc_lr)] if motion else [])
     opt = torch.optim.Adam(groups, lr=a.lr)
     start_it = 0
@@ -390,7 +530,7 @@ def main():
     print(f"student {a.arch}: {sum(p.numel() for p in st.parameters()):,} params, window {H}")
 
     def save(path, it):
-        torch.save(dict(model=st.state_dict(), opt=opt.state_dict(), arch=a.arch, hist=H, n_obs=n_obs,
+        torch.save(dict(model=st.state_dict(), opt=opt.state_dict(), arch=a.arch, hist=H, long=a.long, stride=a.stride, d=a.d, layers=a.layers, n_obs=n_obs,
                         n_act=env.num_actions, iter=it, teacher=a.teacher, dt=a.dt, action_scale=env.cfg.action_scale,
                         act_delay=a.act_delay,
                         odom=okw if a.odom else None,
@@ -402,9 +542,18 @@ def main():
     obs, priv = env.reset()
     env.step_count[:] = torch.randint(0, env.max_steps, (N,), device=dev)  # desync, as in the teacher run
     f = feat(obs, priv, nodone.to(dev))
-    hist = f[:, None].expand(N, H, f.shape[-1]).clone()
+    window = Hist(a.hist, a.long, a.stride)
+    hist = window(f)
+
+    def label(obs, priv):
+        e = priv[:, PRIV["pos_err"]]
+        if a.pos_err_max > 0.25:
+            priv = priv.clone()
+            priv[:, PRIV["pos_err"]] = e * (0.25 / e.norm(dim=-1, keepdim=True).clamp(min=0.25))
+        return teacher.dist(torch.cat([obs, priv], -1)).mean.clamp(-1, 1)   # the env clamps too
+
     ep_rew = torch.zeros(N, device=dev)
-    buf_h = torch.zeros(T, N, H, f.shape[-1], device=dev)
+    buf_h = torch.zeros(T, N, H, f.shape[-1], device=dev, dtype=torch.float16 if a.long else torch.float32)
     buf_y = torch.zeros(T, N, env.num_actions, device=dev)
     if motion is not None:   # the delivered pair behind each window's newest token, for the aux loss / fine-tuning
         buf_p = torch.zeros(T, N, 2, *env.frames.shape[-2:], device=dev, dtype=torch.float16)
@@ -426,8 +575,8 @@ def main():
         gap = torch.zeros((), device=dev)
         with torch.no_grad():
             for t in range(T):
-                y = teacher.dist(torch.cat([obs, priv], -1)).mean.clamp(-1, 1)   # the env clamps too
-                s = st(hist)
+                y = label(obs, priv)
+                s = torch.cat([st(h) for h in hist.chunk(a.accum)])
                 act = torch.where(torch.rand(N, 1, device=dev) < beta, y, s)
                 buf_h[t], buf_y[t] = hist, y
                 if motion is not None:
@@ -440,29 +589,33 @@ def main():
                 df = done.float()
                 ep_stats += torch.stack([df.sum(), (ep_rew * df).sum(), (head * df).sum(), info["fell"].float().sum()])
                 ep_rew.masked_fill_(done, 0.0)
-                hist = push(hist, feat(obs, priv, done), done)
+                hist = window(feat(obs, priv, done), done)
         # ------------------------------------------------------------ supervised update on this rollout
         st.train()
-        st.norm.update(buf_h[..., :n_obs].flatten(0, 2))
+        st.norm.update((buf_h[:, ::8].float() if a.long else buf_h)[..., :n_obs].flatten(0, 2))
         xh, xy = buf_h.flatten(0, 1), buf_y.flatten(0, 1)
         tune = motion is not None and it >= a.freeze_enc
         if tune:
             xp, xl, xv = buf_p.flatten(0, 1), buf_l.flatten(0, 1), buf_v.flatten(0, 1)
         for _ in range(2):
             for mb in torch.randperm(xh.shape[0], device=dev).chunk(a.n_mb):
-                h = xh[mb]
-                aux = torch.zeros((), device=dev)
-                if tune:   # newest token with grad; older ones in the window stay as rolled out (truncated backprop)
-                    v = xv[mb]
-                    pr = proprio_prior(h[..., :n_obs], dcfg.pair_gap * env.every) if motion.n_prior else None
-                    tok, mu, lv = motion(feat.x(xp[mb, 0], xp[mb, 1]), pr)
-                    h = h.clone()
-                    h[:, -1, n_obs:-1] = tok * v[:, None]
-                    if v.any():
-                        aux = nll(mu[v], lv[v], xl[mb][v])
-                loss = ((st(h) - xy[mb]) ** 2).mean() + a.aux_w * aux
                 opt.zero_grad()
-                loss.backward()
+                total = 0.0
+                for part in mb.chunk(a.accum):
+                    h = xh[part].float()
+                    aux = torch.zeros((), device=dev)
+                    if tune:   # newest token with grad; older ones stay as rolled out (truncated backprop)
+                        v = xv[part]
+                        pr = proprio_prior(h[..., :n_obs], dcfg.pair_gap * env.every) if motion.n_prior else None
+                        tok, mu, lv = motion(feat.x(xp[part, 0], xp[part, 1]), pr)
+                        h = h.clone()
+                        h[:, -1, n_obs:-1] = tok * v[:, None]
+                        if v.any():
+                            aux = nll(mu[v], lv[v], xl[part][v])
+                    loss = (((st(h) - xy[part]) ** 2).mean() + a.aux_w * aux) * (len(part) / len(mb))
+                    loss.backward()
+                    total = total + loss.detach()
+                loss = total
                 nn.utils.clip_grad_norm_(st.parameters(), 1.0)
                 opt.step()
         n_done, s_rew, s_head, fell = ep_stats.tolist()

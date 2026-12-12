@@ -62,6 +62,7 @@ class EnvCfg:
     # randomized; Genesis only has a global setter -> one value for all envs, resampled every rolling_resample_s.
     roller_rolling_friction: tuple = (2e-3, 1e-2)  # [m] torque = coef x normal force; (0, 0) = off
     rolling_resample_s: float = 10.0
+    rolling_log: bool = False              # log-uniform draw, for ranges that reach near-zero slip (good wheels)
     roller_frictionloss: tuple = (1e-4, 1e-4)  # [N m] bearing friction per roller (MJCF default; barely matters)
     roller_damping: tuple = (2e-4, 2e-4)       # [N m s/rad] per roller (MJCF default)
     com_shift_x: tuple = (-0.03, 0.03)     # battery placement error [m]
@@ -194,7 +195,9 @@ class HolodexEnv:
         self.cmd[envs] = self._new_cmd(len(envs))
 
     def _resample_rolling(self):
-        self.rolling = self._u(self.cfg.roller_rolling_friction, 1).item()
+        lo, hi = self.cfg.roller_rolling_friction
+        self.rolling = (math.exp(self._u((math.log(lo), math.log(hi)), 1).item()) if self.cfg.rolling_log
+                        else self._u((lo, hi), 1).item())
         if self.rolling > 0:
             self.solver.set_geoms_friction_rolling(self.rolling, self.roller_geoms)
 

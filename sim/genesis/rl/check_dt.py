@@ -39,7 +39,7 @@ def load_policy(path, env, odom=None):
         act = lambda obs, priv: zero  # noqa: E731
     elif "arch" in (ck := torch.load(path, map_location=env.dev)):    # distilled student: sees only the obs window
         env.cfg.action_scale = ck.get("action_scale", 5.0)
-        from train_student import DepthFeat, Odom, Student, push
+        from train_student import DepthFeat, Hist, Odom, Student
         motion = None
         if ck.get("motion"):
             from train_motion import MotionNet, load_motion
@@ -50,24 +50,23 @@ def load_policy(path, env, odom=None):
                 motion, _ = load_motion(m["ckpt"], env.dev)
             motion.load_state_dict(m["model"])
             motion.eval()
-        st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"]).to(env.dev).eval()
+        st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"], ck.get("d", 128), ck.get("layers", 2)).to(env.dev).eval()
         st.load_state_dict(ck["model"])
         nodone = torch.zeros(env.n, dtype=torch.bool, device=env.dev)
-        hist = None
+        window = None
 
         def act(obs, priv):
-            nonlocal hist, feat
+            nonlocal window, feat
             if act.fresh:
                 if motion is not None:
                     feat = DepthFeat(env, motion)
                 elif ck.get("odom"):
-                    feat = Odom(**{**ck["odom"], **(odom or {})})
+                    feat = Odom(**{**ck["odom"], **(dict(odom, mix=False) if odom else {})})
                 else:
                     feat = lambda o, p, d: o  # noqa: E731
-            f = feat(obs, priv, nodone)
-            hist = f[:, None].repeat(1, ck["hist"], 1) if act.fresh else push(hist, f, nodone)
+                window = Hist(ck["hist"] - ck.get("long", 0), ck.get("long", 0), ck.get("stride", 10))
             act.fresh = False
-            return st(hist)
+            return st(window(feat(obs, priv, nodone)))
         feat = None
     else:
         from train_teacher import ActorCritic

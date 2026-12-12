@@ -80,13 +80,16 @@ def main():
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--action-scale", type=float, default=5.0, help="rad/s per unit of residual action (saved in ckpt)")
     ap.add_argument("--act-delay", default="0,0", help="loop latency range [ms] 'lo,hi', sampled per episode (20 ms steps)")
+    ap.add_argument("--rolling", type=float, nargs=2, default=None, help="roller rolling friction range (slip), log-uniform")
+    ap.add_argument("--rolling-resample", type=float, default=10.0, help="[s], one value for all robots")
     ap.add_argument("--reward", nargs="*", default=[], help="reward scale overrides, e.g. heading=1.0")
     a = ap.parse_args()
     gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.001, 0.01
 
     os.makedirs(a.out, exist_ok=True)
     a.act_delay = tuple(round(float(x) / 20) for x in a.act_delay.split(","))
-    cfg = EnvCfg(dt=a.dt, action_scale=a.action_scale, act_delay=a.act_delay)
+    cfg = EnvCfg(dt=a.dt, action_scale=a.action_scale, act_delay=a.act_delay, rolling_resample_s=a.rolling_resample,
+                 **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {}))
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
     print("reward scales", cfg.reward_scales, "action_scale", cfg.action_scale)
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)

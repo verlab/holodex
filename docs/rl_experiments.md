@@ -1659,3 +1659,36 @@ Ordem proposta, uma mudança por vez: (1) qualidade da odometria sorteada por ro
 escala de giro medido no robô (15–37%), e escorregamento numa faixa larga; (2) memória longa: último erro válido, idade da leitura e
 histórico esparso de alguns segundos; (3) ajuste fino com PPO e crítico privilegiado; (4) só então rede maior. Entrada extra possível: indicador de
 qualidade do `small_gicp`. Avaliar com falhas que não entraram no treino e com a odometria mudando durante o percurso, contra o PID forte.
+
+### 2026-12-12 madrugada: os alunos decoraram o escorregamento; treino dos alunos adaptáveis
+**Achado antes de lançar** (`odom_stress.py --policies-only`, 64 robôs por controlador, só um teste rápido). Com atrito de rolagem
+5e-4 (strafe do IK escorrega ~14%, mais perto das rodas comerciais) em vez de 5e-3 (~59%):
+
+| controlador | strafe, 5e-3 | strafe, 5e-4 | custo, 5e-4 |
+|---|---|---|---:|
+| IK puro | 176 / 21.7 | 41 / 2.9 | 31.4 |
+| professor v4 | 10.6 / 0.4 | 52 / 1.0 | 19.9 |
+| `s7v2` | 19.8 / 0.7 | **169 / 5.2** | 62.0 |
+
+Com roda boa o `s7v2` fica pior que o robô sem correção: ele compensa um escorregamento que não existe. O professor v4 também falha, fora da
+faixa em que treinou (2e-3 a 1e-2). Não usar `s7v2`/`tfh32` nas rodas comerciais. Confirma a ressalva 2 do `odom_stress2`.
+
+**Professor v6:** v4 it400 + 300 iterações com rolagem 1e-4 a 1e-2 (sorteio log-uniforme, trocada a cada 2 s).
+
+**Alunos novos** (bb8, `/draft-nvme/alls/run_adapt.sh`, saída em `/draft-nvme/alls/adapt/runs/`), todos com professor v6, escorregamento
+variado e erro de posição até 1 m no treino (antes 25 cm, mas o teste não tem limite; o rótulo usa o erro encurtado para 25 cm):
+
+| treino | odometria variada (`--odom-mix`) | memória (`--mem --long 32`) | tamanho |
+|---|---|---|---|
+| `s8_mixmem` | sim | sim | 294 mil |
+| `s8_mix` | sim | não | 290 mil |
+| `s8_mem` | não (`gicp_v2`) | sim | 294 mil |
+| `s8_mixmem_big` | sim | sim | 192 de largura, 3 camadas |
+| `s8_base` | não | não | 290 mil |
+
+* Odometria variada: cada robô sorteia a qualidade e troca a cada 2–10 s; atraso 40–160 ms, 10–20 Hz, trechos sem odometria, 8% dos
+  episódios sem nenhuma, e em ~30% dos trechos até 35% de cada giro não é percebido.
+* Memória: última direção e último erro de posição válidos, idade da leitura, e 32 médias de 0.2 s (6.4 s) antes da janela de 0.64 s.
+* Níveis novos na avaliação: `switch` (boa → ruim → boa), `yaw_scale` (28% do giro perdido), `moving_obj` (viés de 5 cm/s, **fora de
+  qualquer treino**), `low_slip` e `low_slip_bad`. Os 4 níveis antigos ficam dentro da faixa do treino variado.
+* O modelo de odometria antigo ficou idêntico bit a bit com as opções novas desligadas.
