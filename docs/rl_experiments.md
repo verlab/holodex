@@ -1610,3 +1610,36 @@ Proposta de protocolo, a fechar **antes** da primeira sessão no OptiTrack:
 * Comum às duas linhas: rodas impressas, odometria normal, todos os controladores.
 * Só na A: odometria degradada, com a mesma degradação para PID e aluno; PID com filtro como referência adicional.
 * Só na B: rodas comerciais, pelo menos sem correção e com o melhor controlador; custo completo das duas rodas.
+
+### `odom_stress2` completo (2026-12-11 23:01): PID × alunos conforme a odometria piora
+2048 robôs, piso 0.4–1.2 e CoM ±3 cm sorteados, sementes de avaliação diferentes das do ajuste, `fell=0` em tudo. Média dos 9
+cenários em cm / graus; custo = cm + 100 rad (erro padrão da média ≤ 0.5). Fora do nominal, cada PID roda em 1024 robôs.
+
+| odometria | PID, ganho do nominal | PID reajustado no nível | `s7v2` | `tfh32` |
+|---|---|---|---|---|
+| boa (`gicp_v2`) | **6.4 / 2.6 (11.0)** | – | 10.7 / 2.8 (15.7) | 12.0 / 2.1 (15.7) |
+| perdida ~50% do tempo (`drop50`) | 25.8 / 4.6 (33.9) | 22.5 / 4.5 (30.4) | 13.0 / 4.4 (20.7) | 14.8 / 2.8 (**19.7**) |
+| ruim (`all_bad`) | 44.4 / 15.1 (70.7) | 32.6 / 14.2 (57.5) | 13.8 / 6.5 (25.1) | 14.8 / 3.5 (**20.8**) |
+| nenhuma (`blind`) | 53.4 / 2.2 (57.1) | 52.7 / 2.2 (56.5) | 16.5 / 7.6 (29.7) | 19.1 / 3.8 (**25.6**) |
+
+Referências que não dependem da odometria: IK puro 64.1 / 15.1 (90.5), professor v4 6.3 / 0.3 (6.9).
+
+* Custo menor que o do PID no mesmo robô (PID reajustado fora do nominal): `s7v2` em 15 / 93 / 100 / 100% dos robôs e `tfh32`
+  em 16 / 94 / 100 / 100% (boa / drop50 / all_bad / blind).
+* **A hipótese se confirma contra este PID:** com odometria boa ele ganha; degradando, os alunos pioram pouco e ele piora muito.
+* No strafe em `all_bad` a posição empata (PID reajustado 27.1 cm, `s7v2` 26.8, `tfh32` 30.4); a diferença é a direção
+  (14.4° contra 1.2° e 2.1°) e os cenários com giro. Em `drop50` também empata com o `s7v2` (25.8 e 25.5 cm) e o `tfh32` perde (33.4).
+* Nem tudo favorece os alunos: no quadrado eles têm mais erro de posição que o IK puro (12–15.5 cm contra 8.5 / 3.8°) em todos
+  os níveis, e em `blind` perdem do PID em posição parados, no quadrado e nas curvas. O `s7v2` erra 19–29° em curvas com odometria
+  degradada; o `tfh32` fica em 4–8°.
+
+**Limites: ainda não dá para afirmar "RL vence PID".**
+1. O PID é ingênuo com a odometria. A cada leitura válida ele realinha a direção da IMU pela do GICP, sem rejeitar saltos. Em `all_bad`
+   ele erra 14.2°, e sem odometria nenhuma, só com a IMU, 2.2°: a odometria ruim atrapalha a direção. Um PID que
+   use a direção da IMU e filtre os saltos deve melhorar bastante.
+2. Em `blind`, o erro do PID é quase todo strafe e diagonal (~150 cm): ele não tem compensação fixa do escorregamento. Os alunos
+   podem estar usando o escorregamento médio aprendido na simulação, que não foi calibrada com nenhuma roda.
+3. Os alunos foram treinados em odometria simulada do mesmo tipo; só há 2 alunos, uma semente de treino cada.
+
+Próximo teste (não iniciado): PID com direção da IMU, filtro de saltos e compensação fixa do strafe, ajustado com o mesmo método.
+Se os alunos ainda ganharem em `drop50` e `all_bad`, a linha A fica sustentada em simulação. Dados: `runs/odom_stress2/{log.txt,r.pt}`.
