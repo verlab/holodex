@@ -1594,3 +1594,19 @@ segue na frente. Falta a avaliação com sementes novas e os níveis de odometri
   professor era viés de seleção.
 * O PID ganha na posição do strafe; o aluno segura melhor a direção em frente, strafe e diagonal. O ponto fraco do `s7v2` é a
   curva à direita (15.1°).
+
+`odom_stress2`, nível `all_bad`, só o PID (os alunos ainda não terminaram): ganho do nominal 44.4 cm / 15.1° (custo 70.7); reajustado
+(set 214) 32.6 cm / 14.2° (57.5). Strafe 36.1 / 16.5° e 27.1 / 14.4°; parado 19.1 / 8.8° e 10.2 / 3.4°. Com odometria boa o custo era 11.0.
+
+### Decisão (2026-12-11): seguir as duas linhas do artigo com os mesmos experimentos
+Linha A: RL × PID quando a odometria falha. Linha B: roda impressa + software × roda comercial. Escolhe-se a ênfase pelos
+resultados, mas todos os controladores, condições e execuções medidos são relatados, inclusive os desfavoráveis.
+
+Proposta de protocolo, a fechar **antes** da primeira sessão no OptiTrack:
+* Percursos: quadrado de 1.2 m (o do LARS), strafe, frente e giro. Mesmo número de repetições para todos, nenhuma descartada
+  (exceto falha mecânica ou perda do OptiTrack, anotada).
+* Controladores: sem correção, PID de direção do LARS, PID com posição e velocidade, aluno.
+* Medidas principais: erro de posição e de direção no fim do percurso, pelo OptiTrack.
+* Comum às duas linhas: rodas impressas, odometria normal, todos os controladores.
+* Só na A: odometria degradada, com a mesma degradação para PID e aluno; PID com filtro como referência adicional.
+* Só na B: rodas comerciais, pelo menos sem correção e com o melhor controlador; custo completo das duas rodas.
