@@ -99,6 +99,10 @@ class EnvCfg:
     track_sigma_lin_fine: float = 0.001    # (m/s)^2, e^-1 at ~3 cm/s
     pos_sigma: float = 0.0025              # m^2, e^-1 at 5 cm
     pos_err_max: float = 0.25              # [m] pos_ref is dragged along beyond this: a big slip stays recoverable
+    # teacher v7 did not come back from a 20 cm offset (2026-12-13): the term above is flat there and nothing in training
+    # put the robot away from its reference. reward "position_far" = -|e| [m], and the reference jumps now and then.
+    ref_jump_p: float = 0.0                # chance per command resample that pos_ref jumps, uniform direction
+    ref_jump_max: float = 0.3              # [m] jump length, uniform from 0
 
 
 def wrap(a):
@@ -308,6 +312,11 @@ class HolodexEnv:
         done = fell | time_out
         resample = (self.step_count % self.cmd_steps == 0) & ~done
         self.cmd.copy_(torch.where(resample[:, None], self._new_cmd(self.n), self.cmd))  # masked: no host sync
+        if c.ref_jump_p > 0:                                      # after the reward: the robot is not charged this step
+            ang, mag = self._u((0.0, 2 * math.pi), self.n), self._u((0.0, c.ref_jump_max), self.n)
+            mag = mag * (resample & (torch.rand(self.n, device=self.dev) < c.ref_jump_p))
+            self.pos_ref += torch.stack([mag * torch.cos(ang), mag * torch.sin(ang)], -1)
+            obs, priv = self.observe()
         envs = done.nonzero().flatten()                           # the one sync left: Genesis setters need indices
         if len(envs):
             self.reset_idx(envs)
@@ -350,10 +359,11 @@ class HolodexEnv:
             track_lin=torch.exp(-((twist[:, :2] - self.cmd[:, :2]) ** 2).sum(-1) / c.track_sigma_lin),
             track_lin_fine=torch.exp(-((twist[:, :2] - self.cmd[:, :2]) ** 2).sum(-1) / c.track_sigma_lin_fine),
             position=torch.exp(-(priv[:, PRIV["pos_err"]] ** 2).sum(-1) / c.pos_sigma),
+            position_far=-priv[:, PRIV["pos_err"]].norm(dim=-1),
             track_ang=torch.exp(-(twist[:, 2] - self.cmd[:, 2]) ** 2 / c.track_sigma_ang),
             heading=torch.exp(-h ** 2 / c.heading_sigma),
             action_rate=((self.action - self.last_action) ** 2).sum(-1),
             action_l2=(self.action ** 2).sum(-1),
         )
-        rew = sum(s[k] * v for k, v in terms.items()) * c.ctrl_dt
+        rew = sum(s.get(k, 0.0) * v for k, v in terms.items()) * c.ctrl_dt
         return rew, terms

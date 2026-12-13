@@ -136,7 +136,7 @@ def run(a):
                 for f in acts:
                     f.reset()
             act.reset = reset
-            r = roll(act, 3)
+            r = roll(act, a.seed_base)
             for i, tag in enumerate(tags):
                 res[lev, tag] = {s: tuple(x[i::len(acts)] for x in v) for s, v in r.items()}
                 show(lev, tag, res[lev, tag])
@@ -172,5 +172,6 @@ if __name__ == "__main__":
                     help="student checkpoint, or ctl@FILE saved by classical.py (with --policies-only)")
     ap.add_argument("--policies-only", action="store_true", help="no PID; adds the LEVELS2 conditions")
     ap.add_argument("--levels", default="", help="comma-separated subset")
+    ap.add_argument("--seed-base", type=int, default=3, help="--policies-only draws; use a new one for a final check")
     ap.add_argument("--out", required=True)
     run(ap.parse_args())

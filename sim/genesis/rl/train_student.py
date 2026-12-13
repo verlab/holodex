@@ -494,6 +494,9 @@ def main():
     ap.add_argument("--rolling-resample", type=float, default=10.0, help="[s], one value for all robots")
     ap.add_argument("--pos-err-max", type=float, default=0.25,
                     help="[m]; beyond the teacher's 0.25 its label uses the position error shortened to 0.25")
+    ap.add_argument("--label-clip", type=float, default=0.25,
+                    help="[m] the label sees the position error shortened to this (v7 only corrects hard near 5 cm)")
+    ap.add_argument("--ref-jump", type=float, default=0.0, help="chance per command that the position reference jumps <=30 cm")
     ap.add_argument("--motion", default="", help="tfd: stage-1 motion encoder checkpoint (train_motion.py)")
     ap.add_argument("--freeze-enc", type=int, default=50, help="tfd: encoder frozen for these iters")
     ap.add_argument("--aux-w", type=float, default=0.1, help="tfd: weight of the auxiliary twist NLL")
@@ -522,7 +525,7 @@ def main():
         feat = DepthFeat(env, motion)
     else:
         env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, act_delay=a.act_delay, pos_err_max=a.pos_err_max,
-                                          rolling_resample_s=a.rolling_resample, rolling_per_env=a.rolling_per_env,
+                                          rolling_resample_s=a.rolling_resample, rolling_per_env=a.rolling_per_env, ref_jump_p=a.ref_jump,
                                           **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {})), backend=a.backend, seed=a.seed)
         if a.odom_preset:
             okw = dict(ODOM_PRESETS[a.odom_preset])
@@ -566,7 +569,7 @@ def main():
 
     def save(path, it):                                     # atomic: a power cut must not leave a truncated last.pt
         torch.save(dict(model=st.state_dict(), opt=opt.state_dict(), arch=a.arch, hist=H, long=a.long, stride=a.stride, d=a.d, layers=a.layers,
-                        std_floor=a.std_floor, tilt=a.tilt, n_obs=n_obs,
+                        std_floor=a.std_floor, tilt=a.tilt, label_clip=a.label_clip, n_obs=n_obs,
                         n_act=env.num_actions, iter=it, teacher=a.teacher, dt=a.dt, action_scale=env.cfg.action_scale,
                         act_delay=a.act_delay,
                         odom=okw if a.odom else None,
@@ -585,9 +588,9 @@ def main():
 
     def label(obs, priv):
         e = priv[:, PRIV["pos_err"]]
-        if a.pos_err_max > 0.25:
+        if max(a.pos_err_max, 0.25) > a.label_clip:
             priv = priv.clone()
-            priv[:, PRIV["pos_err"]] = e * (0.25 / e.norm(dim=-1, keepdim=True).clamp(min=0.25))
+            priv[:, PRIV["pos_err"]] = e * (a.label_clip / e.norm(dim=-1, keepdim=True).clamp(min=a.label_clip))
         return teacher.dist(torch.cat([obs, priv], -1)).mean.clamp(-1, 1)   # the env clamps too
 
     ep_rew = torch.zeros(N, device=dev)

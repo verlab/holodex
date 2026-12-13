@@ -1805,3 +1805,50 @@ Três controladores, um único conjunto de ganhos cada, para todas as rodas e od
 * it800 a it1000 quase iguais: mais iterações não devem render muito. O desvio do ruído de exploração subiu de 0.37 para 0.71 sem mudar a recompensa; não
   afeta os alunos, que copiam a ação média, mas a suavidade dessa ação ainda não foi medida.
 * O professor usa informação que o robô não tem: este é o teto dos alunos, não o resultado deles.
+
+### 2026-12-13 madrugada: controladores ajustados, alunos `s9` e por que eles não usam a odometria
+**Ajuste dos controladores** (`runs/classical/*.txt`, robôs novos, escorregamento e odometria variados): J 47.8 `pid`, 18.7 `pidff`, **15.6** `kf`.
+
+**Avaliação `eval_s9`** (`runs/eval_s9.txt`, bb8, 256 robôs por controlador, 9 cenários de 10 s, 2 ms). Custo J:
+
+| nível | IK | professor v7 | `s7v2` | `pid` | `pidff` | `kf` | `s9_mixmem` | `s9_mix` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| nominal | 90.1 | 6.1 | 15.7 | 19.0 | 8.9 | **7.9** | 26.8 | 29.3 |
+| all_bad | 90.1 | 6.0 | 24.8 | 57.2 | 22.0 | **19.5** | 26.7 | 31.2 |
+| blind | 90.1 | 6.1 | 29.4 | 60.3 | 38.8 | 41.4 | **26.6** | 35.5 |
+| switch | 90.1 | 6.1 | 18.0 | 25.0 | 12.0 | **10.2** | 26.8 | 30.2 |
+| yaw_scale | 90.1 | 6.0 | **19.1** | 104.9 | 44.4 | 33.0 | 27.0 | 32.1 |
+| moving_obj | 90.1 | 6.0 | **19.5** | 70.4 | 40.7 | 35.6 | 26.8 | 30.2 |
+| tilt | 90.1 | 6.0 | 67.2 | 18.8 | 8.6 | **8.0** | 26.8 | 29.5 |
+| mid_slip | 50.6 | 2.3 | 44.7 | 10.4 | **6.4** | 6.5 | 14.4 | 15.7 |
+| low_slip | 31.8 | 2.1 | 62.8 | 10.0 | 6.8 | **6.3** | 10.8 | 15.0 |
+| low_slip_bad | 31.8 | 2.1 | 78.1 | 54.1 | 19.8 | 18.2 | **10.9** | 17.9 |
+| média simples | 64.7 | 4.8 | 37.9 | 43.0 | 20.8 | **18.7** | 22.4 | 26.7 |
+
+* Melhor controlador disponível: `kf`. O `s9_mixmem` ganha dele em 4 de 10 níveis, todos com a odometria falhando. A média depende de quais níveis
+  entram, e há um só treino por aluno. O `kf` foi ajustado nos mesmos cenários e conhece o atraso exato da odometria.
+* `s9` corrige as falhas anteriores: não quebra com roda boa nem com 1° de inclinação.
+* `s9_mixmem` tem J ≈ 26.7 em todos os níveis com rolagem 5e-3, com ou sem odometria: ele anda por estimativa e não usa o GICP. Strafe de 10 s: 54 cm (`kf` 8).
+
+**Causa** (`gain_probe.py` e `clip_probe.py`, na bb8, ~25–32 robôs por caso). A referência salta 20 cm para o lado; erro lateral 5 s depois, cm:
+
+| caso | professor v7 | `s9_mixmem` | `s9_mixmem_big` |
+|---|---:|---:|---:|
+| parado, 5e-4 | 19.9 | 21.5 | 20.7 |
+| parado, 5e-3 | 18.6 | 21.7 | 19.7 |
+| frente, 5e-4 | 19.2 | 19.2 | 23.1 |
+| frente, 5e-3 | 17.2 | 20.4 | 22.5 |
+
+* **O professor não volta de longe.** A recompensa de posição é exp(-e²/(5 cm)²): a 20 cm vale ~1e-7. O treino também nunca punha o robô longe da
+  referência. Ele vai bem porque evita o erro, conhecendo o escorregamento. O aluno não o conhece, acumula erro e recebe rótulos que não mandam voltar.
+* No aluno, mudar o erro de posição da janela inteira em 10 cm muda a ação de strafe em até 0.1 rad/s (o professor, de 0 a -5 cm, muda ~1.5–5 rad/s). O aluno
+  também ignora erros pequenos, onde o rótulo reage; isso ainda não está explicado separadamente.
+* A conferência do professor (`slip_sweep.py`) não via isso, porque só media o erro a partir de um início perfeito.
+* **Tentativa barata, insuficiente:** limitar a 3, 5, 7 ou 10 cm o erro mostrado ao professor. Com 5–7 cm ele volta a ~1–2 cm/s (restam 9–18 cm após 5 s; em strafe com 5e-3, não volta).
+
+**Mudanças:** recompensa `position_far` = -|e| e saltos da referência de até 30 cm no treino (`--ref-jump`), `--pos-err-max` também no professor, `--label-clip` no aluno
+(erro máximo mostrado no rótulo), `slip_sweep.py` com salto de 20 cm, `odom_stress.py --seed-base` para a conferência final com sorteios novos.
+
+**Fila nova** (bb8, `/draft-nvme/alls/run_s10.sh`, log `adapt/s10.log`, lançada 01:21): professor v8 = v7 it900 + 600 iterações com peso 5 em `position_far` → exige pior strafe < 15 cm
+e erro médio < 10 cm 3 s após o salto → `s10_mixmem` e avaliação contra o `kf` → `s10_big` e avaliação com sorteios novos. `s9_mem` parou na it 209 e
+`s9_base` não rodou: teriam o mesmo defeito.

@@ -5,7 +5,8 @@ Teacher v4 looked good at 5e-3, the only slip in odom_stress, and was bad everyw
 before distilling a teacher. 0.3 m/s of strafe is physically reachable up to ~7e-3.
 
   python sim/genesis/rl/slip_sweep.py --policy v4:runs/teacher4_bb8/model_00400.pt --policy v7:runs/teacher7/last.pt
-Prints per slip: error cm / heading deg for strafe, forward and turn; last line = SCORE tag mean worst-strafe.
+Then the reference jumps 20 cm (left or right) and 3 s later the error is measured again: v7 tracked well but never came back.
+Prints per slip: error cm / heading deg > error cm after the jump; last line = SCORE tag mean worst-strafe mean-after-jump.
 """
 import argparse
 import os
@@ -17,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from check_dt import load_policy  # noqa: E402
 from holodex_env import PRIV, EnvCfg, HolodexEnv  # noqa: E402
 
-CMDS = dict(strafe_l=(0, 0.3, 0), strafe_r=(0, -0.3, 0), fwd=(0.4, 0, 0), turn=(0.3, 0, 0.6))
+CMDS = dict(strafe_l=(0, 0.3, 0), strafe_r=(0, -0.3, 0), fwd=(0.3, 0, 0), turn=(0.3, 0, 0.6), stand=(0, 0, 0))
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--backend", default="cuda")
@@ -50,14 +51,20 @@ for r in map(float, a.slips.split(",")):
             f.reset()
         obs, priv = env.observe()
         with torch.no_grad():
-            for _ in range(250):
+            for k in range(400):
                 obs, priv, *_ = env.step(torch.stack([f(obs, priv) for f in pol.values()], 1)[ar, group])
-        e, h = 100 * priv[:, PRIV["pos_err"]].norm(dim=-1), 57.2958 * priv[:, PRIV["heading_err"]][:, 0].abs()
+                if k == 249:
+                    e, h = 100 * priv[:, PRIV["pos_err"]].norm(dim=-1), 57.2958 * priv[:, PRIV["heading_err"]][:, 0].abs()
+                    env.pos_ref[:, 1] += torch.where(ar // len(pol) % 2 == 0, 0.2, -0.2)
+                    obs, priv = env.observe()
+        ej = 100 * priv[:, PRIV["pos_err"]].norm(dim=-1)
         for i, t in enumerate(pol):
             m = e[group == i].mean().item()
-            out[t] += f" {name} {m:5.1f}/{h[group == i].mean().item():4.1f}"
-            score[t].append((m, name.startswith("strafe")))
+            j = ej[group == i].mean().item()
+            out[t] += f" {name} {m:5.1f}/{h[group == i].mean().item():4.1f}>{j:4.1f}"
+            score[t].append((m, name.startswith("strafe"), j))
     for t in pol:
         print(f"SLIP {r:.1e} {t:8s}{out[t]}", flush=True)
 for t, v in score.items():
-    print(f"SCORE {t} {sum(x for x, _ in v) / len(v):.1f} {max(x for x, s in v if s):.1f}", flush=True)
+    print(f"SCORE {t} {sum(x for x, _, _ in v) / len(v):.1f} {max(x for x, s, _ in v if s):.1f} "
+          f"{sum(j for _, _, j in v) / len(v):.1f}", flush=True)

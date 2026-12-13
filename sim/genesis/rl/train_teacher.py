@@ -85,6 +85,8 @@ def main():
     ap.add_argument("--rolling", type=float, nargs=2, default=None, help="roller rolling friction range (slip), log-uniform")
     ap.add_argument("--rolling-per-env", action="store_true", help="each robot draws its own slip (EnvCfg.rolling_per_env)")
     ap.add_argument("--rolling-resample", type=float, default=10.0, help="[s], one value for all robots")
+    ap.add_argument("--pos-err-max", type=float, default=0.25, help="[m] the position reference is dragged along beyond this")
+    ap.add_argument("--ref-jump", type=float, default=0.0, help="chance per command that the position reference jumps <=30 cm")
     ap.add_argument("--reward", nargs="*", default=[], help="reward scale overrides, e.g. heading=1.0")
     a = ap.parse_args()
     gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.001, 0.01
@@ -92,7 +94,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     a.act_delay = tuple(round(float(x) / 20) for x in a.act_delay.split(","))
     cfg = EnvCfg(dt=a.dt, action_scale=a.action_scale, act_delay=a.act_delay, rolling_resample_s=a.rolling_resample,
-                 rolling_per_env=a.rolling_per_env,
+                 rolling_per_env=a.rolling_per_env, pos_err_max=a.pos_err_max, ref_jump_p=a.ref_jump,
                  **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {}))
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
     print("reward scales", cfg.reward_scales, "action_scale", cfg.action_scale)
