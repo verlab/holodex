@@ -1852,3 +1852,40 @@ Três controladores, um único conjunto de ganhos cada, para todas as rodas e od
 **Fila nova** (bb8, `/draft-nvme/alls/run_s10.sh`, log `adapt/s10.log`, lançada 01:21): professor v8 = v7 it900 + 600 iterações com peso 5 em `position_far` → exige pior strafe < 15 cm
 e erro médio < 10 cm 3 s após o salto → `s10_mixmem` e avaliação contra o `kf` → `s10_big` e avaliação com sorteios novos. `s9_mem` parou na it 209 e
 `s9_base` não rodou: teriam o mesmo defeito.
+
+### 2026-12-13 noite: professores `v8` e `v9`, aluno `s11`, ajuste por reforço e estado do Kalman na entrada
+**Professores** (`slip_sweep.py`; erro médio / pior strafe / erro após salto de 20 cm, cm; variação do comando das rodas por passo de 20 ms, rad/s):
+
+| | média | pior strafe | após o salto | variação por passo |
+|---|---:|---:|---:|---:|
+| v8 it1100 | 1.6 | 3.7 | 2.4 | 10.2 |
+| **v9 it1200** (em uso) | **1.4** | **3.2** | **1.5** | 2.6 |
+| v9 it1250 | 1.7 | 3.8 | 1.9 | **2.4** |
+
+* v8 = v7 + `position_far` (peso 5) + saltos da referência em 50% dos casos, erro de até 1 m. Corrige o defeito: agora ele volta dos 20 cm.
+* v8, v7 e os alunos `s9` mudam o comando das rodas em ~8–10 rad/s a cada 20 ms, brusco demais para o robô real. v9 = v8 + `action_rate` -0.3: 4x mais suave,
+  sem perder precisão.
+
+**Aluno `s11_mixmem`** (imitação do v9, `--label-clip 1.0`, `--ref-jump 0.3`, it100), mesma conferência, com a odometria ruim do treino:
+
+| | média | pior strafe | após o salto | variação por passo |
+|---|---:|---:|---:|---:|
+| `s9_mixmem` | **4.8** | **13.4** | 21.8 | 7.95 |
+| `s11_mixmem` | 7.0 | 20.5 | **17.0** | **2.51** |
+
+* Começa a usar a odometria: parado, o salto de 20 cm cai para 10 cm. Mas anda pior que o `s9` e a perda parou em 0.22.
+* Hipótese: o professor reage ao estado exato, que o aluno não consegue deduzir dos sensores, então a imitação tem um piso.
+
+**Dois remédios:**
+1. `finetune_student.py`: depois da imitação, PPO com os sensores do próprio aluno e crítico privilegiado (iniciado do crítico do v9).
+   `s12_ft`, partindo do `s11`: erro no treino 11.8 → 10.5 cm da it 40 à 120. Melhora, mas devagar; parado na it 127.
+2. `--kf`: o estado do filtro de Kalman do controlador `kf` entra no aluno (16 números: erro estimado, eficiência do escorregamento, incertezas, surpresas, ação do
+   controlador). **Vira um híbrido**, e assim deve ser descrito no artigo: aprendizado sobre um estimador clássico, não rede pura. Como o `kf`, ele conhece o
+   atraso exato da odometria (no robô, o carimbo de tempo das mensagens).
+   * `test_kf_feats.py` (bb8): o filtro embutido reproduz o controlador; strafe de 10 s: 5.90 cm avulso, 5.92 e 5.12 cm embutido (erro padrão 0.30).
+   * Treina sem saltos da referência, porque o filtro não os enxerga.
+
+**`s13`** = imitação com o estado do filtro. Na it 60: perda 0.154 e diferença de ação 0.282, contra 0.228 e 0.414 do `s11`; na it 129, 0.142 e 0.260.
+**`s13_ft`** = `s13` + PPO. Erro no treino 7.7 → 6.7 cm da it 40 à 120. Não é comparação direta com o `s12_ft`, que treinou com saltos da referência.
+
+**Fila** (bb8, `run_s13.sh`, log `adapt/s13.log`): `s13_ft` até 420 iterações → `eval_s13` com `kf`, `pidff`, `s13_ft`, `s13` e `s12_ft` nos 10 níveis, sorteios novos (base 11).
