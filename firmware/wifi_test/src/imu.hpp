@@ -1,0 +1,175 @@
+// BNO086 on the I2C bus the encoder multiplexer used (SDA 21, SCL 5; GPIO 22, the ESP32's default SCL, is M2's DIR).
+//
+// Only I2C is wired (no INT, no RST), so the sensor is polled by a task of its own: a hung or missing IMU never delays
+// the motors or the watchdog. Samples go through a queue to loop(), the only place that touches the UDP socket.
+#pragma once
+
+#include <Arduino.h>
+#include <Wire.h>
+#include <sh2.h>
+#include <sh2_SensorValue.h>
+#include <sh2_err.h>
+
+namespace imu {
+
+static const int SDA_PIN = 21, SCL_PIN = 5;
+
+struct Sample {
+    int64_t t_us;  // sensor event time, esp_timer clock (as STATUS)
+    char kind;     // G gyro [rad/s], A accel with gravity [m/s^2], Q game rotation vector (x y z w)
+    float v[4];
+};
+
+static QueueHandle_t queue = nullptr;
+static volatile bool streaming = false;
+static volatile int addr = 0;  // 0 = not found
+static uint8_t addr_try = 0;
+static volatile bool was_reset = false;
+static volatile uint32_t n_gyro = 0, n_acc = 0, n_quat = 0, n_drop = 0, n_reset = 0;
+static volatile int64_t last_us = 0;
+static char found[48] = "-";  // addresses that answered the last scan, for wiring problems
+
+// Transport for CEVA's sh2 driver. Not the Adafruit class around it: that one keeps only the last report of each packet,
+// leaves the timestamps empty and cannot be reopened after a failure.
+static int halOpen(sh2_Hal_t*) {
+    static const uint8_t soft_reset[] = {5, 0, 1, 0, 1};
+    for (int k = 0; k < 5; ++k) {
+        Wire.beginTransmission(addr_try);
+        Wire.write(soft_reset, sizeof(soft_reset));
+        if (Wire.endTransmission() == 0) {
+            delay(300);
+            return 0;
+        }
+        delay(30);
+    }
+    return -1;
+}
+
+static void halClose(sh2_Hal_t*) {}
+
+static int halRead(sh2_Hal_t*, uint8_t* buf, unsigned len, uint32_t* t_us) {
+    // header first (packet length), then the whole packet again: the sensor resends what was not read to the end
+    // (uint16_t, size_t, bool): the only overload that does not cut the count to 8 bits
+    if (Wire.requestFrom((uint16_t)addr_try, (size_t)4, true) != 4) return 0;
+    const unsigned lo = Wire.read(), hi = Wire.read();
+    while (Wire.available()) Wire.read();
+    const unsigned n = (lo | hi << 8) & 0x7FFF;
+    if (n <= 4 || n > len || lo + hi == 0x1FE) return 0;
+    *t_us = (uint32_t)esp_timer_get_time();
+    if (Wire.requestFrom((uint16_t)addr_try, (size_t)n, true) != n) return 0;
+    for (unsigned i = 0; i < n; ++i) buf[i] = Wire.read();
+    return n;
+}
+
+static int halWrite(sh2_Hal_t*, uint8_t* buf, unsigned len) {
+    Wire.beginTransmission(addr_try);
+    Wire.write(buf, len);
+    return Wire.endTransmission() == 0 ? (int)len : 0;
+}
+
+static uint32_t halTime(sh2_Hal_t*) { return (uint32_t)esp_timer_get_time(); }
+
+static void onAsync(void*, sh2_AsyncEvent_t* e) {
+    if (e->eventId == SH2_RESET) was_reset = true;
+}
+
+static void onSensor(void*, sh2_SensorEvent_t* ev) {
+    sh2_SensorValue_t e;
+    if (sh2_decodeSensorEvent(&e, ev) != SH2_OK) return;
+    const int64_t now = esp_timer_get_time();
+    Sample s{};
+    s.t_us = now - (int32_t)((uint32_t)now - (uint32_t)e.timestamp);
+    if (e.sensorId == SH2_GYROSCOPE_CALIBRATED) {
+        s.kind = 'G', n_gyro = n_gyro + 1;
+        s.v[0] = e.un.gyroscope.x, s.v[1] = e.un.gyroscope.y, s.v[2] = e.un.gyroscope.z;
+    } else if (e.sensorId == SH2_ACCELEROMETER) {
+        s.kind = 'A', n_acc = n_acc + 1;
+        s.v[0] = e.un.accelerometer.x, s.v[1] = e.un.accelerometer.y, s.v[2] = e.un.accelerometer.z;
+    } else if (e.sensorId == SH2_GAME_ROTATION_VECTOR) {
+        s.kind = 'Q', n_quat = n_quat + 1;
+        s.v[0] = e.un.gameRotationVector.i, s.v[1] = e.un.gameRotationVector.j;
+        s.v[2] = e.un.gameRotationVector.k, s.v[3] = e.un.gameRotationVector.real;
+    } else {
+        return;
+    }
+    last_us = now;
+    if (streaming && xQueueSend(queue, &s, 0) != pdTRUE) n_drop = n_drop + 1;
+}
+
+static bool enableReports() {
+    sh2_SensorConfig_t c = {};
+    c.reportInterval_us = 5000;
+    bool ok = sh2_setSensorConfig(SH2_GYROSCOPE_CALIBRATED, &c) == SH2_OK && sh2_setSensorConfig(SH2_ACCELEROMETER, &c) == SH2_OK;
+    c.reportInterval_us = 10000;
+    return ok && sh2_setSensorConfig(SH2_GAME_ROTATION_VECTOR, &c) == SH2_OK;
+}
+
+static void scan() {
+    char buf[sizeof(found)] = "";
+    size_t n = 0;
+    for (int a = 8; a < 0x78; ++a) {
+        Wire.beginTransmission(a);
+        if (Wire.endTransmission() == 0 && n < sizeof(buf) - 6) n += snprintf(buf + n, sizeof(buf) - n, "%s0x%02X", n ? "," : "", a);
+    }
+    strcpy(found, n ? buf : "none");
+}
+
+static bool open(int a) {
+    static sh2_Hal_t hal = {halOpen, halClose, halRead, halWrite, halTime};
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() != 0) return false;
+    addr_try = a;
+    was_reset = false;
+    if (sh2_open(&hal, onAsync, nullptr) != SH2_OK) return false;     // nothing was opened
+    sh2_setSensorCallback(onSensor, nullptr);
+    if (was_reset && enableReports()) {                               // the sensor announces its reset when it is alive
+        was_reset = false;
+        last_us = esp_timer_get_time();
+        addr = a;
+        return true;
+    }
+    sh2_close();
+    return false;
+}
+
+static void task(void*) {
+    Wire.setBufferSize(512);                                          // a whole packet (at most 384 bytes) per read
+    Wire.begin(SDA_PIN, SCL_PIN, 400000);
+    for (;;) {
+        if (!addr) {
+            scan();
+            if (!open(0x4A) && !open(0x4B)) vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+        if (was_reset) {
+            was_reset = false;
+            n_reset = n_reset + 1;
+            enableReports();
+        }
+        sh2_service();
+        if (esp_timer_get_time() - last_us > 1000000) {               // silent for 1 s: start over
+            sh2_close();
+            addr = 0;
+        }
+        vTaskDelay(1);
+    }
+}
+
+static void begin() {
+    queue = xQueueCreate(128, sizeof(Sample));
+    xTaskCreatePinnedToCore(task, "imu", 8192, nullptr, 0, nullptr, 0);  // lowest priority: the driver may busy-wait
+}
+
+/** Up to 10 queued samples as text, "IMUD k,t_us,x,y,z[,w] ...". Returns the length, 0 if there are too few to send. */
+static size_t drain(char* buf, size_t size) {
+    if (!queue || uxQueueMessagesWaiting(queue) < 10) return 0;
+    size_t n = snprintf(buf, size, "IMUD");
+    Sample s;
+    for (int i = 0; i < 10 && xQueueReceive(queue, &s, 0) == pdTRUE; ++i) {
+        n += snprintf(buf + n, size - n, " %c,%lld,%.4f,%.4f,%.4f", s.kind, (long long)s.t_us, s.v[0], s.v[1], s.v[2]);
+        if (s.kind == 'Q') n += snprintf(buf + n, size - n, ",%.4f", s.v[3]);
+    }
+    return n;
+}
+
+}  // namespace imu

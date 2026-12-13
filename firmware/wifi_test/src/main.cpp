@@ -1,8 +1,8 @@
 // HoloDex (old chassis) Wi-Fi/UDP test firmware.
 //
 // Four STEP/DIR/ENA stepper drivers driven by FastAccelStepper, commanded over a
-// plain-text UDP protocol (see README.md). No encoders, no IMU: everything reported
-// back is what was commanded / generated as step pulses.
+// plain-text UDP protocol (see README.md). No encoders: the wheel motion reported back is
+// what was commanded / generated as step pulses. Optional BNO086 (v1.3, imu.hpp).
 //
 // Pin mapping, stepper setup, kinematic sign patterns and config values are taken
 // from the legacy firmware (branch legacy/main, firmware/src).
@@ -21,6 +21,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "imu.hpp"
 #include "soc/rtc_cntl_reg.h"
 #include "soc/soc.h"
 
@@ -46,7 +47,7 @@
 static const char* AP_SSID = "HoloDex";
 static const char* AP_PASS = "holodex123";
 static const int LED_PIN = 2;
-static const char* FW_NAME = "holodex-wifi-test 1.2";
+static const char* FW_NAME = "holodex-wifi-test 1.3";
 static const char* MDNS_HOST = "holodex-esp";  // holodex.local is the Orange Pi
 
 // ---------------------------------------------------------------------------
@@ -281,6 +282,8 @@ static bool twistToHz(float vx, float vy, float wz, float hz[4]) {
 // ---------------------------------------------------------------------------
 // UDP protocol
 static char seq_prefix[24] = "";
+static IPAddress imu_ip;  // who asked for the IMU stream
+static uint16_t imu_port = 0;
 
 static void reply(const char* fmt, ...) {
     char buf[384];
@@ -460,6 +463,20 @@ static void handlePacket(char* msg) {
               (net_sta ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(),
               net_sta ? (int)WiFi.RSSI() : 0,
               CMD_TIMEOUT_MS, (unsigned long)wd_trips, (unsigned long)link_stops, stop_reason);
+    } else if (!strcasecmp(tok, "IMU")) {  // IMU [ON|OFF]
+        char* sub = strtok(nullptr, " \t\r\n");
+        if (sub && !strcasecmp(sub, "ON")) {
+            imu_ip = udp.remoteIP();
+            imu_port = udp.remotePort();
+            xQueueReset(imu::queue);
+            imu::streaming = true;
+        } else if (sub && !strcasecmp(sub, "OFF")) {
+            imu::streaming = false;
+        }
+        reply("IMU %lld ok=%d addr=0x%02X stream=%d gyro=%lu acc=%lu quat=%lu dropped=%lu resets=%lu i2c=%s",
+              (long long)t, imu::addr != 0, (int)imu::addr, (int)imu::streaming, (unsigned long)imu::n_gyro,
+              (unsigned long)imu::n_acc, (unsigned long)imu::n_quat, (unsigned long)imu::n_drop,
+              (unsigned long)imu::n_reset, imu::found);
     } else if (!strcasecmp(tok, "WIFI")) {
         handleWifi(t);
     } else if (!strcasecmp(tok, "REBOOT")) {
@@ -596,6 +613,7 @@ void setup() {
                       PINS[i].ena);
     }
     enabled = false;
+    imu::begin();
     Serial.println("[MOT] motors DISABLED at boot (send ENABLE)");
 
     startNetwork();
@@ -621,6 +639,15 @@ void loop() {
         if (len <= 0) continue;
         buf[len] = '\0';
         handlePacket(buf);
+    }
+
+    char imu_buf[900];
+    for (int k = 0; k < 4 && imu::streaming; ++k) {
+        const size_t n = imu::drain(imu_buf, sizeof(imu_buf));
+        if (!n) break;
+        udp.beginPacket(imu_ip, imu_port);
+        udp.write(reinterpret_cast<const uint8_t*>(imu_buf), n);
+        udp.endPacket();
     }
 
     const int64_t t = nowUs();

@@ -1,8 +1,8 @@
 # wifi_test: minimal Wi-Fi/UDP firmware for the old HoloDex
 
 Test firmware for the old mecanum HoloDex (ESP32 DevKit v1, 4 STEP/DIR/ENA stepper drivers,
-no encoders, no IMU). The robot is driven over Wi-Fi from a laptop or PC through a plain-text UDP
-protocol. There is no Zenoh, web UI or IMU code; OTA (ArduinoOTA) since 1.1, lab-network join since 1.2. Pin mapping, stepper setup, kinematic sign
+no encoders, optional BNO086). The robot is driven over Wi-Fi from a laptop or PC through a plain-text UDP
+protocol. There is no Zenoh or web UI; BNO086 since 1.3; OTA (ArduinoOTA) since 1.1, lab-network join since 1.2. Pin mapping, stepper setup, kinematic sign
 patterns and config values come from the legacy firmware (`legacy/main:firmware/src`).
 
 ## Hardware mapping (from legacy)
@@ -70,6 +70,8 @@ match replies and compute RTT). `<t>` is the ESP time in microseconds (`esp_time
 | `WIFI SHOW` | `WIFI <t> mode= ip= rssi= ssid= user= pass=set/- ap_fallback= host=` |
 | `WIFI SET <ssid> <pass\|-> [user]` | `ACK WIFI <t> saved ...` (NVS; `%20` = space; refused while enabled) |
 | `WIFI CLEAR` | `ACK WIFI <t> cleared` |
+| `IMU` | `IMU <t> ok= addr= stream= gyro= acc= quat= dropped= resets= i2c=<addresses on the bus>` |
+| `IMU ON` / `IMU OFF` | same reply; then `IMUD k,t_us,x,y,z[,w] ...` packets of 10 samples to the sender (G gyro 200 Hz, A accel 200 Hz, Q game rotation vector 100 Hz) |
 | `REBOOT` | `ACK REBOOT <t>`, then restarts (refused while enabled) |
 | `CFG` | `CFG <t> fw= r= lx= ly= spr= max_vx= max_vy= max_w= max_hz= max_acc= inv= ms= nvs=` |
 | other | `ERR ...` |
@@ -119,6 +121,13 @@ max_step_hz 12000 = 0.71 m/s rim speed.
 
 Pinned: platform espressif32 7.0.1 (Arduino core 2.0.17), FastAccelStepper 2.0.2.
 
+## BNO086 (1.3, `src/imu.hpp`)
+
+I2C on SDA 21 / SCL 5, the connector of the old encoder multiplexer (GPIO 22 is M2's DIR, so the ESP32's default SCL is not
+available). Address 0x4A or 0x4B. No INT/RST: it is polled by its own low-priority task, so a missing or hung sensor does not
+delay the motors. The BNO08x stretches the I2C clock in a way the ESP32 is known to dislike: watch `resets` and `dropped`.
+**Compiled, not yet tried on the sensor.**
+
 ## Client (`client.py`, Python 3 stdlib only)
 
 Join the robot's network first (SoftAP `HoloDex` by default, robot at 192.168.4.1).
@@ -139,7 +148,7 @@ during a motion command sends `STOP` three times.
 
 ## Open-loop caveats
 
-- There are no encoders and no IMU. `pos` and `act_hz` are the **commanded** pulses; missed steps,
+- There are no encoders, and the IMU is only recorded, never used for control. `pos` and `act_hz` are the **commanded** pulses; missed steps,
   wheel slip and roller friction are invisible to the firmware. Measure real motion externally
   (tape, camera, lidar/odometry on another machine).
 - The square is pure dead reckoning: expect it not to close, especially on the strafe legs (the

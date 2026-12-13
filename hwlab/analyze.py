@@ -28,7 +28,7 @@ import statistics
 import sys
 import time
 
-R, LX, LY, SPR = 0.06, 0.19, 0.195, 6400.0
+R, LX, LY, SPR = 0.06, 0.19, 0.195, 6400.0    # R only for runs older than run_trials --radius
 FWD = (-1, -1, +1, +1)    # M0..M3 = FL, RL, FR, RR; electrical sign of rolling forward
 
 
@@ -36,7 +36,7 @@ def wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
 
-def fk(w):
+def fk(w, R=R):
     """Wheel quantities (rolling-forward sense) FL, RL, FR, RR -> body (x, y, yaw) (same units x R)."""
     fl, rl, fr, rr = w
     L = LX + LY
@@ -76,6 +76,7 @@ def load_run(d):
             max_acc = float(tok.split("=")[1])
     for t in trials:
         t["run"] = d
+        t["radius"] = (meta.get("args") or {}).get("radius", R)
     return dict(dir=d, meta=meta, trials=trials, mocap=mocap, max_acc=max_acc)
 
 
@@ -177,14 +178,14 @@ def commanded(t):
     sb, sa = t.get("steps_before"), t.get("steps_after")
     if sb and sa:
         w = [FWD[i] * (sa[i] - sb[i]) * 2 * math.pi / SPR for i in range(4)]
-        return fk(w), "steps"
+        return fk(w, t["radius"]), "steps"
     return (t["vx"] * t["seconds"], t["vy"] * t["seconds"], t["wz"] * t["seconds"]), "nominal"
 
 
 def fit_delay(seg, t, max_acc, axis_dir, base_of):
     """Least-squares delay of the measured displacement along axis_dir vs the commanded (firmware-ramped) step."""
     v = math.hypot(t["vx"], t["vy"])
-    a_lin = max_acc * 2 * math.pi / SPR * R     # rim acceleration at max_acc (all wheels share the same delta)
+    a_lin = max_acc * 2 * math.pi / SPR * t["radius"]     # rim acceleration at max_acc (all wheels share the same delta)
     t0, tz = t["t_start"], t["t_zero"]
 
     def s_cmd(tt):  # commanded distance at time tt (ramp up at a_lin, cruise, ramp down after tz)

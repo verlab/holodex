@@ -39,6 +39,7 @@ class FakeRobot:
         self.acc = [MAX_ACC] * 4
         self.pos = [0.0] * 4
         self.last_motion = None
+        self.imu_to = None                    # address that asked for the IMU stream
         self.wd_armed = False
         self.wd_trips = 0
         self.stop_reason = "boot"
@@ -131,8 +132,9 @@ class FakeRobot:
 # ---------------------------------------------------------------------------------------------------------
 def esp_server(robot, host, port):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    robot.sock = sock
     sock.bind((host, port))
-    print(f"[esp] fake wifi_test 1.2 on {host}:{port}")
+    print(f"[esp] fake wifi_test 1.3 on {host}:{port}")
     while True:
         data, addr = sock.recvfrom(1024)
         toks = data.decode(errors="replace").split()
@@ -178,8 +180,13 @@ def esp_server(robot, host, port):
                        f"pos={','.join(str(int(p)) for p in robot.pos)} net=STA ip=127.0.0.1 rssi=-50 "
                        f"wd_ms={WD_MS} wd_trips={robot.wd_trips} link_stops=0 stop={robot.stop_reason}")
         elif cmd == "CFG":
-            rep = (f"CFG {t} fw=fake-wifi-test 1.2 r={R:.4f} lx={LX:.4f} ly={LY:.4f} spr={SPR:.0f} max_vx=0.350 "
+            rep = (f"CFG {t} fw=fake-wifi-test 1.3 r={R:.4f} lx={LX:.4f} ly={LY:.4f} spr={SPR:.0f} max_vx=0.350 "
                    f"max_vy=0.350 max_w=1.500 max_hz={MAX_HZ:.0f} max_acc={MAX_ACC:.0f} inv=0,0,0 ms=1,1,1,1 nvs=1")
+        elif cmd == "IMU":
+            on = len(toks) > 1 and toks[1].upper() == "ON"
+            if len(toks) > 1:
+                robot.imu_to = addr if on else None
+            rep = f"IMU {t} ok=1 addr=0x4A stream={int(robot.imu_to is not None)} gyro=0 acc=0 quat=0 dropped=0 resets=0 i2c=0x4A"
         elif cmd == "WIFI":
             rep = f"WIFI {t} mode=STA ip=127.0.0.1 rssi=-50 ssid=fake user=- pass=set ap_fallback=0 host=holodex-esp.local"
         else:
@@ -250,6 +257,24 @@ def motive_server(robot, host, port, version, rate, rb_id, dropout):
         time.sleep(max(0.0, nxt - time.time()))
 
 
+def imu_stream(robot):
+    """Packets like the firmware's IMUD: gyro and accel at 200 Hz, quaternion at 100 Hz."""
+    k, last, buf, nxt = 0, robot.yaw, [], time.time()
+    while True:
+        us, yaw = int(time.time() * 1e6), robot.yaw
+        buf.append(f"G,{us},0.0000,0.0000,{(yaw - last) / 0.005:.4f}")
+        buf.append(f"A,{us},0.0000,0.0000,9.8100")
+        if k % 2 == 0:
+            buf.append(f"Q,{us},0.0000,0.0000,{math.sin(yaw / 2):.4f},{math.cos(yaw / 2):.4f}")
+        last, k = yaw, k + 1
+        if len(buf) >= 10:
+            if robot.imu_to:
+                robot.sock.sendto(("IMUD " + " ".join(buf[:10])).encode(), robot.imu_to)
+            del buf[:10]
+        nxt += 0.005
+        time.sleep(max(0.0, nxt - time.time()))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--host", default="127.0.0.1")
@@ -259,6 +284,7 @@ def main():
     ap.add_argument("--rate", type=float, default=120.0)
     ap.add_argument("--rb-id", type=int, default=1)
     # truth to recover
+    ap.add_argument("--radius", type=float, default=0.06, help="true wheel radius [m]")
     ap.add_argument("--eta-x", type=float, default=0.98)
     ap.add_argument("--eta-y", type=float, default=0.85)
     ap.add_argument("--eta-w", type=float, default=0.93)
@@ -277,12 +303,15 @@ def main():
     ap.add_argument("--y0", type=float, default=-0.2)
     ap.add_argument("--yaw0", type=float, default=math.radians(30))
     a = ap.parse_args()
+    global R
+    R = a.radius
     ver = tuple(int(v) for v in a.natnet.split("."))
     print(f"[truth] eta_x {a.eta_x} eta_y {a.eta_y} eta_w {a.eta_w} yaw/m strafe {math.degrees(a.yaw_per_m_y):.2f} deg "
           f"cross_x {a.cross_x} delay {a.cmd_delay * 1e3:.0f} ms  rb offset ({a.rb_dx}, {a.rb_dy}) m "
           f"{math.degrees(a.rb_dyaw):.1f} deg")
     robot = FakeRobot(a)
     threading.Thread(target=robot.run, daemon=True).start()
+    threading.Thread(target=imu_stream, args=(robot,), daemon=True).start()
     threading.Thread(target=esp_server, args=(robot, a.host, a.esp_port), daemon=True).start()
     threading.Thread(target=motive_server, args=(robot, a.host, a.motive_port, ver, a.rate, a.rb_id, a.dropout),
                      daemon=True).start()

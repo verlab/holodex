@@ -9,6 +9,9 @@
   python3 client.py square --side 0.4 --speed 0.15
   python3 client.py disable
   python3 client.py wifi set "Lab SSID" "password" [--user login]   # firmware >= 1.2, then: reboot
+  python3 client.py imu                             # firmware >= 1.3: is the BNO086 answering?
+  python3 client.py imu --seconds 10                # and print its rates and noise
+  python3 client.py --radius 0.05 vel 0 0.1 0 --seconds 5   # wheels that are not 12 cm in diameter
   python3 client.py wifi show | wifi clear | reboot
 
 Every command and every reply is logged to a CSV (default wifi_test_<time>.csv):
@@ -27,6 +30,15 @@ DEFAULT_HOST = "192.168.4.1"
 DEFAULT_PORT = 4210
 
 
+def parse_imu(tokens):
+    """"G,t,x,y,z" gyro [rad/s], "A,..." accel [m/s^2], "Q,t,x,y,z,w" game rotation vector -> (kind, esp_us, values)."""
+    out = []
+    for k in tokens:
+        f = k.split(",")
+        out.append((f[0], int(f[1]), [float(v) for v in f[2:]]))
+    return out
+
+
 class Link:
     def __init__(self, host, port, csv_path):
         self.addr = (host, port)
@@ -41,6 +53,7 @@ class Link:
         self.w = csv.writer(self.f)
         self.w.writerow(["host_time_s", "event", "seq", "rtt_ms", "esp_us", "message"])
         self.csv_lock = threading.Lock()
+        self.on_imu = None   # callback(host time, [(kind, esp_us, values)]) for the IMU stream
         self.alive = True
         self.rx = threading.Thread(target=self._rx_loop, daemon=True)
         self.rx.start()
@@ -63,7 +76,7 @@ class Link:
     def _rx_loop(self):
         while self.alive:
             try:
-                data, _ = self.sock.recvfrom(1024)
+                data, _ = self.sock.recvfrom(2048)
             except socket.timeout:
                 continue
             except OSError:
@@ -71,6 +84,10 @@ class Link:
             t = time.time()
             text = data.decode(errors="replace").strip()
             tokens = text.split()
+            if tokens and tokens[0] == "IMUD":       # 50 packets/s: to the callback, not to this log
+                if self.on_imu:
+                    self.on_imu(t, parse_imu(tokens[1:]))
+                continue
             seq = ""
             if tokens and tokens[0].startswith("@"):
                 seq = tokens[0][1:]
@@ -284,7 +301,38 @@ def cmd_wifi(link, a):
     return 0 if not r[1].startswith(("NACK", "ERR")) else 1
 
 
+def cmd_imu(link, a):
+    r = link.request("IMU", timeout=a.timeout)
+    if r is None or r[1].startswith("ERR"):
+        print("imu: no reply" if r is None else f"{r[1]}  (firmware older than 1.3?)")
+        return 1
+    print(r[1])
+    if "ok=1" not in r[1]:
+        print("BNO086 not answering. i2c= lists what is on the bus (SDA 21, SCL 5); expected 0x4A or 0x4B. "
+              "Check 3.3 V, GND, swapped SDA/SCL, and PS0 = PS1 = low (I2C mode).")
+        return 1
+    if not a.seconds:
+        return 0
+    data = {"G": [], "A": [], "Q": []}
+    link.on_imu = lambda t, smp: [data[k].append((us, v)) for k, us, v in smp if k in data]
+    link.request("IMU ON", timeout=a.timeout)
+    time.sleep(a.seconds)
+    link.request("IMU OFF", timeout=a.timeout)
+    for k, name in (("G", "gyro rad/s"), ("A", "accel m/s2"), ("Q", "quaternion")):
+        d = data[k]
+        if len(d) < 2:
+            print(f"{name}: no data")
+            continue
+        hz = (len(d) - 1) / max(1e-6, (d[-1][0] - d[0][0]) * 1e-6)
+        cols = list(zip(*(v for _, v in d)))
+        print(f"{name}: {len(d)} samples, {hz:.0f} Hz | mean " + " ".join(f"{statistics.mean(c):+.4f}" for c in cols)
+              + " | std " + " ".join(f"{statistics.pstdev(c):.4f}" for c in cols))
+    print(link.request("IMU", timeout=a.timeout)[1])
+    return 0
+
+
 def main():
+    global FLIP_VY, R_WHEEL
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--host", default=DEFAULT_HOST)
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
@@ -292,6 +340,7 @@ def main():
     p.add_argument("--timeout", type=float, default=0.5, help="reply timeout [s]")
     p.add_argument("--rate", type=float, default=25.0, help="motion resend rate [Hz] (20-50)")
     p.add_argument("--flip-vy", action="store_true", help="mirror strafe (if +vy moves right on the floor)")
+    p.add_argument("--radius", type=float, default=R_WHEEL, help="wheel radius [m], i.e. measured diameter / 2")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sp = sub.add_parser("ping")
@@ -304,6 +353,9 @@ def main():
     sp.add_argument("password", nargs="?", help='"-" for an open network')
     sp.add_argument("--user", default=None, help="WPA2-Enterprise login (PEAP)")
     sp.set_defaults(fn=cmd_wifi)
+    sp = sub.add_parser("imu", help="BNO086 state; with --seconds also its rates, mean and noise (firmware >= 1.3)")
+    sp.add_argument("--seconds", type=float, default=0.0)
+    sp.set_defaults(fn=cmd_imu)
     for name in ("status", "cfg", "enable", "disable", "stop", "reboot"):
         sub.add_parser(name).set_defaults(fn=cmd_simple(name.upper()))
 
@@ -326,8 +378,7 @@ def main():
     sp.set_defaults(fn=cmd_square)
 
     a = p.parse_args()
-    global FLIP_VY
-    FLIP_VY = a.flip_vy
+    FLIP_VY, R_WHEEL = a.flip_vy, a.radius
     if not 20.0 <= a.rate <= 50.0:
         p.error("--rate must be within 20-50 Hz")
     csv_path = a.csv or time.strftime("wifi_test_%Y%m%d_%H%M%S.csv")

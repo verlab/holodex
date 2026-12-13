@@ -31,7 +31,14 @@ Open-loop motion trials of the HoloDex (firmware `firmware/wifi_test`, >= 1.1) r
 3. Markers: >= 4, asymmetric, on the top plate, high and away from the wheels and cables (nothing occludes
    them during a spin). Rigid body in Motive with the robot on the floor, facing the arena +X if possible;
    note the streaming ID (`--rb-id`).
+   **BNO086** (optional, firmware >= 1.3): on the connector the encoder multiplexer used, SDA 21 / SCL 5, 3.3 V, GND,
+   PS0 = PS1 = low (I2C mode). INT and RST are not needed. Check it with the motors off:
+   `python3 firmware/wifi_test/client.py --host $R imu --seconds 10` (expect ~200/200/100 Hz).
+   Fix it rigidly to the frame: the point is to record the chassis vibration.
 4. Battery in the reference position; note it (and the floor) for each run. Wheel couplers tight.
+
+   **Wheel radius**: `--radius` in every run. Default 0.06 (commercial 12 cm wheels); the old printed wheels are 0.05.
+   A wrong radius looks exactly like slip (10% off = 10% of fake slip). Check: one turn of the old wheel rolls 31.4 cm.
 
 **Runs** (each run gets its own directory; keep notes of floor / battery / payload per run)
 
@@ -44,6 +51,7 @@ Open-loop motion trials of the HoloDex (firmware `firmware/wifi_test`, >= 1.1) r
     python3 hwlab/run_trials.py --robot $R --mocap $M --plan phase1 --out $OUT     # 66 trials, ~12 min of motion
     python3 hwlab/analyze.py $OUT/calib_* $OUT/phase1_* $OUT/latency_*
 
+With the old wheels and the IMU, add `--radius 0.05 --imu` to every `run_trials.py` line; samples go to `imu.csv`.
 `--only y0.30,w1.00` runs a subset; `--reps N` changes repetitions; `--bounds` is the arena half-width
 around (`--cx`, `--cy`) (default 2.0 m). If a trial would end outside the arena the runner asks to
 re-centre the robot (any heading) and waits for Enter.

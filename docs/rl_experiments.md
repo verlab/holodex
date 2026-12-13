@@ -1998,3 +1998,13 @@ aceleração z 4.1 e 2.4 m/s²; rodas 1.5 e 1.3 rad/s. Erro final trocando um gr
 
 **Fila** (bb8, `run_s15.sh`, log `adapt/s15.log`): `s15_res` = `s14` com essas mudanças → `s16` = rede pura com essas mudanças (imitação → PPO) → `eval_s15` contra o `kf`, base 29.
 As duas mudanças entram juntas; `train_gap.py` a 5 e 2 ms mostra o efeito da vibração em separado.
+
+### 2026-12-13 noite: preparação para medir as rodas antigas no OptiTrack
+Plano do operador para 14/12: OptiTrack com o robô antigo e as **rodas impressas antigas**, que escorregam mais. Linha do artigo reforçada: roda barata + controle avançado.
+* **Raio das rodas antigas: 5 cm** (confirmado pelo operador; é o valor do firmware `legacy/main`). Os scripts estavam fixos em 6 cm, das comerciais. Agora há `--radius` em
+  `client.py` e `run_trials.py`, gravado em cada ensaio e usado pelo `analyze.py`. Conferir no chão: uma volta da roda = 31.4 cm.
+* **Firmware `wifi_test` 1.3** (compila; ainda **não** testado no sensor): BNO086 no I2C do multiplexador dos encoders (SDA 21, SCL 5), giroscópio e aceleração a 200 Hz e
+  orientação a 100 Hz, enviados por UDP. `run_trials.py --imu` grava `imu.csv`.
+* Sem encoders: o comando vem da contagem de passos e o movimento real vem do OptiTrack. O que fica invisível é passo perdido e acoplador patinando: conferir os acopladores.
+* Teste de mesa na bb8 (`fake_lab.py --radius 0.05`, plano `smoke`, com IMU falsa): eficiências simuladas 0.98 / 0.85 / 0.93 recuperadas como 0.980 / 0.850 / 0.930.
+* Uso para a simulação: escorregamento por eixo e velocidade (hoje não calibrado) e a vibração real do giroscópio x/y, que os alunos `s9`–`s14` usavam como atalho.

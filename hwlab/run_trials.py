@@ -10,6 +10,7 @@ Each run makes <out>/<plan>_<time>/ with:
   meta.json     arguments, firmware CFG / WIFI replies, NatNet server info, the plan
   trials.jsonl  one line per trial: command, timing, start/end rigid-body pose, step counters, abort reason
   mocap.csv     every frame of the rigid body (host time, frame, x, y, z, yaw, valid, err), Z-up planar
+  imu.csv       with --imu: BNO086 samples (host time, ESP32 time [us], G gyro / A accel / Q quaternion, values)
   link.csv      every UDP command and reply (client.py format; STATUS lines carry the step counters)
 Then:  python3 hwlab/analyze.py <run dir> [<run dir> ...]
 
@@ -97,6 +98,21 @@ class MocapLog:
     def close(self):
         with self.lock:
             self.w.writerows(self.buf); self.buf.clear()
+        self.f.close()
+
+
+class ImuLog:
+    def __init__(self, path):
+        self.f = open(path, "w", newline="")
+        self.w = csv.writer(self.f)
+        self.w.writerow(["host_time_s", "esp_us", "kind", "x", "y", "z", "w"])
+        self.n = 0
+
+    def on_imu(self, t, samples):                   # called from the Link's receive thread only
+        self.n += len(samples)
+        self.w.writerows([f"{t:.6f}", us, k, *v] for k, us, v in samples)
+
+    def close(self):
         self.f.close()
 
 
@@ -266,6 +282,9 @@ def main():
     ap.add_argument("--no-prompt", action="store_true", help="never wait for the operator (abort instead)")
     ap.add_argument("--no-enable", action="store_true", help="don't send ENABLE/DISABLE")
     ap.add_argument("--flip-vy", action="store_true")
+    ap.add_argument("--radius", type=float, default=fw.R_WHEEL,
+                    help="wheel radius [m] = measured diameter / 2. An error here looks exactly like slip")
+    ap.add_argument("--imu", action="store_true", help="record the BNO086 too (firmware >= 1.3)")
     ap.add_argument("--list-plans", action="store_true")
     a = ap.parse_args()
 
@@ -282,7 +301,8 @@ def main():
         return 0
     if not a.mocap:
         ap.error("--mocap is required")
-    fw.FLIP_VY = a.flip_vy
+    fw.FLIP_VY, fw.R_WHEEL = a.flip_vy, a.radius
+    print(f"[cfg] wheel radius {a.radius:.4f} m (diameter {200 * a.radius:.1f} cm)")
     plan = build(a.plan)
     if a.only:
         keep = tuple(a.only.split(","))
@@ -296,7 +316,7 @@ def main():
     info = mc.connect()
     link = fw.Link(a.robot, a.port, os.path.join(run, "link.csv"))
     meta = dict(args=vars(a), plan=plan, natnet=info, t=time.time())
-    rc = 0
+    rc, ilog = 0, None
     try:
         print(f"[natnet] {info}")
         t_wait = time.time() + 3
@@ -311,6 +331,16 @@ def main():
             print(f"[esp] {r[1] if r else cmd + ': no reply'}")
         if meta["cfg"] is None:
             raise Abort("robot not answering")
+        if a.imu:
+            ilog = ImuLog(os.path.join(run, "imu.csv"))
+            link.on_imu = ilog.on_imu
+            r = request(link, "IMU ON")
+            meta["imu"] = r[1] if r else None
+            if r is None or "ok=1" not in r[1]:
+                raise Abort(f"IMU not answering ({meta['imu']}); see client.py imu, or run without --imu")
+            time.sleep(0.5)
+            if not ilog.n:
+                raise Abort("IMU answers but sends no samples")
         with open(os.path.join(run, "meta.json"), "w") as f:
             json.dump(meta, f, indent=1)
         if not a.no_enable:
@@ -334,7 +364,12 @@ def main():
         fw.emergency(link)
         if not a.no_enable:
             request(link, "DISABLE")
+        if ilog:
+            request(link, "IMU OFF")
         link.close()
+        if ilog:
+            ilog.close()
+            print(f"[imu] {ilog.n} samples")
         mc.close()
         mlog.close()
         print(f"[run] logs in {run}")
