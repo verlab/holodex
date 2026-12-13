@@ -1946,3 +1946,55 @@ então começa idêntica ao `kf` (conferido na bb8: diferença máxima 0.0 antes
 e o artigo deve compará-lo ao `kf` e ao `s12` (rede pura) separadamente. Nada garante que ele não piore nos níveis em que o `kf` é bom: isso é o que a avaliação mede.
 
 **Fila** (bb8, `run_s14.sh`, log `adapt/s14.log`): `s14_res`, 500 iterações → `eval_s14` com `kf`, `s14` e `s12`, sorteios novos (base 23).
+
+### 2026-12-13 noite: `s14` não vence, e a causa é a vibração do simulador
+**`eval_s14`** (`runs/eval_s14.txt`, bb8, mesmo protocolo, base 23). Custo J e, entre parênteses, erro de strafe em 10 s, cm:
+
+| nível | `kf` | `s14` (resíduo sobre o `kf`) | `s12_ft` (rede pura) |
+|---|---:|---:|---:|
+| nominal | **7.9** (8) | 21.7 (44) | 15.2 (26) |
+| all_bad | **19.9** (30) | 27.0 (54) | 23.3 (43) |
+| blind | 41.4 (110) | 34.1 (80) | **26.2** (56) |
+| switch | **10.2** (12) | 22.4 (46) | 16.7 (28) |
+| yaw_scale | 32.6 (8) | 23.0 (44) | **15.8** (25) |
+| moving_obj | 35.9 (44) | 26.3 (50) | **26.0** (37) |
+| tilt | **7.7** (8) | 21.9 (44) | 15.4 (26) |
+| mid_slip | **6.7** (6) | 9.7 (14) | 13.1 (22) |
+| low_slip | 6.5 (5) | **6.1** (5) | 10.8 (16) |
+| low_slip_bad | 18.4 (24) | **9.4** (8) | 12.9 (19) |
+| média simples | 18.7 | 20.2 | **17.5** |
+
+O `s14` partiu do `kf` (8 cm de strafe) e o treino o levou a 44 cm enquanto a recompensa subia: treino e avaliação discordam.
+
+**Diagnóstico 1** (`train_gap.py`, `runs/train_gap.txt` e `train_gap2.txt`, bb8, 2048 robôs divididos entre 5 controladores). Strafe de 10 s, rolagem 5e-3, odometria nominal, erro final em cm:
+
+| passo da física / escorregamento | professor v9 | `kf` | `s14` | `s13_ft` | `s12_ft` |
+|---|---:|---:|---:|---:|---:|
+| 5 ms, por robô (treino) | 3.6 | 7.5 | 10.3 | 15.3 | 14.9 |
+| 5 ms, global | 3.1 | 6.7 | 13.1 | 17.1 | 16.4 |
+| 2 ms, por robô | 5.7 | 9.5 | 44.1 | 42.3 | 18.6 |
+| 2 ms, global (avaliação) | 4.8 | 7.9 | 52.5 | 48.1 | 21.2 |
+
+* **O passo da física explica quase toda a perda do `s14` e do `s13_ft`.** O modelo de escorregamento pesa pouco, e o `kf` e o professor quase não sentem.
+* Nas condições do treino o `s14` é melhor que o `kf`: recompensa 2.53 contra 2.11 por segundo, erro médio 4.6 contra 7.3 cm.
+* Efeito menor, dos comandos: no treino eles mudam a cada 3 s, com velocidade sorteada. Em strafe de 10 s a 0.3 m/s, ainda a 5 ms, o `s14` termina com 14.9 cm e o `kf` com 10.1.
+
+**Diagnóstico 2** (`dt_probe.py`, `runs/dt_probe.txt`). Desvio no tempo de cada sensor no strafe com 5e-3: giroscópio x 0.47 rad/s a 5 ms e 0.22 a 2 ms; y 0.26 e 0.16;
+aceleração z 4.1 e 2.4 m/s²; rodas 1.5 e 1.3 rad/s. Erro final trocando um grupo de sensores pelo valor ideal, a 5 ms, cm:
+
+| | sem troca | aceleração | giroscópio x/y | gravidade | rodas |
+|---|---:|---:|---:|---:|---:|
+| `s14` | 10.1 | 10.8 | **56.5** | 10.8 | 11.7 |
+| `s13_ft` | 15.5 | 20.4 | **59.4** | 15.1 | 15.1 |
+| `s12_ft` | 15.1 | 15.4 | **31.3** | 15.4 | 9.1 |
+
+* **Os alunos leem o escorregamento na vibração do chassi (giroscópio x/y).** A 2 ms ela cai à metade, e eles compensam de menos. É um atalho do simulador: a vibração
+  real não foi calibrada, então não há motivo para esperar que funcione no robô.
+* **Corrige conclusões anteriores de hoje:** o `s13_ft` errar ~44 cm com e sem odometria foi atribuído à falta de saltos da referência. A vibração explica a maior parte.
+  Os resultados anteriores dos alunos (`s9`–`s13`) também carregam essa perda, em tamanho não medido para o `s9` e o `s11`.
+
+**Mudanças:** `--drop-vibration` (o aluno não vê giroscópio x/y, acelerômetro nem gravidade), `--gz-noise` (ruído extra de até 0.1 rad/s no giroscópio z, sorteado por episódio),
+`--cmd-hold` e `--cmd-full` (comandos mais longos e mais rápidos no treino, mais próximos dos da avaliação, nos quais o `kf` já era ajustado). A avaliação continua a 2 ms, física que o treino não vê.
+
+**Fila** (bb8, `run_s15.sh`, log `adapt/s15.log`): `s15_res` = `s14` com essas mudanças → `s16` = rede pura com essas mudanças (imitação → PPO) → `eval_s15` contra o `kf`, base 29.
+As duas mudanças entram juntas; `train_gap.py` a 5 e 2 ms mostra o efeito da vibração em separado.

@@ -34,10 +34,17 @@ from train_teacher import ActorCritic, Normalizer, mlp  # noqa: E402
 TOKEN, MAX_AGE = 128, 15        # motion token size (train_motion.TOKEN); age bucket MAX_AGE = no valid depth pair
 
 
+# gyro x/y, accelerometer, gravity direction. Students read the slip off the chassis vibration in these channels, whose size
+# is set by the simulator (gyro x/y while strafing: 0.47 rad/s at a 5 ms physics step, 0.22 at 2 ms): strafe error 10 cm in
+# training physics, 44 cm in the evaluation (2026-12-13, dt_probe.py). The real robot would vibrate differently again.
+VIBRATION = (3, 4, 6, 7, 8, 9, 10, 11)
+
+
 class Student(nn.Module):
-    def __init__(self, arch, n_obs, n_act, hist, d=128, layers=2, std_floor=0.0, residual=False):
+    def __init__(self, arch, n_obs, n_act, hist, d=128, layers=2, std_floor=0.0, residual=False, drop=()):
         super().__init__()
         self.arch, self.n_obs, self.norm = arch, n_obs, Normalizer(n_obs, std_floor)
+        self.drop = list(drop)        # inputs the network must not see (held at their mean), see VIBRATION
         self.residual = residual      # output = correction of the Kalman controller's action (last 4 inputs, Odom kf)
         if arch == "mlp":
             self.net = mlp(n_obs * hist, n_act, (512, 256, 128))
@@ -59,6 +66,10 @@ class Student(nn.Module):
 
     def forward(self, h):                                   # h: (B, H, n_obs [+ TOKEN + 1]), oldest first
         x = self.norm(h[..., :self.n_obs])
+        if self.drop:
+            keep = torch.ones(self.n_obs, device=x.device, dtype=x.dtype)
+            keep[self.drop] = 0.0
+            x = x * keep
         if self.arch == "mlp":
             return self.net(x.flatten(1))
         if self.arch == "gru":
@@ -109,8 +120,10 @@ class Tilt:
     (fixed in the world). Rotates gravity and accel by both and the gyro by the first; small angles. Each robot draws
     up to `deg` of each per episode (exact=True: exactly `deg`, random direction). The teacher keeps the clean obs."""
 
-    def __init__(self, env, deg, exact=False):
-        self.env, self.rad, self.exact, self.mount = env, math.radians(deg), exact, None
+    def __init__(self, env, deg, exact=False, gz_noise=0.0):
+        """gz_noise [rad/s]: extra white noise on the yaw gyro, its std drawn per episode from 0 to this (vibration)."""
+        self.env, self.rad, self.exact, self.mount, self.gz_noise = env, math.radians(deg), exact, None, gz_noise
+        self.k0 = True
 
     def _draw(self):
         n, dev = self.env.n, self.env.dev
@@ -129,6 +142,12 @@ class Tilt:
         elif done is not None:
             self.mount = torch.where(done[:, None], self._draw(), self.mount)
             self.slope = torch.where(done[:, None], self._draw(), self.slope)
+        if self.gz_noise:
+            s = self.gz_noise * torch.rand(len(obs), device=obs.device)
+            self.gz = s if self.k0 else torch.where(done, s, self.gz) if done is not None else self.gz
+            self.k0 = False
+            obs = obs.clone()
+            obs[:, 5] += self.gz * torch.randn_like(self.gz)
         yaw = self.env.yaw()
         c, s, w = torch.cos(yaw), torch.sin(yaw), self.slope
         t = self.mount + torch.stack([c * w[:, 0] + s * w[:, 1], -s * w[:, 0] + c * w[:, 1]], -1)
@@ -510,6 +529,10 @@ def main():
     ap.add_argument("--rolling", type=float, nargs=2, default=None, help="roller rolling friction range (slip), log-uniform")
     ap.add_argument("--rolling-per-env", action="store_true", help="each robot draws its own slip (EnvCfg.rolling_per_env)")
     ap.add_argument("--tilt", type=float, default=0.0, help="[deg] IMU mounting tilt and floor slope, up to this each")
+    ap.add_argument("--drop-vibration", action="store_true", help="hide the channels in VIBRATION from the student")
+    ap.add_argument("--gz-noise", type=float, default=0.0, help="[rad/s] extra yaw gyro noise, up to this, per episode")
+    ap.add_argument("--cmd-hold", type=float, default=0.0, help="EnvCfg.cmd_hold_prob")
+    ap.add_argument("--cmd-full", type=float, default=0.0, help="EnvCfg.cmd_full_prob")
     ap.add_argument("--rolling-resample", type=float, default=10.0, help="[s], one value for all robots")
     ap.add_argument("--pos-err-max", type=float, default=0.25,
                     help="[m]; beyond the teacher's 0.25 its label uses the position error shortened to 0.25")
@@ -545,6 +568,7 @@ def main():
     else:
         env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, act_delay=a.act_delay, pos_err_max=a.pos_err_max,
                                           rolling_resample_s=a.rolling_resample, rolling_per_env=a.rolling_per_env, ref_jump_p=a.ref_jump,
+                                          cmd_hold_prob=a.cmd_hold, cmd_full_prob=a.cmd_full,
                                           **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {})), backend=a.backend, seed=a.seed)
         if a.odom_preset:
             okw = dict(ODOM_PRESETS[a.odom_preset])
@@ -570,7 +594,8 @@ def main():
     teacher.load_state_dict(tk["model"])
     teacher.eval()
     env.cfg.action_scale = tk.get("action_scale", 5.0)         # the student acts in the teacher's action units
-    st = Student(a.arch, n_obs, env.num_actions, H, a.d, a.layers, a.std_floor).to(dev)
+    st = Student(a.arch, n_obs, env.num_actions, H, a.d, a.layers, a.std_floor,
+                 drop=VIBRATION if a.drop_vibration else ()).to(dev)
     groups = [dict(params=st.parameters())] + ([dict(params=motion.parameters(), lr=a.enc_lr)] if motion else [])
     opt = torch.optim.Adam(groups, lr=a.lr)
     start_it = 0
@@ -588,7 +613,7 @@ def main():
 
     def save(path, it):                                     # atomic: a power cut must not leave a truncated last.pt
         torch.save(dict(model=st.state_dict(), opt=opt.state_dict(), arch=a.arch, hist=H, long=a.long, stride=a.stride, d=a.d, layers=a.layers,
-                        std_floor=a.std_floor, tilt=a.tilt, label_clip=a.label_clip, n_obs=n_obs,
+                        std_floor=a.std_floor, tilt=a.tilt, gz_noise=a.gz_noise, drop=st.drop, label_clip=a.label_clip, n_obs=n_obs,
                         n_act=env.num_actions, iter=it, teacher=a.teacher, dt=a.dt, action_scale=env.cfg.action_scale,
                         act_delay=a.act_delay,
                         odom=okw if a.odom else None,
@@ -600,7 +625,7 @@ def main():
 
     obs, priv = env.reset()
     env.step_count[:] = torch.randint(0, env.max_steps, (N,), device=dev)  # desync, as in the teacher run
-    tilt = Tilt(env, a.tilt) if a.tilt else (lambda obs, done=None: obs)
+    tilt = Tilt(env, a.tilt, gz_noise=a.gz_noise) if a.tilt or a.gz_noise else (lambda obs, done=None: obs)
     f = feat(tilt(obs), priv, nodone.to(dev))
     window = Hist(a.hist, a.long, a.stride)
     hist = window(f)

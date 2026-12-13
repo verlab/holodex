@@ -22,7 +22,7 @@ import torch.nn as nn
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from holodex_env import PRIV, EnvCfg, HolodexEnv  # noqa: E402
-from train_student import Hist, Odom, Student, Tilt  # noqa: E402
+from train_student import VIBRATION, Hist, Odom, Student, Tilt  # noqa: E402
 from train_teacher import ActorCritic  # noqa: E402
 
 
@@ -49,6 +49,10 @@ def main():
     ap.add_argument("--reward", nargs="*", default=[])
     ap.add_argument("--residual", action="store_true", help="learn a correction added to the Kalman controller's action, "
                     "starting at zero (= that controller); --init must be a --kf student")
+    ap.add_argument("--drop-vibration", action="store_true", help="hide the channels in VIBRATION (default: as in --init)")
+    ap.add_argument("--gz-noise", type=float, default=None, help="as in train_student.py (default: as in --init)")
+    ap.add_argument("--cmd-hold", type=float, default=0.0, help="EnvCfg.cmd_hold_prob")
+    ap.add_argument("--cmd-full", type=float, default=0.0, help="EnvCfg.cmd_full_prob")
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
@@ -58,6 +62,7 @@ def main():
     resume = os.path.exists(last)
 
     cfg = EnvCfg(dt=a.dt, pos_err_max=a.pos_err_max, ref_jump_p=a.ref_jump, rolling_per_env=True, rolling_log=True,
+                 cmd_hold_prob=a.cmd_hold, cmd_full_prob=a.cmd_full,
                  roller_rolling_friction=tuple(a.rolling))
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)
@@ -65,8 +70,12 @@ def main():
     ck = torch.load(last if resume else a.init, map_location=dev)
     assert ck.get("odom") and not ck.get("motion"), "odometry students only"
     env.cfg.action_scale = ck["action_scale"]
+    if a.drop_vibration:
+        ck["drop"] = list(VIBRATION)
+    if a.gz_noise is not None:
+        ck["gz_noise"] = a.gz_noise
     st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"], ck["d"], ck["layers"], ck["std_floor"],
-                 ck.get("residual", False)).to(dev)
+                 ck.get("residual", False), ck.get("drop", ())).to(dev)
     st.load_state_dict(ck["model"])                           # its normalizer stays frozen
     if a.residual and not st.residual:
         assert not resume and ck["arch"] == "tf" and ck["odom"].get("kf"), "--residual needs a new run from a tf --kf student"
@@ -98,7 +107,7 @@ def main():
     obs, priv = env.reset()
     env.step_count[:] = torch.randint(0, env.max_steps, (N,), device=dev)
     nodone = torch.zeros(N, dtype=torch.bool, device=dev)
-    feat, tilt = Odom(**ck["odom"]), Tilt(env, ck.get("tilt", 0.0))
+    feat, tilt = Odom(**ck["odom"]), Tilt(env, ck.get("tilt", 0.0), gz_noise=ck.get("gz_noise", 0.0))
     L = ck.get("long", 0)
     window = Hist(ck["hist"] - L, L, ck.get("stride", 10))
     hist = window(feat(tilt(obs), priv, nodone)).half()       # the policy always sees what the buffer stores

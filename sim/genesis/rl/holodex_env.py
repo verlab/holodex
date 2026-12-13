@@ -50,6 +50,8 @@ class EnvCfg:
     cmd_wz: float = 1.0
     cmd_resample_s: float = 3.0
     cmd_zero_prob: float = 0.2         # share of "stand still" commands (v2 at 0.1 crept ~6 mm/s standing)
+    cmd_hold_prob: float = 0.0         # chance that a resample keeps the command: errors build up over longer runs
+    cmd_full_prob: float = 0.0         # share of fast commands along axes and diagonals (each axis -1, 0 or 1 x 50-100%)
     action_scale: float = 5.0          # rad/s per unit of residual action
     # loop latency (IMU -> Orange Pi -> serial -> ESP32), as a delay of the residual action in control steps, sampled
     # per episode. (0, 0) = none (what every policy so far was trained with). Unmeasured; the real stack is likely 1-4.
@@ -203,6 +205,10 @@ class HolodexEnv:
         c = self.cfg
         cmd = torch.stack([self._u((-c.cmd_vx, c.cmd_vx), k), self._u((-c.cmd_vy, c.cmd_vy), k),
                            self._u((-c.cmd_wz, c.cmd_wz), k)], -1)
+        if c.cmd_full_prob > 0:
+            full = torch.randint(-1, 2, (k, 3), device=self.dev) * self._u((0.5, 1.0), k, 1)
+            full = full * torch.tensor((c.cmd_vx, c.cmd_vy, c.cmd_wz), device=self.dev)
+            cmd = torch.where(torch.rand(k, 1, device=self.dev) < c.cmd_full_prob, full, cmd)
         return cmd * (torch.rand(k, 1, device=self.dev) >= c.cmd_zero_prob)
 
     def _sample_cmd(self, envs):
@@ -312,6 +318,8 @@ class HolodexEnv:
         time_out = self.step_count >= self.max_steps
         done = fell | time_out
         resample = (self.step_count % self.cmd_steps == 0) & ~done
+        if c.cmd_hold_prob > 0:
+            resample = resample & (torch.rand(self.n, device=self.dev) >= c.cmd_hold_prob)
         self.cmd.copy_(torch.where(resample[:, None], self._new_cmd(self.n), self.cmd))  # masked: no host sync
         if c.ref_jump_p > 0:                                      # after the reward: the robot is not charged this step
             ang, mag = self._u((0.0, 2 * math.pi), self.n), self._u((0.0, c.ref_jump_max), self.n)
