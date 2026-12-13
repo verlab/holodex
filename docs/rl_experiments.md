@@ -1889,3 +1889,32 @@ e erro médio < 10 cm 3 s após o salto → `s10_mixmem` e avaliação contra o 
 **`s13_ft`** = `s13` + PPO. Erro no treino 7.7 → 6.7 cm da it 40 à 120. Não é comparação direta com o `s12_ft`, que treinou com saltos da referência.
 
 **Fila** (bb8, `run_s13.sh`, log `adapt/s13.log`): `s13_ft` até 420 iterações → `eval_s13` com `kf`, `pidff`, `s13_ft`, `s13` e `s12_ft` nos 10 níveis, sorteios novos (base 11).
+
+### 2026-12-13 manhã: `eval_s13`, aluno de rede pura empata com o Kalman na média
+`runs/eval_s13.txt` (bb8, mesmo protocolo do `eval_s9`, sorteios novos, base 11). `s12_ft` = imitação (`s11`) + 128 iterações de PPO, sem o filtro;
+`s13` = imitação com o estado do filtro; `s13_ft` = `s13` + 420 iterações de PPO. Custo J:
+
+| nível | professor v9 | `pidff` | `kf` | `s13` | `s13_ft` | `s12_ft` |
+|---|---:|---:|---:|---:|---:|---:|
+| nominal | 3.7 | 8.9 | **8.0** | 24.1 | 20.6 | 14.6 |
+| all_bad | 3.7 | 22.3 | **19.9** | 25.8 | 24.5 | 20.7 |
+| blind | 3.7 | 39.0 | 41.3 | 24.8 | **24.0** | 28.6 |
+| switch | 3.7 | 11.9 | **10.2** | 24.3 | 21.5 | 16.7 |
+| yaw_scale | 3.7 | 44.3 | 33.1 | 24.0 | 21.8 | **15.8** |
+| moving_obj | 3.8 | 40.7 | 36.1 | 26.6 | **22.8** | 27.7 |
+| tilt | 3.7 | 8.9 | **7.6** | 24.3 | 20.4 | 14.5 |
+| mid_slip | 2.4 | **6.5** | 6.7 | 16.4 | 12.1 | 14.4 |
+| low_slip | 2.4 | 6.9 | **6.4** | 11.7 | 8.2 | 11.8 |
+| low_slip_bad | 2.4 | 19.5 | 18.2 | 13.6 | **9.4** | 15.2 |
+| média simples | 3.3 | 20.9 | 18.8 | 21.6 | 18.5 | **18.0** |
+
+* **Empate na média, não vitória:** `s12_ft` 18.0, `s13_ft` 18.5, `kf` 18.8. Um só treino por aluno, e a média depende dos níveis escolhidos.
+* Os dois alunos ajustados ganham do `kf` em 4 de 10 níveis (blind, yaw_scale, moving_obj, low_slip_bad) e perdem nos outros 6. Com odometria boa o `kf`
+  erra quase metade (nominal 8.0 contra 14.6).
+* O `s12_ft` usa a odometria: strafe de 10 s, 20 cm no nominal e 63 cm sem odometria. O `s13_ft` quase não usa: 43.6 e 43.5 cm.
+* O PPO melhora a imitação: `s13` → `s13_ft`, 21.6 → 18.5. Para o `s12` o ganho ainda não foi medido, porque o `s11` não entrou na avaliação.
+* Receber o estado do filtro não bastou. Hipótese para o `s13_ft` ignorar a odometria: treinou sem saltos da referência, enquanto `s11`/`s12` os tiveram.
+  Não está isolada: entre `s12_ft` e `s13_ft` mudam a entrada do filtro, os saltos e o número de iterações.
+
+**Fila** (bb8, `run_s12c.sh`, log `adapt/s12c.log`): `s12_ft` segue da it 127, onde ainda melhorava, até a 600 → `eval_s12c` com `kf`, it 600 e it 127, sorteios novos (base 17).
+Se ganhar, repetir o treino com outra semente antes de afirmar vitória.
