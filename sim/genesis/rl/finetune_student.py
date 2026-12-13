@@ -47,6 +47,8 @@ def main():
     ap.add_argument("--ref-jump", type=float, default=0.2)
     ap.add_argument("--pos-err-max", type=float, default=1.0)
     ap.add_argument("--reward", nargs="*", default=[])
+    ap.add_argument("--residual", action="store_true", help="learn a correction added to the Kalman controller's action, "
+                    "starting at zero (= that controller); --init must be a --kf student")
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
@@ -63,8 +65,14 @@ def main():
     ck = torch.load(last if resume else a.init, map_location=dev)
     assert ck.get("odom") and not ck.get("motion"), "odometry students only"
     env.cfg.action_scale = ck["action_scale"]
-    st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"], ck["d"], ck["layers"], ck["std_floor"]).to(dev)
+    st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"], ck["d"], ck["layers"], ck["std_floor"],
+                 ck.get("residual", False)).to(dev)
     st.load_state_dict(ck["model"])                           # its normalizer stays frozen
+    if a.residual and not st.residual:
+        assert not resume and ck["arch"] == "tf" and ck["odom"].get("kf"), "--residual needs a new run from a tf --kf student"
+        assert ck["action_scale"] == 10.0, "classical.W_ACT"
+        st.residual = ck["residual"] = True
+        nn.init.zeros_(st.head[-1].weight), nn.init.zeros_(st.head[-1].bias)
     log_std = nn.Parameter(torch.full((ck["n_act"],), a.std, device=dev).log())
     tk = torch.load(a.teacher, map_location=dev)
     assert tk["action_scale"] == ck["action_scale"]

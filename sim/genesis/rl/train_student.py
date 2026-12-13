@@ -35,9 +35,10 @@ TOKEN, MAX_AGE = 128, 15        # motion token size (train_motion.TOKEN); age bu
 
 
 class Student(nn.Module):
-    def __init__(self, arch, n_obs, n_act, hist, d=128, layers=2, std_floor=0.0):
+    def __init__(self, arch, n_obs, n_act, hist, d=128, layers=2, std_floor=0.0, residual=False):
         super().__init__()
         self.arch, self.n_obs, self.norm = arch, n_obs, Normalizer(n_obs, std_floor)
+        self.residual = residual      # output = correction of the Kalman controller's action (last 4 inputs, Odom kf)
         if arch == "mlp":
             self.net = mlp(n_obs * hist, n_act, (512, 256, 128))
         elif arch == "gru":
@@ -66,7 +67,8 @@ class Student(nn.Module):
         if self.arch == "tfd":
             e = e + self.tok(h[..., self.n_obs:-1]) + self.age(h[..., -1].long())
         z = self.tf(e, mask=self.mask, is_causal=True)
-        return self.head(z[:, -1])
+        y = self.head(z[:, -1])
+        return y + h[:, -1, self.n_obs - 4:self.n_obs] if self.residual else y
 
 
 def push(hist, obs, done):

@@ -1918,3 +1918,31 @@ e erro médio < 10 cm 3 s após o salto → `s10_mixmem` e avaliação contra o 
 
 **Fila** (bb8, `run_s12c.sh`, log `adapt/s12c.log`): `s12_ft` segue da it 127, onde ainda melhorava, até a 600 → `eval_s12c` com `kf`, it 600 e it 127, sorteios novos (base 17).
 Se ganhar, repetir o treino com outra semente antes de afirmar vitória.
+
+### 2026-12-13 tarde: `s12_ft` até 600 iterações e aluno residual sobre o Kalman (`s14`)
+`runs/eval_s12c.txt` (bb8, mesmo protocolo, sorteios novos, base 17). Custo J:
+
+| nível | `kf` | `s12_ft` it127 | `s12_ft` it600 |
+|---|---:|---:|---:|
+| nominal | **7.8** | 14.6 | 15.2 |
+| all_bad | **19.7** | 20.4 | 23.3 |
+| blind | 41.4 | 28.2 | **26.4** |
+| switch | **10.1** | 16.6 | 16.8 |
+| yaw_scale | 32.6 | **15.8** | **15.8** |
+| moving_obj | 35.9 | 28.1 | **26.4** |
+| tilt | **8.0** | 14.6 | 15.4 |
+| mid_slip | **6.5** | 14.3 | 13.0 |
+| low_slip | **6.3** | 11.8 | 10.7 |
+| low_slip_bad | 18.3 | 15.1 | **12.8** |
+| média simples | 18.7 | 18.0 | **17.6** |
+
+* Na média o `s12_ft` (rede pura) fica 6% abaixo do `kf`, mas ganha só em 4 de 10 níveis, os de odometria ruim ou ausente. Um só treino: ainda não é
+  uma vitória para o artigo. Os valores da it 127 repetem os do `eval_s13` (diferença de até 0.4), então o sorteio dos robôs pesa pouco.
+* De 127 para 600 iterações a média quase não muda (18.0 → 17.6): mais do mesmo treino não resolve. O comando fica mais suave (2.2 → 0.9 rad/s por passo).
+* O que falta com odometria boa é sobretudo o strafe: nominal, 10 s, 25 cm contra 8 do `kf`; para a frente, 9 contra 5.
+
+**`s14` = resíduo sobre o Kalman** (`finetune_student.py --residual`): ação = ação do `kf` + correção da rede. A rede parte do `s13`, com a última camada zerada,
+então começa idêntica ao `kf` (conferido na bb8: diferença máxima 0.0 antes do primeiro passo do PPO). O PPO só precisa aprender onde o `kf` erra. É um **híbrido**,
+e o artigo deve compará-lo ao `kf` e ao `s12` (rede pura) separadamente. Nada garante que ele não piore nos níveis em que o `kf` é bom: isso é o que a avaliação mede.
+
+**Fila** (bb8, `run_s14.sh`, log `adapt/s14.log`): `s14_res`, 500 iterações → `eval_s14` com `kf`, `s14` e `s12`, sorteios novos (base 23).
