@@ -2008,3 +2008,19 @@ Plano do operador para 14/12: OptiTrack com o robô antigo e as **rodas impressa
 * Sem encoders: o comando vem da contagem de passos e o movimento real vem do OptiTrack. O que fica invisível é passo perdido e acoplador patinando: conferir os acopladores.
 * Teste de mesa na bb8 (`fake_lab.py --radius 0.05`, plano `smoke`, com IMU falsa): eficiências simuladas 0.98 / 0.85 / 0.93 recuperadas como 0.980 / 0.850 / 0.930.
 * Uso para a simulação: escorregamento por eixo e velocidade (hoje não calibrado) e a vibração real do giroscópio x/y, que os alunos `s9`–`s14` usavam como atalho.
+
+### 2026-12-13 20:20: `s15` (correção sobre o `kf`, sem ver a vibração), checagem de treino contra avaliação
+`runs/s15_res`, 500 iterações. No treino o erro médio foi de 9.5 cm (it 50) a 6.8 (it 499) e a recompensa de 1.91 a 2.32 por segundo. `train_gap.py --cases 4,5` (bb8), escorregamento por robô,
+odometria nominal, strafe de 10 s. Erro final, e erro médio entre parênteses, em cm:
+
+| caso | passo | `kf` | `s15` | `s14` |
+|---|---|---:|---:|---:|
+| rolagem sorteada | 5 ms | **10.4** (7.3) | 12.7 (8.4) | 14.2 (8.5) |
+| rolagem sorteada | 2 ms | **12.3** (8.4) | 15.2 (9.9) | 27.8 (16.6) |
+| rolagem 5e-3 | 5 ms | **6.7** (5.6) | 6.9 (5.9) | 10.5 (7.6) |
+| rolagem 5e-3 | 2 ms | **8.3** (6.8) | 9.5 (8.1) | 44.8 (26.0) |
+
+* **A perda grande ao mudar o passo da física sumiu:** de 5 para 2 ms o `s15` piora 2.6 cm com 5e-3, contra 34.3 do `s14` e 1.6 do `kf`. É coerente com o diagnóstico da vibração, mas
+  o `s15` também mudou os comandos e o ruído do giroscópio z, então a causa não está isolada.
+* **O `s15` não ganha do `kf` em nenhum dos quatro casos**; em 5e-3 a 5 ms praticamente empata. Parte da vantagem que o `s14` tinha no treino vinha do atalho.
+* Só cobre strafe com odometria nominal, onde o `kf` é mais forte. Odometria ruim fica para o `eval_s15` (base 29), que decide. Uma semente de treino.
