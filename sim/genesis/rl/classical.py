@@ -56,9 +56,11 @@ class Strong:
     def reset(self):
         from train_student import Odom
         n, dev, p = self.env.n, self.env.dev, self.p
+        self.fresh = torch.ones(n, dtype=torch.bool, device=dev)         # robots whose history starts now
         z = lambda *s: torch.zeros(n, *s, device=dev)  # noqa: E731
         self.ar = torch.arange(n, device=dev)
-        self.odom, self.nodone = Odom(**self.odom_kw), torch.zeros(n, dtype=torch.bool, device=dev)
+        self.odom = Odom(**self.odom_kw) if self.odom_kw is not None else None     # None: the caller passes msg
+        self.nodone = torch.zeros(n, dtype=torch.bool, device=dev)
         self.last = None                                    # last odometry message, to notice a new one
         # heading: BNO error + b, b' = k w (gyro scale error); prior of the sensor: 2% scale, small drift
         self.b, self.kg, self.Ph = z(), z(), torch.diag_embed(torch.tensor([1e-8, 0.012 ** 2], device=dev).expand(n, 2)).clone()
@@ -70,15 +72,35 @@ class Strong:
         self.oh, self.op, self.mh, self.mp, self.rh, self.rp = z(), z(2), z() + 1, z() + 1, z(), z()
         self.ih, self.ip, self.dw = z(), z(2), z()
         self.hist = None                                    # (bno, b, ex, ey, ux, uy), newest first
+        self.start = {k: getattr(self, k).clone() for k in ("b", "kg", "Ph", "x", "P", "oh", "op", "mh", "mp", "rh", "rp",
+                                                            "ih", "ip", "dw")}
+
+    def restart(self, done):
+        """Back to the initial state for the robots in done (training; reset() is for all of them)."""
+        for k, v0 in self.start.items():
+            v = getattr(self, k)
+            setattr(self, k, torch.where(done.view(-1, *[1] * (v.dim() - 1)), v0, v))
+        self.fresh = self.fresh | done
+
+    FEATS = 16
+
+    def feats(self, a):
+        """What the filter knows, scaled to O(1), for a student: position error, slip efficiency, their std, heading error,
+        yaw disturbance, surprise of the odometry, and the action the controller would take."""
+        sd = torch.diagonal(self.P, dim1=1, dim2=2).clamp(min=0).sqrt()
+        return torch.cat([10 * self.x[:, :2], self.x[:, 2:], 10 * sd[:, :2], sd[:, 2:], 10 * self.eh[:, None],
+                          self.dw[:, None], self.mh[:, None] / 5, self.mp[:, None] / 5, a.clamp(-1, 1)], -1)
 
     def _past(self):
         d = self.odom.delay
         d = d if torch.is_tensor(d) else torch.full_like(self.ar, d)
         return self.hist[self.ar, d.clamp(max=RING - 1)]
 
-    def __call__(self, obs, priv):
+    def __call__(self, obs, priv, msg=None):
         env, p, dt = self.env, self.p, self.env.cfg.ctrl_dt
-        msg = self.odom(obs, priv, self.nodone)[:, 21:28]    # twist (3), heading error, position error (2), valid
+        if msg is None:
+            msg = self.odom(obs, priv, self.nodone)[:, 21:28]
+        # msg: twist (3), heading error, position error (2), valid
         cmd, gz, bno = obs[:, :3], obs[:, 5], obs[:, 20]
         u = obs[:, 12:16] @ self.FK.T                         # twist the wheels would give without slip
         n = len(obs)
@@ -106,17 +128,21 @@ class Strong:
         self.P = sc[:, :, None] * self.P * sc[:, None, :]
 
         now = torch.stack([bno, self.b, self.x[:, 0], self.x[:, 1], u[:, 0], u[:, 1]], -1)
-        self.hist = now[:, None].repeat(1, RING, 1) if self.hist is None else torch.cat([now[:, None], self.hist[:, :-1]], 1)
+        hist = now[:, None].repeat(1, RING, 1)
+        if self.hist is not None:
+            hist = torch.where(self.fresh[:, None, None], hist, torch.cat([now[:, None], self.hist[:, :-1]], 1))
+        self.hist = hist
 
         # ---- correct with a new, valid odometry message
-        new = (msg[:, 6] > 0.5) & (torch.ones_like(self.nodone) if self.last is None else (msg != self.last).any(-1))
+        new = (msg[:, 6] > 0.5) & (torch.ones_like(self.nodone) if self.last is None else (msg != self.last).any(-1) | self.fresh)
+        self.fresh = torch.zeros_like(self.fresh)
         self.last = msg
         old = self._past()
         self._fix_heading(new, wrap(msg[:, 3] - self.oh - old[:, 0] - old[:, 1]), p)
         self._fix_position(new, msg[:, 4:6] - self.op - old[:, 2:4], msg[:, :2], old[:, 4:6], p)
 
         # ---- control
-        eh = wrap(bno + self.b)
+        eh = self.eh = wrap(bno + self.b)
         e, eff = self.x[:, :2], self.x[:, 2:].clamp(0.2, 1.3)
         self.ih = (self.ih + eh * dt).clamp(-0.5, 0.5)
         self.ip = (self.ip + e * dt).clamp(-0.3, 0.3)

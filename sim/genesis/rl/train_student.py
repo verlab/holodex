@@ -209,7 +209,9 @@ class Odom:
     obj_v [m/s]: pose and twist follow a moving object, constant direction per robot (held out: never trained on).
     sched: [(from_s, params)], switches the parameters during the run (eval). mix: see MIX (training).
     mem: adds what a controller would remember through a loss: heading from the BNO re-anchored to the last valid pose,
-    last valid position error, and the age of that reading."""
+    last valid position error, and the age of that reading.
+    kf: path of a tuned classical.py Kalman controller; adds its state and its action (Strong.feats). It must not see
+    jumps of the position reference (they would look like jumps of the odometry), so train with --ref-jump 0."""
 
     def __init__(self, delay, noise, pose=False, hz=50.0, pose_noise=0.005, drift=0.0, lost_p=0.0, lost_s=(0.5, 3.0),
                  jump=0.02, ctrl_dt=0.02, yaw_noise=None, speed_pos_noise=0.0, speed_yaw_noise=0.0,
@@ -218,7 +220,9 @@ class Odom:
                  degen_drift_pos=0.0, degen_drift_yaw=0.0, reject_p=0.0,
                  lost_w_thresh=0.7, lost_w_rate=0.0, lost_min_s=0.8, lost_max_s=5.0, lost_recover_rad=0.52,
                  jump_pos=None, jump_yaw=None, jump_tail_p=0.0, jump_tail_mult=3.0,
-                 yaw_scale=0.0, obj_v=0.0, sched=(), mix=False, mem=False):
+                 yaw_scale=0.0, obj_v=0.0, sched=(), mix=False, mem=False, kf=None):
+        self.kf, self.filt = kf, None
+        assert not kf or mem, "kf needs mem"
         self.yaw_scale, self.obj_v = float(yaw_scale), float(obj_v)
         self.mix, self.mem, self.sched = bool(mix), bool(mem), list(sched)
         self.delay, self.noise, self.pose, self.ring = int(round(delay)), float(noise), bool(pose), None
@@ -244,7 +248,7 @@ class Odom:
         self.jump_yaw = self.jump if jump_yaw is None else float(jump_yaw)
         self.jump_tail_p, self.jump_tail_mult = float(jump_tail_p), float(jump_tail_mult)
         self.dim = 3 + 4 * self.pose
-        self.out_dim = self.dim + 4 * self.mem
+        self.out_dim = self.dim + 4 * self.mem + (16 if kf else 0)      # 16 = classical.Strong.FEATS
         self.n_ring = 1 + (max(MAX_DELAY, self.delay) if self.mix or self.sched else self.delay)
         self.k = 0
 
@@ -287,7 +291,7 @@ class Odom:
             if self.k == round(t0 / self.dt):
                 o = Odom(**{**kw, "pose": True, "ctrl_dt": self.dt})
                 assert o.delay < self.n_ring
-                for key in vars(o).keys() - {"ring", "k", "mem", "out_dim", "n_ring", "sched", "mix"}:
+                for key in vars(o).keys() - {"ring", "k", "mem", "out_dim", "n_ring", "sched", "mix", "kf", "filt"}:
                     setattr(self, key, getattr(o, key))
         first = self.ring is None
         if first:
@@ -424,8 +428,20 @@ class Odom:
         self.m_off = torch.where(valid, wrap(self.held[:, 3] - bno), self.m_off * keep)
         self.m_ep = torch.where(valid[:, None], self.held[:, 4:6], self.m_ep * keep[:, None])
         self.m_age = torch.where(valid, 0.0, self.m_age * keep + self.dt)
-        return torch.cat([obs, self.held, wrap(bno + self.m_off)[:, None], self.m_ep,
-                          (self.m_age / 5.0).clamp(max=1.0)[:, None]], -1)
+        out = torch.cat([obs, self.held, wrap(bno + self.m_off)[:, None], self.m_ep,
+                         (self.m_age / 5.0).clamp(max=1.0)[:, None]], -1)
+        if not self.kf:
+            return out
+        if self.filt is None:
+            from types import SimpleNamespace as NS
+            from classical import W_ACT, Strong
+            from holodex_env import IK
+            d = torch.load(self.kf, map_location=dev)
+            robot = NS(n=n, dev=dev, IK=torch.tensor(IK, device=dev, dtype=obs.dtype), cfg=NS(ctrl_dt=self.dt, action_scale=W_ACT))
+            self.filt = Strong(robot, d["k"].to(dev).expand(n, -1), None, online=d["kind"] == "kf")
+            self.filt.odom = self                                # for the current delay (robot: message timestamps)
+        self.filt.restart(done)
+        return torch.cat([out, self.filt.feats(self.filt(obs, priv, self.held))], -1)
 
 
 class DepthFeat:
@@ -482,6 +498,7 @@ def main():
     ap.add_argument("--odom-lost", type=float, default=None, help="baseline tracking-loss events per second")
     ap.add_argument("--odom-mix", action="store_true", help="odometry quality drawn per robot, changing mid-episode (MIX)")
     ap.add_argument("--mem", action="store_true", help="add the last valid heading/position and its age to the input")
+    ap.add_argument("--kf", default="", help="tuned Kalman controller (classical.py) whose state joins the input; needs --mem")
     ap.add_argument("--long", type=int, default=0, help="extra older tokens, each the mean of --stride steps")
     ap.add_argument("--stride", type=int, default=10)
     ap.add_argument("--accum", type=int, default=1, help="split each minibatch to save VRAM (same optimizer steps)")
@@ -542,7 +559,7 @@ def main():
                            drift=0.0 if a.odom_drift is None else a.odom_drift,
                            lost_p=0.0 if a.odom_lost is None else a.odom_lost)
         if a.odom:
-            okw.update(mix=a.odom_mix, mem=a.mem)
+            okw.update(mix=a.odom_mix, mem=a.mem, kf=a.kf or None)
         feat = Odom(**okw) if a.odom else (lambda obs, priv, done: obs)
     dev, N, T, H = env.dev, env.n, a.steps, a.hist + a.long
     n_obs = env.num_obs + (feat.out_dim if a.odom else 0)                   # normalized part; tfd appends token + age after it

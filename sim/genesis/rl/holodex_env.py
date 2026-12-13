@@ -110,6 +110,7 @@ def wrap(a):
 
 
 FLOOR_ROLLING = 0.015                  # [m] floor coefficient with rolling_per_env; its ratio (<= 1) sets the rest
+IK = [[c / R for c in row] for row in ((1, -1, -K), (1, 1, K), (1, 1, -K), (1, -1, K))]  # wheel_w = IK @ (vx, vy, wz)
 DELAY_MAX = 4                          # [control steps] largest act_delay; fixes the size of the in-flight priv block
 
 
@@ -158,7 +159,7 @@ class HolodexEnv:
         self.base_com0 = self.solver.get_links_COM([self.base.idx])[0, 0].clone()
         self.qpos0 = rb.get_qpos()[0].clone()
         # firmware IK as a matrix: wheel_w = IK @ (vx, vy, wz)
-        self.IK = torch.tensor([[1, -1, -K], [1, 1, K], [1, 1, -K], [1, -1, K]], device=self.dev, dtype=gs.tc_float) / R
+        self.IK = torch.tensor(IK, device=self.dev, dtype=gs.tc_float)
 
         z = lambda *s: torch.zeros(n_envs, *s, device=self.dev, dtype=gs.tc_float)  # noqa: E731
         self.cmd, self.action, self.last_action, self.wheel_target = z(3), z(4), z(4), z(4)
