@@ -2061,3 +2061,4 @@ e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, 
 * O multiplexador dos encoders não responde. Teste dos pinos, 4 repetições iguais: o **GPIO 21 não vai a nível baixo como saída** (lê 1 com L), enquanto 16, 4 e 15 funcionam
   com o mesmo código. O SCL (GPIO 5) desce normalmente e tem pull-up externo. Não dá para saber se o multiplexador em si está bom. Causa desconhecida.
 * Solução: SDA no **GPIO 16** (livre, testado sem carga). O firmware procura nos dois pinos e informa o estado dos fios. BNO086 ainda não testada.
+* O multiplexador fica (decisão do operador): o firmware agora procura a BNO086 direto no barramento e nos 8 canais do PCA9548A. Compila; falta testar com o SDA no 16.

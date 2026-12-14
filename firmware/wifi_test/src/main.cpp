@@ -478,8 +478,8 @@ static void handlePacket(char* msg) {
         } else if (sub && !strcasecmp(sub, "OFF")) {
             imu::streaming = false;
         }
-        reply("IMU %lld ok=%d addr=0x%02X stream=%d gyro=%lu acc=%lu quat=%lu dropped=%lu resets=%lu i2c=%s lines=%s",
-              (long long)t, imu::addr != 0, (int)imu::addr, (int)imu::streaming, (unsigned long)imu::n_gyro,
+        reply("IMU %lld ok=%d addr=0x%02X mux_ch=%d stream=%d gyro=%lu acc=%lu quat=%lu dropped=%lu resets=%lu i2c=%s lines=%s",
+              (long long)t, imu::addr != 0, (int)imu::addr, (int)imu::mux_ch, (int)imu::streaming, (unsigned long)imu::n_gyro,
               (unsigned long)imu::n_acc, (unsigned long)imu::n_quat, (unsigned long)imu::n_drop,
               (unsigned long)imu::n_reset, imu::found, imu::lines);
     } else if (!strcasecmp(tok, "WIFI")) {
@@ -721,7 +721,7 @@ void loop() {
         Serial.printf("[NET] mode=%s ip=%s link=%d en=%d\n", net_sta ? "STA" : "AP",
                       (net_sta ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(), up,
                       enabled);
-        Serial.printf("[IMU] ok=%d addr=0x%02X resets=%lu i2c=%s lines=%s\n", imu::addr != 0, (int)imu::addr,
+        Serial.printf("[IMU] ok=%d addr=0x%02X mux_ch=%d resets=%lu i2c=%s lines=%s\n", imu::addr != 0, (int)imu::addr, (int)imu::mux_ch,
                       (unsigned long)imu::n_reset, imu::found, imu::lines);
     }
     delay(1);

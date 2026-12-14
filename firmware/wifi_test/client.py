@@ -308,7 +308,7 @@ def cmd_imu(link, a):
         return 1
     print(r[1])
     if "ok=1" not in r[1]:
-        print("BNO086 not answering. i2c= lists what is on the bus (SDA 21, SCL 5); expected 0x4A or 0x4B. "
+        print("BNO086 not answering. i2c= lists what is on the bus (SDA 21 or 16, SCL 5, mux 0x70); expected 0x4A or 0x4B. "
               "Check 3.3 V, GND, swapped SDA/SCL, and PS0 = PS1 = low (I2C mode).")
         return 1
     if not a.seconds:

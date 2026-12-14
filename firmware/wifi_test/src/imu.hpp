@@ -29,7 +29,7 @@ static uint8_t addr_try = 0;
 static volatile bool was_reset = false;
 static volatile uint32_t n_gyro = 0, n_acc = 0, n_quat = 0, n_drop = 0, n_reset = 0;
 static volatile int64_t last_us = 0;
-static char found[48] = "-";  // addresses that answered the last scan, for wiring problems
+static char found[128] = "-";  // addresses that answered the last scan, for wiring problems
 
 // Transport for CEVA's sh2 driver. Not the Adafruit class around it: that one keeps only the last report of each packet,
 // leaves the timestamps empty and cannot be reopened after a failure.
@@ -150,6 +150,16 @@ static void scan() {
     strcpy(found, n ? buf : "none");
 }
 
+static const int MUX = 0x70;       // PCA9548A, the old encoder multiplexer: the sensor may be on the bus or on any of its channels
+static volatile int mux_ch = -1;  // channel of the sensor, -1 = directly on the bus
+
+/** Connect one multiplexer channel to the bus (-1 = none). Stays selected, so the sensor is then read as if it were on the bus. */
+static bool muxSelect(int ch) {
+    Wire.beginTransmission(MUX);
+    Wire.write((uint8_t)(ch < 0 ? 0 : 1 << ch));
+    return Wire.endTransmission() == 0;
+}
+
 static bool open(int a) {
     static sh2_Hal_t hal = {halOpen, halClose, halRead, halWrite, halTime};
     Wire.beginTransmission(a);
@@ -168,6 +178,32 @@ static bool open(int a) {
     return false;
 }
 
+/** Look for the sensor on the bus, then on each multiplexer channel. */
+static bool find() {
+    const bool has_mux = muxSelect(-1);
+    for (int ch = -1; ch < (has_mux ? 8 : 0); ++ch) {
+        if (ch >= 0 && !muxSelect(ch)) return false;
+        mux_ch = ch;
+        if (open(0x4A) || open(0x4B)) return true;
+    }
+    mux_ch = -1;
+    return false;
+}
+
+/** With a multiplexer, add what answers on each channel to `found`: "0x70,ch0:0x36,ch6:0x4B". */
+static void scanMux() {
+    if (!muxSelect(-1)) return;
+    for (int ch = 0; ch < 8; ++ch) {
+        if (!muxSelect(ch)) return;
+        for (int a : {0x36, 0x4A, 0x4B, 0x68, 0x69}) {                // AS5600, BNO086, BMI160
+            Wire.beginTransmission(a);
+            const size_t n = strlen(found);
+            if (Wire.endTransmission() == 0 && n < sizeof(found) - 10) snprintf(found + n, sizeof(found) - n, ",ch%d:0x%02X", ch, a);
+        }
+    }
+    muxSelect(-1);
+}
+
 static void task(void*) {
     Wire.setBufferSize(512);                                          // a whole packet (at most 384 bytes) per read
     Wire.begin(sda_pin, SCL_PIN, 400000);
@@ -178,10 +214,13 @@ static void task(void*) {
             sda_pin = SDA_PINS[tries++ % 2];
             const bool usable = checkLines();
             Wire.begin(sda_pin, SCL_PIN, 100000);
-            if (usable) scan();                                       // with a wire held low every address would time out
-            else strcpy(found, "bad-line");
+            if (usable) {                                             // with a wire held low every address would time out
+                muxSelect(-1);
+                scan();
+                scanMux();
+            } else strcpy(found, "bad-line");
             Wire.setClock(400000);
-            if (!usable || (!open(0x4A) && !open(0x4B))) vTaskDelay(pdMS_TO_TICKS(2000));
+            if (!usable || !find()) vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
         if (was_reset) {

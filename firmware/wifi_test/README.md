@@ -133,6 +133,7 @@ ESP32 cannot pull it low. Wi-Fi over USB: `python3 usb_wifi.py "<ssid>"`.
 I2C on SDA 21 / SCL 5, the connector of the old encoder multiplexer (GPIO 22 is M2's DIR, so the ESP32's default SCL is not
 available). Address 0x4A or 0x4B. No INT/RST: it is polled by its own low-priority task, so a missing or hung sensor does not
 delay the motors. The BNO08x stretches the I2C clock in a way the ESP32 is known to dislike: watch `resets` and `dropped`.
+It may be wired directly or on any channel of the multiplexer (PCA9548A, 0x70), which is searched: `i2c=0x70,ch6:0x4B`.
 **Compiled, not yet tried on the sensor.**
 
 ## Client (`client.py`, Python 3 stdlib only)
