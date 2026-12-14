@@ -2086,3 +2086,9 @@ e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, 
   Raio efetivo nos dois movimentos: 5.50 e 5.47 cm. Coerente com roda de 11 cm, mas **não separa** raio de escala do OptiTrack: um erro de escala de 10% daria o mesmo resultado. Falta medir com régua ou trena.
   O operador não viu nenhuma roda escorregar.
 * `run_trials.py --rb-yaw-deg` (aqui -117.6): a checagem de área antes de cada movimento usava o yaw do corpo rígido como frente do robô e recusou um movimento válido; nada foi movido nessa tentativa.
+
+### 2026-12-14 tarde, lab: primeiro strafe medido e BNO086 no multiplexador
+* Um strafe para a direita, 50 cm a 0.15 m/s, rodas antigas com raio de 5.5 cm (`smoke_20261214_180852`). Passos: 48.5 cm. Marcadores: 45.5 cm para a direita (**94%**), 0.6 cm para a frente, yaw **+0.77 grau**
+  (anti-horário), ~1.7 grau/m. Os marcadores ficam à frente do centro, então parte do deslocamento deles vem do giro (milímetros aqui).
+* É muito menos que o relatado antes com estas rodas (até 60 graus em 2 m). Uma amostra só, lenta e curta: não permite concluir que o drift sumiu. Próximo: 1 m a 0.3 m/s, com repetições.
+* BNO086 responde no canal 6 (0x4B): giroscópio 200 Hz, acelerômetro 255 Hz, quaternion 100 Hz, sem perdas em 5 s. Ainda solta, então não foi gravada no teste.
