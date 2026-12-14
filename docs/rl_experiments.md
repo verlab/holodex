@@ -2024,3 +2024,6 @@ odometria nominal, strafe de 10 s. Erro final, e erro médio entre parênteses, 
   o `s15` também mudou os comandos e o ruído do giroscópio z, então a causa não está isolada.
 * **O `s15` não ganha do `kf` em nenhum dos quatro casos**; em 5e-3 a 5 ms praticamente empata. Parte da vantagem que o `s14` tinha no treino vinha do atalho.
 * Só cobre strafe com odometria nominal, onde o `kf` é mais forte. Odometria ruim fica para o `eval_s15` (base 29), que decide. Uma semente de treino.
+
+**Fila da madrugada de 14/12** (bb8, `run_seeds.sh`, log `adapt/seeds.log`, começa após o `eval_s15`): `s15` com as sementes de treino 2 e 3 (`runs/s15_res_seed2`, `_seed3`; o original usou a 1),
+mesma receita, e depois `eval_seeds` (`kf` e as três sementes, sorteios novos, base 31). Mede quanto o resultado varia entre treinos, ganhe ou perca do `kf`.
