@@ -2067,3 +2067,11 @@ e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, 
 * Motive 1.10 (NatNet 2.10), unicast, eixo Y para cima, 4 câmeras, recalibrado hoje (resultado da calibração não anotado; teste de 1 m pendente).
 * O cliente parava após ~5 s: em unicast o Motive exige sinal periódico, e o NatNet 2.x não informa o modo, então `natnet.py` não o enviava. Corrigido.
 * Teste de 25 s pela rede cabeada do lab: 1521 quadros, 0 inválidos, 60.0 Hz, maior intervalo 17.8 ms. Corpo rígido ainda não criado.
+
+### 2026-12-14 tarde, lab: multiplexador, motores e OptiTrack com o robô remontado (rodas antigas)
+* SDA ressoldado no GPIO 16: o multiplexador (0x70) e os 4 encoders AS5600 (canais 0, 1, 4 e 5) respondem; 10 de 10 leituras iguais em 1 min. O firmware ainda não lê os ângulos. BNO086 não ligada.
+* `motor_check.py` (um motor por vez, robô suspenso): as 4 rodas certas e no sentido certo, segundo o operador.
+* Wi-Fi do lab, 50 PINGs por série, sem perdas: com a economia de energia do Wi-Fi da ESP32, mediana de 51 e 54 ms (máximo 152 e 191). Firmware 1.3.1 (`WiFi.setSleep(false)`), gravado por OTA: medianas
+  de 26, 27 e 23 ms (máximo 75, 85 e 58). Robô no chão na segunda série de antes e nas três de depois.
+* OptiTrack: corpo rígido 1 rastreado com o robô parado por 10 s; entre o começo e o fim, diferença de 0.01 mm em x e 0.005 grau em yaw; erro de ajuste ~0.1 mm. Marcadores a 7.6 cm de altura.
+  Corpo rígido 2 é antigo, sem rastreio. Faltam: conferir que o corpo 1 acompanha o robô, o teste de 1 m, o diâmetro das rodas.

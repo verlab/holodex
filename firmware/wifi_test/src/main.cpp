@@ -47,7 +47,7 @@
 static const char* AP_SSID = "HoloDex";
 static const char* AP_PASS = "holodex123";
 static const int LED_PIN = 2;
-static const char* FW_NAME = "holodex-wifi-test 1.3";
+static const char* FW_NAME = "holodex-wifi-test 1.3.1";
 static const char* MDNS_HOST = "holodex-esp";  // holodex.local is the Orange Pi
 
 // ---------------------------------------------------------------------------
@@ -522,6 +522,7 @@ static void startNetwork() {
     if (cfg.sta_ssid[0] != '\0') {
         WiFi.setHostname(MDNS_HOST);  // before mode(): applied when STA starts
         WiFi.mode(WIFI_STA);
+        WiFi.setSleep(false);  // modem sleep held packets for the next beacon: 50 ms median round trip, 150 ms peaks
         WiFi.setTxPower(WIFI_TX_POWER);
         WiFi.setAutoReconnect(true);
         if (cfg.sta_user[0]) {
