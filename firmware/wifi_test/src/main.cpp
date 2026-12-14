@@ -284,6 +284,7 @@ static bool twistToHz(float vx, float vy, float wz, float hz[4]) {
 static char seq_prefix[24] = "";
 static IPAddress imu_ip;  // who asked for the IMU stream
 static uint16_t imu_port = 0;
+static bool from_serial = false;  // the command being handled came from the USB serial port
 
 static void reply(const char* fmt, ...) {
     char buf[384];
@@ -292,6 +293,10 @@ static void reply(const char* fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(buf + n, sizeof(buf) - n, fmt, ap);
     va_end(ap);
+    if (from_serial) {
+        Serial.println(buf);
+        return;
+    }
     udp.beginPacket(udp.remoteIP(), udp.remotePort());
     udp.write(reinterpret_cast<const uint8_t*>(buf), strlen(buf));
     udp.endPacket();
@@ -473,10 +478,10 @@ static void handlePacket(char* msg) {
         } else if (sub && !strcasecmp(sub, "OFF")) {
             imu::streaming = false;
         }
-        reply("IMU %lld ok=%d addr=0x%02X stream=%d gyro=%lu acc=%lu quat=%lu dropped=%lu resets=%lu i2c=%s",
+        reply("IMU %lld ok=%d addr=0x%02X stream=%d gyro=%lu acc=%lu quat=%lu dropped=%lu resets=%lu i2c=%s lines=%s",
               (long long)t, imu::addr != 0, (int)imu::addr, (int)imu::streaming, (unsigned long)imu::n_gyro,
               (unsigned long)imu::n_acc, (unsigned long)imu::n_quat, (unsigned long)imu::n_drop,
-              (unsigned long)imu::n_reset, imu::found);
+              (unsigned long)imu::n_reset, imu::found, imu::lines);
     } else if (!strcasecmp(tok, "WIFI")) {
         handleWifi(t);
     } else if (!strcasecmp(tok, "REBOOT")) {
@@ -628,8 +633,33 @@ void setup() {
     Serial.println("[OTA] ready (password holodex)");
 }
 
+/** Setup over USB, one command per line: WIFI ..., IMU, STATUS, REBOOT. Motion commands are UDP only. */
+static void pollSerial() {
+    static char line[256];
+    static size_t n = 0;
+    while (Serial.available()) {
+        const char c = (char)Serial.read();
+        if (c != '\n' && c != '\r') {
+            if (n < sizeof(line) - 1) line[n++] = c;
+            continue;
+        }
+        line[n] = '\0';
+        const bool allowed = !strncasecmp(line, "WIFI", 4) || !strcasecmp(line, "IMU") ||
+                             !strcasecmp(line, "STATUS") || !strcasecmp(line, "REBOOT");
+        if (n && allowed) {
+            from_serial = true;
+            handlePacket(line);
+            from_serial = false;
+        } else if (n) {
+            Serial.println("ERR serial accepts: WIFI ... | IMU | STATUS | REBOOT");
+        }
+        n = 0;
+    }
+}
+
 void loop() {
     ArduinoOTA.handle();
+    pollSerial();
     // UDP commands
     for (int k = 0; k < 8; ++k) {
         const int n = udp.parsePacket();
@@ -691,8 +721,8 @@ void loop() {
         Serial.printf("[NET] mode=%s ip=%s link=%d en=%d\n", net_sta ? "STA" : "AP",
                       (net_sta ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(), up,
                       enabled);
-        Serial.printf("[IMU] ok=%d addr=0x%02X resets=%lu i2c=%s\n", imu::addr != 0, (int)imu::addr,
-                      (unsigned long)imu::n_reset, imu::found);
+        Serial.printf("[IMU] ok=%d addr=0x%02X resets=%lu i2c=%s lines=%s\n", imu::addr != 0, (int)imu::addr,
+                      (unsigned long)imu::n_reset, imu::found, imu::lines);
     }
     delay(1);
 }

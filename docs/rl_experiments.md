@@ -2055,3 +2055,9 @@ As três sementes usam a mesma receita, sem seleção de checkpoint (última ite
 
 **`s16` (rede pura, mesmas mudanças), base 29:** J médio 15.7, contra 18.7 do `kf` e 13.0 do `s15`. Ganha em 4 níveis (blind, yaw_scale, moving_obj, low_slip_bad), empata em low_slip (6.5)
 e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, strafe com 5e-3: 15.5 cm a 5 ms e 21.1 a 2 ms (`kf` 6.7 e 8.3).
+
+### 2026-12-14 tarde, lab: GPIO 21 (SDA) da ESP32 queimado
+* Firmware `wifi_test` 1.3 gravado na placa (estava com o 1.1). Motores desligados na inicialização; nada foi movido.
+* O multiplexador dos encoders não responde. Teste dos pinos, 4 repetições iguais: o **GPIO 21 não vai a nível baixo como saída** (lê 1 com L), enquanto 16, 4 e 15 funcionam
+  com o mesmo código. O SCL (GPIO 5) desce normalmente e tem pull-up externo. Não dá para saber se o multiplexador em si está bom. Causa desconhecida.
+* Solução: SDA no **GPIO 16** (livre, testado sem carga). O firmware procura nos dois pinos e informa o estado dos fios. BNO086 ainda não testada.

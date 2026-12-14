@@ -12,7 +12,9 @@
 
 namespace imu {
 
-static const int SDA_PIN = 21, SCL_PIN = 5;
+static const int SCL_PIN = 5;
+static const int SDA_PINS[] = {21, 16};  // 16: spare, the ESP32 in use since 2026-12-14 cannot pull its GPIO 21 low
+static int sda_pin = SDA_PINS[0];
 
 struct Sample {
     int64_t t_us;  // sensor event time, esp_timer clock (as STATUS)
@@ -104,6 +106,40 @@ static bool enableReports() {
     return ok && sh2_setSensorConfig(SH2_GAME_ROTATION_VECTOR, &c) == SH2_OK;
 }
 
+static char lines[40] = "-";  // state of the two wires, see checkLines()
+
+/** ok = pulled up outside, open = nothing there, LOW = held or shorted, DEAD = the ESP32 cannot pull it low. Wire stopped. */
+static const char* lineState(int pin) {
+    pinMode(pin, INPUT_PULLDOWN);
+    delay(2);
+    const int down = digitalRead(pin);
+    pinMode(pin, INPUT_PULLUP);
+    delay(2);
+    const int up = digitalRead(pin);
+    pinMode(pin, OUTPUT_OPEN_DRAIN);
+    digitalWrite(pin, LOW);
+    delayMicroseconds(50);
+    const int driven = digitalRead(pin);
+    digitalWrite(pin, HIGH);
+    pinMode(pin, INPUT_PULLUP);
+    return !up ? "LOW" : driven ? "DEAD" : down ? "ok" : "open";
+}
+
+/** Run with Wire stopped. Frees a slave stuck in the middle of a byte (9 clocks), then reads both wires. */
+static bool checkLines() {
+    pinMode(sda_pin, INPUT_PULLUP);
+    pinMode(SCL_PIN, OUTPUT_OPEN_DRAIN);
+    for (int i = 0; i < 9; ++i) {
+        digitalWrite(SCL_PIN, LOW);
+        delayMicroseconds(10);
+        digitalWrite(SCL_PIN, HIGH);
+        delayMicroseconds(10);
+    }
+    const char *d = lineState(sda_pin), *c = lineState(SCL_PIN);
+    snprintf(lines, sizeof(lines), "sda%d:%s,scl%d:%s", sda_pin, d, SCL_PIN, c);
+    return islower(d[0]) && islower(c[0]);
+}
+
 static void scan() {
     char buf[sizeof(found)] = "";
     size_t n = 0;
@@ -134,11 +170,18 @@ static bool open(int a) {
 
 static void task(void*) {
     Wire.setBufferSize(512);                                          // a whole packet (at most 384 bytes) per read
-    Wire.begin(SDA_PIN, SCL_PIN, 400000);
+    Wire.begin(sda_pin, SCL_PIN, 400000);
     for (;;) {
         if (!addr) {
-            scan();
-            if (!open(0x4A) && !open(0x4B)) vTaskDelay(pdMS_TO_TICKS(2000));
+            Wire.end();
+            static unsigned tries = 0;
+            sda_pin = SDA_PINS[tries++ % 2];
+            const bool usable = checkLines();
+            Wire.begin(sda_pin, SCL_PIN, 100000);
+            if (usable) scan();                                       // with a wire held low every address would time out
+            else strcpy(found, "bad-line");
+            Wire.setClock(400000);
+            if (!usable || (!open(0x4A) && !open(0x4B))) vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
         if (was_reset) {

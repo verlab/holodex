@@ -31,7 +31,7 @@ Open-loop motion trials of the HoloDex (firmware `firmware/wifi_test`, >= 1.1) r
 3. Markers: >= 4, asymmetric, on the top plate, high and away from the wheels and cables (nothing occludes
    them during a spin). Rigid body in Motive with the robot on the floor, facing the arena +X if possible;
    note the streaming ID (`--rb-id`).
-   **BNO086** (optional, firmware >= 1.3): on the connector the encoder multiplexer used, SDA 21 / SCL 5, 3.3 V, GND,
+   **BNO086** (optional, firmware >= 1.3): on the connector the encoder multiplexer used, SDA 21 (or 16) / SCL 5, 3.3 V, GND,
    PS0 = PS1 = low (I2C mode). INT and RST are not needed. Check it with the motors off:
    `python3 firmware/wifi_test/client.py --host $R imu --seconds 10` (expect ~200/200/100 Hz).
    Fix it rigidly to the frame: the point is to record the chassis vibration.

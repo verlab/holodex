@@ -121,7 +121,14 @@ max_step_hz 12000 = 0.71 m/s rim speed.
 
 Pinned: platform espressif32 7.0.1 (Arduino core 2.0.17), FastAccelStepper 2.0.2.
 
+The USB serial port (115200) also takes `WIFI ...`, `IMU`, `STATUS` and `REBOOT`, one per line, so the Wi-Fi can be set
+without joining the SoftAP. It prints the I2C scan every 10 s (`i2c=0x70` = the old encoder multiplexer).
+
 ## BNO086 (1.3, `src/imu.hpp`)
+
+The firmware looks for SDA on GPIO 21 and on GPIO 16 in turn (the GPIO 21 of the ESP32 in use on 2026-12-14 is dead: solder SDA
+to 16) and reports both wires, `lines=sda16:ok,scl5:ok`: `open` = nothing on the wire, `LOW` = held low or shorted, `DEAD` = the
+ESP32 cannot pull it low. Wi-Fi over USB: `python3 usb_wifi.py "<ssid>"`.
 
 I2C on SDA 21 / SCL 5, the connector of the old encoder multiplexer (GPIO 22 is M2's DIR, so the ESP32's default SCL is not
 available). Address 0x4A or 0x4B. No INT/RST: it is polled by its own low-priority task, so a missing or hung sensor does not
