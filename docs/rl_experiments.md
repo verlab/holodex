@@ -2105,3 +2105,19 @@ e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, 
   valores desse tamanho pedem repetição.
 * A rampa é suave (~0.14 m/s2): em 1.2 m ele fica a 0.35 m/s por menos de 1 s. O strafe bem mais rápido ainda não foi testado.
 * Hipóteses para a diferença, nenhuma testada: posição da bateria (o relato era muito sensível ao centro de massa, e a simulação também é), velocidade e aceleração, piso, roletes.
+
+### 2026-12-14 tarde, lab: base de comparação do strafe, 6 idas e voltas (rodas antigas, 1.2 m a 0.35 m/s)
+Inclui a ida e volta anterior (`pair_20261214_181015`) e mais 5 (`_181446`, `_181512`, `_181521`), raio de 5.5 cm. Entre a primeira e as outras o robô foi empurrado à mão 29 cm para a frente. Média e desvio-padrão, n = 6 por sentido.
+
+| sentido | OptiTrack / passos | desvio para a frente [cm] | yaw [graus] | yaw por metro |
+|---|---|---|---|---|
+| esquerda | 93.4 ± 0.2% | +2.7 ± 0.4 | **-1.46 ± 0.72** | -1.3 |
+| direita | 92.7 ± 0.1% | +1.0 ± 1.2 | **+1.55 ± 0.57** | +1.4 |
+
+* **O yaw depende do sentido**: horário nas 6 idas para a esquerda, anti-horário nas 6 para a direita. A frente fica para trás do movimento nos dois casos, coerente com mais arrasto nas rodas da frente
+  (por exemplo, centro de massa à frente). É hipótese; o teste é deslocar a bateria e repetir.
+* Na ida e volta os giros quase se cancelam. Nas três últimas o yaw ficou em torno de ±2 graus, maior que nas primeiras; causa não identificada.
+* Continua muito abaixo do relatado antes (até 60 graus em 2 m). A perda lateral de ~7% é bem repetível (depende do raio, ainda sem medida com régua).
+* Correção: o fechamento da primeira ida e volta foi de 1.9 cm (posição final menos inicial dos marcadores), igual aos ~2 cm vistos pelo operador.
+* O erro de ajuste do corpo rígido sobe para 1.3 a 1.8 mm na ponta esquerda do percurso em várias paradas (0.4 a 0.7 mm na direita): rastreamento pior ali.
+* Uma volta foi recusada pela checagem de área, com limites definidos justos demais; recentralizados dentro do campo.
