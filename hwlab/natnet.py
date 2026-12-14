@@ -130,6 +130,7 @@ class NatNetClient:
         self.cmd_addr = (server, cmd_port)
         self.version = tuple(version) if version else None
         self.info = None
+        self.multicast = bool(multicast)
         self.lock = threading.Lock()
         self.last = {}
         self.n_frames = 0
@@ -173,7 +174,7 @@ class NatNetClient:
     def _keepalive(self):
         while self.alive:
             time.sleep(1.0)
-            if self.info is not None and not self.info.get("multicast", True):
+            if self.info is not None and not self.info.get("multicast", self.multicast):   # NatNet 2.x does not say
                 try:
                     self._send(NAT_KEEPALIVE)
                 except OSError:

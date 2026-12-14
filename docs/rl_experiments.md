@@ -2062,3 +2062,8 @@ e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, 
   com o mesmo código. O SCL (GPIO 5) desce normalmente e tem pull-up externo. Não dá para saber se o multiplexador em si está bom. Causa desconhecida.
 * Solução: SDA no **GPIO 16** (livre, testado sem carga). O firmware procura nos dois pinos e informa o estado dos fios. BNO086 ainda não testada.
 * O multiplexador fica (decisão do operador): o firmware agora procura a BNO086 direto no barramento e nos 8 canais do PCA9548A. Compila; falta testar com o SDA no 16.
+
+### 2026-12-14 tarde, lab: OptiTrack chegando no note
+* Motive 1.10 (NatNet 2.10), unicast, eixo Y para cima, 4 câmeras, recalibrado hoje (resultado da calibração não anotado; teste de 1 m pendente).
+* O cliente parava após ~5 s: em unicast o Motive exige sinal periódico, e o NatNet 2.x não informa o modo, então `natnet.py` não o enviava. Corrigido.
+* Teste de 25 s pela rede cabeada do lab: 1521 quadros, 0 inválidos, 60.0 Hz, maior intervalo 17.8 ms. Corpo rígido ainda não criado.
