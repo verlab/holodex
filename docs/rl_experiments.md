@@ -2075,3 +2075,10 @@ e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, 
   de 26, 27 e 23 ms (máximo 75, 85 e 58). Robô no chão na segunda série de antes e nas três de depois.
 * OptiTrack: corpo rígido 1 rastreado com o robô parado por 10 s; entre o começo e o fim, diferença de 0.01 mm em x e 0.005 grau em yaw; erro de ajuste ~0.1 mm. Marcadores a 7.6 cm de altura.
   Corpo rígido 2 é antigo, sem rastreio. Faltam: conferir que o corpo 1 acompanha o robô, o teste de 1 m, o diâmetro das rodas.
+
+### 2026-12-14 tarde, lab: primeiro movimento medido com o OptiTrack (rodas antigas)
+* Um único movimento para a frente a 0.15 m/s, 50 cm pedidos com raio suposto de 5.0 cm (`smoke_20261214_180250`). Sem perda de rastreio.
+* Pelos passos dos motores: 50.2 cm. Pelo OptiTrack: **55.2 cm, 10% a mais**. Escorregamento costuma encurtar o percurso, então as hipóteses principais são raio real perto de 5.5 cm ou escala errada
+  no OptiTrack. Falta medir o diâmetro da roda e uma distância conhecida.
+* Desvio lateral 0.7 cm (inclui o alinhamento inicial, feito a olho) e yaw +0.24 grau. Um movimento só: não mede o drift.
+* A frente do robô é o -Z do Motive (+y no nosso referencial). O corpo rígido está na parte da frente do robô e com orientação cerca de 118 graus defasada; as duas coisas saem na calibração.
