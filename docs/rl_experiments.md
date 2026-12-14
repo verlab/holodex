@@ -2027,3 +2027,31 @@ odometria nominal, strafe de 10 s. Erro final, e erro médio entre parênteses, 
 
 **Fila da madrugada de 14/12** (bb8, `run_seeds.sh`, log `adapt/seeds.log`, começa após o `eval_s15`): `s15` com as sementes de treino 2 e 3 (`runs/s15_res_seed2`, `_seed3`; o original usou a 1),
 mesma receita, e depois `eval_seeds` (`kf` e as três sementes, sorteios novos, base 31). Mede quanto o resultado varia entre treinos, ganhe ou perca do `kf`.
+
+### 2026-12-14: correção sobre o `kf` ganha do `kf` na média, nas três sementes de treino
+**Protocolo** (bb8, `odom_stress.py --policies-only`, 2048 robôs, física a 2 ms, 10 níveis). `eval_s15`: base 29. `eval_seeds`: base 31, sorteios novos, depois de escolhida a receita.
+As três sementes usam a mesma receita, sem seleção de checkpoint (última iteração). Nenhuma queda. Custo J e, entre parênteses, erro de strafe em cm, base 31:
+
+| nível | `kf` | `s15` semente 1 | semente 2 | semente 3 |
+|---|---:|---:|---:|---:|
+| nominal | **7.8** (8) | 9.5 (13) | 9.1 (14) | 9.3 (16) |
+| all_bad | 20.0 (29) | 17.4 (30) | **17.1** (30) | 17.6 (34) |
+| blind | 41.2 (111) | 29.2 (69) | 30.4 (70) | **28.4** (68) |
+| switch | **9.8** (11) | 11.1 (16) | 10.6 (17) | 10.9 (19) |
+| yaw_scale | 32.6 (8) | 10.8 (13) | **10.6** (14) | 10.7 (16) |
+| moving_obj | 35.6 (43) | **21.3** (36) | 21.4 (36) | 21.4 (37) |
+| tilt | **7.7** (8) | 9.5 (13) | 9.1 (13) | 9.2 (15) |
+| mid_slip | 6.5 (5) | 6.0 (7) | 5.6 (7) | **5.4** (6) |
+| low_slip | 6.3 (5) | 5.4 (5) | **4.8** (4) | **4.8** (5) |
+| low_slip_bad | 18.6 (25) | 10.5 (16) | **10.2** (15) | 10.5 (17) |
+| média simples | 18.6 | 13.1 | 12.9 | **12.8** |
+
+* **J médio ~31% menor que o do `kf`, com variação pequena entre sementes** (12.8 a 13.1). Na base 29: `kf` 18.7, `s15` 13.0.
+* **Ganha em 7 dos 10 níveis e perde em 3** (nominal, switch, tilt), nas três sementes. Com escorregamento alto e odometria boa o `kf` segue melhor: strafe de 8 contra 13 a 16 cm.
+* Sem `yaw_scale` e `moving_obj`, os níveis de maior ganho junto com `blind`, a média ainda é 14.7 contra 12.0 a 12.3 (~17% menor).
+* **Ressalvas:** só simulação, com escorregamento não calibrado; é um híbrido (correção sobre o `kf`), não uma rede pura; a média dá peso igual a níveis escolhidos por nós, e deve ser
+  apresentada junto da tabela. O `kf` foi ajustado na mesma distribuição de odometria do treino dos alunos, que inclui erro de
+  escala no yaw (30% dos casos), mas tem ganhos fixos e não estima essa escala: falta testar se um `kf` que a estime, ou confie mais no giroscópio, recupera o `yaw_scale`.
+
+**`s16` (rede pura, mesmas mudanças), base 29:** J médio 15.7, contra 18.7 do `kf` e 13.0 do `s15`. Ganha em 4 níveis (blind, yaw_scale, moving_obj, low_slip_bad), empata em low_slip (6.5)
+e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, strafe com 5e-3: 15.5 cm a 5 ms e 21.1 a 2 ms (`kf` 6.7 e 8.3).
