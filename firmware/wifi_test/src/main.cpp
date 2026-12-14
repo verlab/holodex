@@ -691,6 +691,8 @@ void loop() {
         Serial.printf("[NET] mode=%s ip=%s link=%d en=%d\n", net_sta ? "STA" : "AP",
                       (net_sta ? WiFi.localIP() : WiFi.softAPIP()).toString().c_str(), up,
                       enabled);
+        Serial.printf("[IMU] ok=%d addr=0x%02X resets=%lu i2c=%s\n", imu::addr != 0, (int)imu::addr,
+                      (unsigned long)imu::n_reset, imu::found);
     }
     delay(1);
 }
