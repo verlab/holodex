@@ -2082,3 +2082,7 @@ e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, 
   no OptiTrack. Falta medir o diâmetro da roda e uma distância conhecida.
 * Desvio lateral 0.7 cm (inclui o alinhamento inicial, feito a olho) e yaw +0.24 grau. Um movimento só: não mede o drift.
 * A frente do robô é o -Z do Motive (+y no nosso referencial). O corpo rígido está na parte da frente do robô e com orientação cerca de 118 graus defasada; as duas coisas saem na calibração.
+* Segundo movimento, para trás, 50 cm a 0.15 m/s, agora com raio de 5.5 cm (`smoke_20261214_180438`): passos 50.1 cm, OptiTrack **49.9 cm** (-0.5%); lateral 0.5 cm, yaw +0.19 grau.
+  Raio efetivo nos dois movimentos: 5.50 e 5.47 cm. Coerente com roda de 11 cm, mas **não separa** raio de escala do OptiTrack: um erro de escala de 10% daria o mesmo resultado. Falta medir com régua ou trena.
+  O operador não viu nenhuma roda escorregar.
+* `run_trials.py --rb-yaw-deg` (aqui -117.6): a checagem de área antes de cada movimento usava o yaw do corpo rígido como frente do robô e recusou um movimento válido; nada foi movido nessa tentativa.

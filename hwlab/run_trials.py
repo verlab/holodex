@@ -210,7 +210,8 @@ class Runner:
         if start is None:
             raise Abort("no valid mocap before trial")
         # nominal end (planar only) -> bounds check / re-centre prompt
-        c, s = math.cos(start[2]), math.sin(start[2])
+        h = start[2] - math.radians(a.rb_yaw_deg)  # robot heading: the rigid body may be rotated on it
+        c, s = math.cos(h), math.sin(h)
         ex = start[0] + (c * vx - s * vy) * seconds
         ey = start[1] + (s * vx + c * vy) * seconds
         margin = a.bounds - 0.15
@@ -274,6 +275,8 @@ def main():
     ap.add_argument("--out", default="runs/hwlab")
     ap.add_argument("--rate", type=float, default=25.0, help="command rate [Hz]")
     ap.add_argument("--bounds", type=float, default=2.0, help="arena half-width around (cx, cy) [m]")
+    ap.add_argument("--rb-yaw-deg", type=float, default=0.0,
+                    help="rigid-body yaw minus robot heading, as in analyze.py (only for the arena check before each trial)")
     ap.add_argument("--cx", type=float, default=0.0)
     ap.add_argument("--cy", type=float, default=0.0)
     ap.add_argument("--lost-ms", type=float, default=250.0)
