@@ -271,6 +271,8 @@ def main():
     ap.add_argument("--natnet-version", default=None, help="force e.g. 3.1 if the handshake fails")
     ap.add_argument("--plan", default="smoke", choices=sorted(PLANS))
     ap.add_argument("--reps", type=int, default=None, help="override repetitions (phase1, latency)")
+    ap.add_argument("--pair", default=None, metavar="AXIS,SPEED,DIST",
+                    help="instead of --plan: + then - along x, y [m/s, m] or w [rad/s, rad], --reps times (e.g. y,0.35,1.2)")
     ap.add_argument("--only", default=None, help="comma list of trial-name prefixes to keep (e.g. y0.30,w1.00)")
     ap.add_argument("--out", default="runs/hwlab")
     ap.add_argument("--rate", type=float, default=25.0, help="command rate [Hz]")
@@ -306,7 +308,14 @@ def main():
         ap.error("--mocap is required")
     fw.FLIP_VY, fw.R_WHEEL = a.flip_vy, a.radius
     print(f"[cfg] wheel radius {a.radius:.4f} m (diameter {200 * a.radius:.1f} cm)")
-    plan = build(a.plan)
+    if a.pair:
+        ax, v, d = a.pair.split(",")
+        v, d = float(v), float(d)
+        if ax not in "xyw" or v <= 0 or d <= 0 or v > (fw.MAX_W if ax == "w" else fw.MAX_V):
+            ap.error(f"--pair: axis x, y or w, positive values, up to {fw.MAX_V} m/s or {fw.MAX_W} rad/s")
+        plan, a.plan = pair(f"{ax}{v:.2f}", *[v * (ax == k) for k in "xyw"], d, reps=a.reps or 1), "pair"
+    else:
+        plan = build(a.plan)
     if a.only:
         keep = tuple(a.only.split(","))
         plan = [p for p in plan if p[0].startswith(keep)]

@@ -2092,3 +2092,16 @@ e perde nos outros 5; nominal 13.2 contra 7.9. Uma semente só. `train_gap.py`, 
   (anti-horário), ~1.7 grau/m. Os marcadores ficam à frente do centro, então parte do deslocamento deles vem do giro (milímetros aqui).
 * É muito menos que o relatado antes com estas rodas (até 60 graus em 2 m). Uma amostra só, lenta e curta: não permite concluir que o drift sumiu. Próximo: 1 m a 0.3 m/s, com repetições.
 * BNO086 responde no canal 6 (0x4B): giroscópio 200 Hz, acelerômetro 255 Hz, quaternion 100 Hz, sem perdas em 5 s. Ainda solta, então não foi gravada no teste.
+
+### 2026-12-14 tarde, lab: strafe de 1.2 m a 0.35 m/s, rodas antigas
+`run_trials.py --pair y,0.35,1.2` (opção nova), raio de 5.5 cm, uma vez para cada lado (`pair_20261214_181015`). Deslocamento dos marcadores, que ficam à frente do centro.
+
+| sentido | passos [m] | OptiTrack [m] | razão | desvio para a frente | yaw | yaw por metro |
+|---|---|---|---|---|---|---|
+| esquerda | 1.199 | 1.116 | 93.1% | +2.1 cm | -0.62 grau | -0.6 |
+| direita | 1.201 | 1.111 | 92.5% | +1.0 cm | +1.21 grau | +1.1 |
+
+* Perda lateral de ~7%, parecida com a do strafe a 0.15 m/s (6%). **O drift de yaw grande relatado antes (até 60 graus em 2 m) não apareceu.** O yaw medido tem ruído de alguns décimos de grau, então
+  valores desse tamanho pedem repetição.
+* A rampa é suave (~0.14 m/s2): em 1.2 m ele fica a 0.35 m/s por menos de 1 s. O strafe bem mais rápido ainda não foi testado.
+* Hipóteses para a diferença, nenhuma testada: posição da bateria (o relato era muito sensível ao centro de massa, e a simulação também é), velocidade e aceleração, piso, roletes.
