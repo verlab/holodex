@@ -2138,3 +2138,16 @@ Inclui a ida e volta anterior (`pair_20261214_181015`) e mais 5 (`_181446`, `_18
 - O firmware de teste atual (`wifi_test`, FastAccelStepper) usa rampa de 2,5 rad/s² e trabalhou em **malha aberta** no teste de 2026-12-14.
 - Jitter de pulso, sozinho, não gera giro num motor de passo. Mecanismos que geram: perda de passo (rajadas e aceleração acima do limite), pulsos pausados quando o acesso à flash desliga a cache (ISR fora da IRAM, mesmo com núcleo dedicado), atualização das 4 rodas fora de sincronia e realimentação com um yaw ruim.
 - Teste decisivo proposto: gravar o firmware antigo e repetir as mesmas 6 idas e voltas no OptiTrack (mesmas rodas, bateria e chão). Se der, separar também malha aberta de malha fechada.
+
+### Firmware antigo de fato (Arduino, Zenoh + webserver): branches `legacy/main`, `feature/web-teleop-motor-test`, `fix/odom-imu-encoders`
+- Os pulsos vêm da mesma **FastAccelStepper** do firmware de teste atual, ou seja, de hardware. O jitter de CPU causado por Zenoh/web não muda a contagem de passos, então a hipótese do jitter de pulso fica fraca.
+- A diferença real é a **malha fechada ligada por padrão** (`RobotConfig.hpp`):
+  - `enc_speed_fb`: PI de velocidade do corpo, que compara o comando com a velocidade medida pelos AS5600 e pode somar até ~40% ao comando;
+  - `yaw_kalman` + `yaw_assist`: servo de heading pela IMU, com tolerância de 1,5°;
+  - o laço roda no `loop()` do Arduino, no mesmo núcleo do web e do Wi-Fi.
+- Toda essa malha lê o barramento I2C **com SDA no GPIO 21**, pino que se mostrou morto em 2026-12-14 (a SDA foi ressoldada no 16). Leituras ruins ou intermitentes de encoder ou IMU entram como correção de velocidade e podem gerar giro. Que a malha estivesse instável já aparece no histórico: um commit "stop the endless yaw correction".
+- **Nova hipótese principal:** o giro grande vinha da realimentação com sensores ruins (encoder/IMU via I2C), e não do jitter nem só da mecânica. Não testado.
+- Teste proposto: gravar `fix/odom-imu-encoders` com SDA=16 e repetir as idas e voltas no OptiTrack em três configurações:
+  1. todas as malhas desligadas, que deve repetir a linha de base de hoje;
+  2. só `enc_speed_fb`;
+  3. só `yaw_assist`.
