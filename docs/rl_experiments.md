@@ -2228,3 +2228,16 @@ Treino: it 1201 → 1800, de 02:20 a 03:56. Recompensa por episódio estável em
 
 ### 2026-12-15 07:20: treino do `s17`
 `runs/s17`, 500 iterações, de 04:55 a 07:21, sem quedas. No treino o erro médio foi de 7.0 cm (it 10) a 7.8 (it 490), heading de 1.5° a 1.7°, e a recompensa de 2.03 a 2.23 por segundo. O `s15` terminou em 6.7 cm e 2.33, mas os dois não são comparáveis: o `s17` treina com manchas e empurrões, que aumentam o erro. Quem decide é o `eval_s17` (15 níveis, base 41), que começou em seguida.
+
+### 2026-12-15 manhã: bb8 desligada no meio do `eval_s17` (resultado parcial)
+- A bb8 teve um **desligamento ordenado** (`shutdown`, não queda de energia nem travamento) às 07:58 e voltou às 11:08, com outros usuários logando logo depois. Sem acesso ao journal do sistema não dá para saber quem ou o que mandou desligar. A fila `s17` parou na avaliação: as sementes 2 e 3 não rodaram. O tmux do Docker rootless também caiu e precisa ser reiniciado.
+- Avaliação parcial (base 41, 3 dos 15 níveis). J e, entre parênteses, erro de strafe em cm:
+
+| nível | professor (`teacher10`) | `kf` | `s15` | `s17` |
+|---|---:|---:|---:|---:|
+| nominal | 3.7 | **7.8** (8.1) | 9.4 (13.3) | 11.5 (19.1) |
+| odometria ruim (`all_bad`) | 3.6 | 20.1 (29.4) | **17.4** (30.3) | 18.8 (33.2) |
+| sem odometria (`blind`) | 3.6 | 41.4 (111.1) | **29.7** (70.5) | 39.9 (102.8) |
+
+- O `s17` ficou **pior que o `s15` nos três níveis**, e no nominal pior até que o `kf`. Os níveis com manchas ainda não rodaram, então não se sabe se ele compensa ali.
+- Duas causas possíveis, que esta rodada não separa: (1) as manchas e os empurrões no treino; (2) a troca do crítico, que veio do `teacher10` e não do `teacher9`. Um `s17` sem perturbações e com o crítico do `teacher10` isolaria a segunda.
