@@ -53,7 +53,10 @@ conectores mudaram: medir um motor por vez antes de confiar** (`FLIP` no firmwar
 ## Segurança
 
 * `--dry-run`: a classe `P4` recusa `ENABLE`, `W`, `V`, `ACC` antes de chegarem à porta. As rodas do modelo seguem o
-  alvo com rampa (sem firmware). Use sempre primeiro.
+  alvo com rampa (sem firmware). Use sempre primeiro. `--no-imu` (só com `--dry-run`): IMU parada e nivelada, para
+  testar sem a BNO086 ligada.
+* A rede do aluno roda em onnxruntime (exportada do checkpoint na primeira carga, `<ckpt>.<md5>.onnx`, e recusada se
+  diferir do torch em mais de 1e-4); `--torch-net` volta para torch. O laço fica preso ao núcleo A76 7 (`--cpu`).
 * Sem `--dry-run`: pergunta antes do `ENABLE` (o operador no botão), `ACC 30000` (maior que o firmware aceita), `W` a
   cada 20 ms (o watchdog da P4 para tudo em 500 ms sem comando).
 * Aborta (STOP + DISABLE): Ctrl-C, IMU sem dados por 0.2 s, P4 sem resposta por 0.3 s, odometria calada ou inválida
@@ -88,6 +91,21 @@ python hwlab/runtime/record_sim.py --student runs/s17/last.pt --kf runs/classica
 # Orange Pi
 python -m hwlab.runtime.replay_check --rec rec_s17.pt --student ~/holodex_models/runs/s17/last.pt --kf ~/holodex_models/runs/classical/kf.pt
 ```
+
+Resultado em 2026-12-15 (Orange Pi 4 Pro, torch 2.14.1, onnxruntime 1.23.2, núcleo A76 7, 1 thread), 4 robôs × 600
+passos gravados no bb8 (`gicp_v2`, aluno dirigindo, Kalman ao lado):
+
+| diferença máx. | s17 | s15_res |
+|---|---|---|
+| IK, referência de heading, obs | 0 | 0 |
+| referência de posição, mensagem de odometria | 1.2e-7 | 1.2e-7 |
+| 48 entradas do aluno | 1.6e-6 | 6.1e-6 |
+| ação do aluno (rede em ONNX) | 1.1e-6 | 4.7e-6 |
+| ação do Kalman | 1.0e-6 | 3.8e-6 |
+
+Tempo de um passo completo (`Engine.step`): aluno 9.5 ms mediana / 9.9 p99 / 11.6 máx. com a rede em ONNX (15.3 ms em
+torch); Kalman 5.3–6.0 ms (o filtro do Kalman, em torch, é ~5 ms do passo do aluno também). No laço real contra a P4
+(dry-run, sem IMU e sem odometria, 250 passos): 11.4 ms mediana, 11.9 p99, 0 atrasos de período, STATUS em 249/250.
 
 ## Diferenças conhecidas entre o robô e o simulador
 

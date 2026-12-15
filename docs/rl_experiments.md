@@ -2423,3 +2423,34 @@ Plano com o orientador: forçar contato ruim e perturbações no robô real e mo
   * `s19`: receita do `s17` + perturbações no treino (corda 0.1/s de 5–25 N, arrasto 0–15, motor fraco em 15% dos episódios, empurrões até 0.35 m/s, manchas de 0.3–3 s com ×0.05–0.4, carga até 3 kg, atrito do chão a partir de 0.2);
   * `s19r`: o mesmo com `--res-l2 0.3`;
   * `eval_lab`: os 26 níveis com `kf`, `s15`, `s17`, `s18a`, `s18b`, `s19` e `s19r`.
+
+### 2026-12-15 20:00: runtime do robô (`hwlab/runtime`): o robô monta a mesma entrada do simulador
+* Laço de 50 Hz na Orange Pi que roda o Kalman (`runs/classical/kf.pt`) ou um aluno residual e comanda a P4 pela USB.
+* **Sem porte do código de treino:** o runtime importa `train_student.Odom/Hist/Student` e `classical.Strong` do próprio `sim/genesis/rl`; só o `holodex_env` (que puxa o Genesis) vira um stub com as constantes do robô.
+  * A cauda do `Odom` (memória + features do Kalman) é repetida linha a linha numa classe que recebe a leitura real em vez da simulada.
+* **Fontes de odometria:**
+  * OptiTrack, degradado por padrão para parecer a câmera: 20 Hz, +80 ms, ruído branco do `gicp_v2`;
+  * nenhuma (`blind`);
+  * GICP: interface definida, ainda não ligada; a câmera chega amanhã.
+* **Segurança:**
+  * `--dry-run` recusa `ENABLE/W/V/ACC` antes da porta;
+  * pergunta antes do `ENABLE`;
+  * aborta por IMU ou P4 calada, odometria perdida por 3 s, inclinação, ou 1.5 m do início;
+  * STOP+DISABLE no fim.
+* **Equivalência:** 4 robôs × 600 passos gravados no simulador (bb8, CPU, `gicp_v2`, aluno dirigindo, Kalman ao lado) e reproduzidos na Orange Pi. Diferença máxima:
+  * referências e obs: ≤ 1.2e-7;
+  * as 48 entradas do aluno: 1.6e-6 (`s17`) e 6.1e-6 (`s15_res`);
+  * ação do aluno: 1.1e-6 e 4.7e-6;
+  * ação do Kalman: 1.0e-6 e 3.8e-6.
+  * Ou seja, a mesma conta, a menos da precisão de float.
+* **Latência por passo** (núcleo A76, 1 thread):
+  * aluno: 15.3 ms com a rede em torch e 9.5 ms com a rede em onnxruntime (exportada na carga e conferida contra o torch); o filtro do Kalman é ~5 ms disso;
+  * Kalman sozinho: 5.3–6.0 ms;
+  * no laço contra a P4 (dry-run): 11.4 ms de mediana, 0 períodos perdidos em 250.
+* **Diferenças conhecidas** (README do runtime):
+  * rampa do firmware: até 29.5 rad/s², contra 50 no sim;
+  * limite do firmware: 11.8 rad/s, contra 25 no sim;
+  * raio: 0.06 m no robô, 0.0625 m no sim;
+  * velocidade das rodas: vem dos passos gerados, sem passos perdidos;
+  * eixos da IMU: supostos iguais aos do robô;
+  * mapa dos motores: o da placa antiga, a medir na P4.
