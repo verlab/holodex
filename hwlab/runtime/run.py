@@ -236,7 +236,7 @@ def main():
                 print(f"[{k * core.CTRL_DT:5.1f}s] cmd {cmd} a {[round(v, 2) for v in row['action']]} "
                       f"msg valid {row['msg'][6]:.0f} ctl {row['ctl_ms']:.1f} ms")
             k += 1
-    except Abort as e:
+    except (Abort, RuntimeError) as e:          # RuntimeError: a source could not start (no frames, dry guard)
         print(f"[abort] {e}")
         rc = 2
     finally:
