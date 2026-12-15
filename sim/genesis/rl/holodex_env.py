@@ -115,6 +115,9 @@ class EnvCfg:
     push_rate: float = 0.0                 # events per second per robot
     push_v: tuple = (0.05, 0.2)            # [m/s] planar speed added
     push_w: float = 0.5                    # [rad/s] yaw rate added, uniform in +-
+    # share of episodes on a robot that needs no correction: top of friction_surface on every wheel, no rolling
+    # friction (needs rolling_per_env), battery centred, no payload
+    clean_prob: float = 0.0
 
 
 def wrap(a):
@@ -248,10 +251,16 @@ class HolodexEnv:
         rb.set_qpos(self.qpos0.repeat(k, 1), envs_idx=envs, zero_velocity=True)
         # friction: surface factor x per-wheel factor, applied to the 14 rollers of each wheel
         self.friction[envs] = self._u(c.friction_surface, k, 1) * self._u(c.friction_wheel, k, 4)
+        clean = (torch.rand(k, 1, device=self.dev) < c.clean_prob) if c.clean_prob > 0 else None
+        if clean is not None:
+            self.friction[envs] = torch.where(clean, torch.full_like(self.friction[envs], c.friction_surface[1]),
+                                              self.friction[envs])
         if c.rolling_per_env:
             lo, hi = c.roller_rolling_friction
             r = torch.where(torch.rand(k, 1, device=self.dev) < 0.5, self._u((max(lo, 0.2 * hi), hi), k, 1),
                             torch.exp(self._u((math.log(lo), math.log(hi)), k, 1)))
+            if clean is not None:
+                r = torch.where(clean, torch.zeros_like(r), r)
             self.rolling[envs] = r
             # x surface friction, as the global path does through the rollers' ratio (per-wheel factor averaged)
             self.solver.set_geoms_friction_ratio(r * self.friction[envs].mean(-1, keepdim=True) / FLOOR_ROLLING,
@@ -265,6 +274,8 @@ class HolodexEnv:
         m = self._u(c.payload_kg, k, 1)
         p = torch.stack([self._u(c.payload_x, k), self._u(c.payload_y, k), self._u(c.payload_z, k)], -1)
         shift = torch.stack([self._u(c.com_shift_x, k), self._u(c.com_shift_y, k), torch.zeros(k, device=self.dev)], -1)
+        if clean is not None:
+            m, shift = m * ~clean, shift * ~clean
         m0 = self.base_mass0
         com = (m0 * (self.base_com0 + shift) + m * p) / (m0 + m)
         self.solver.set_links_mass(m0 + m, [self.base.idx], envs_idx=envs)
@@ -400,7 +411,7 @@ class HolodexEnv:
         obs = torch.cat([self.cmd, gyro, accel, gravity, wheel_vel, self.action, yaw_obs[:, None]], -1)
         # x100: O(1) for the network
         rolling = self.rolling * 100 if c.rolling_per_env else torch.full((self.n, 1), self.rolling * 100, device=self.dev)
-        priv = torch.cat([self.friction, self.payload_m, self.com_offset, self.torque0, heading_err[:, None], twist,
+        priv = torch.cat([self.friction * self.patch_mul, self.payload_m, self.com_offset, self.torque0, heading_err[:, None], twist,
                           rolling, pos_err], -1)
         if self.n_delay:
             D = DELAY_MAX

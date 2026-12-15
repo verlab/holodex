@@ -87,6 +87,9 @@ def main():
     ap.add_argument("--rolling-resample", type=float, default=10.0, help="[s], one value for all robots")
     ap.add_argument("--pos-err-max", type=float, default=0.25, help="[m] the position reference is dragged along beyond this")
     ap.add_argument("--ref-jump", type=float, default=0.0, help="chance per command that the position reference jumps <=30 cm")
+    ap.add_argument("--patch-rate", type=float, default=0.0, help="friction patches per second per robot")
+    ap.add_argument("--push-rate", type=float, default=0.0, help="velocity kicks per second per robot")
+    ap.add_argument("--clean-prob", type=float, default=0.0, help="share of episodes with no slip (needs --rolling-per-env)")
     ap.add_argument("--reward", nargs="*", default=[], help="reward scale overrides, e.g. heading=1.0")
     a = ap.parse_args()
     gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.001, 0.01
@@ -95,6 +98,7 @@ def main():
     a.act_delay = tuple(round(float(x) / 20) for x in a.act_delay.split(","))
     cfg = EnvCfg(dt=a.dt, action_scale=a.action_scale, act_delay=a.act_delay, rolling_resample_s=a.rolling_resample,
                  rolling_per_env=a.rolling_per_env, pos_err_max=a.pos_err_max, ref_jump_p=a.ref_jump,
+                 patch_rate=a.patch_rate, push_rate=a.push_rate, clean_prob=a.clean_prob,
                  **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {}))
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
     print("reward scales", cfg.reward_scales, "action_scale", cfg.action_scale)
