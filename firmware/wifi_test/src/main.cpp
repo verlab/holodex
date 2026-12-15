@@ -47,7 +47,7 @@
 static const char* AP_SSID = "HoloDex";
 static const char* AP_PASS = "holodex123";
 static const int LED_PIN = 2;
-static const char* FW_NAME = "holodex-wifi-test 1.3.1";
+static const char* FW_NAME = "holodex-wifi-test 1.3.2";
 static const char* MDNS_HOST = "holodex-esp";  // holodex.local is the Orange Pi
 
 // ---------------------------------------------------------------------------
@@ -672,7 +672,7 @@ void loop() {
         handlePacket(buf);
     }
 
-    char imu_buf[900];
+    char imu_buf[1400];
     for (int k = 0; k < 4 && imu::streaming; ++k) {
         const size_t n = imu::drain(imu_buf, sizeof(imu_buf));
         if (!n) break;

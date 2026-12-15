@@ -71,7 +71,7 @@ match replies and compute RTT). `<t>` is the ESP time in microseconds (`esp_time
 | `WIFI SET <ssid> <pass\|-> [user]` | `ACK WIFI <t> saved ...` (NVS; `%20` = space; refused while enabled) |
 | `WIFI CLEAR` | `ACK WIFI <t> cleared` |
 | `IMU` | `IMU <t> ok= addr= stream= gyro= acc= quat= dropped= resets= i2c=<addresses on the bus>` |
-| `IMU ON` / `IMU OFF` | same reply; then `IMUD k,t_us,x,y,z[,w] ...` packets of 10 samples to the sender (G gyro 200 Hz, A accel 200 Hz, Q game rotation vector 100 Hz) |
+| `IMU ON` / `IMU OFF` | same reply; then `IMUD k,t_us,x,y,z[,w] ...` packets of 24 samples to the sender (1.3.2: G gyro 100 Hz, A accel 50 Hz, Q game rotation vector 50 Hz; 1.3.1 sent 200/200/100 Hz in packets of 10, which the 8.5 dBm uplink could not drain) |
 | `REBOOT` | `ACK REBOOT <t>`, then restarts (refused while enabled) |
 | `CFG` | `CFG <t> fw= r= lx= ly= spr= max_vx= max_vy= max_w= max_hz= max_acc= inv= ms= nvs=` |
 | other | `ERR ...` |
@@ -134,7 +134,7 @@ I2C on SDA 21 / SCL 5, the connector of the old encoder multiplexer (GPIO 22 is 
 available). Address 0x4A or 0x4B. No INT/RST: it is polled by its own low-priority task, so a missing or hung sensor does not
 delay the motors. The BNO08x stretches the I2C clock in a way the ESP32 is known to dislike: watch `resets` and `dropped`.
 It may be wired directly or on any channel of the multiplexer (PCA9548A, 0x70), which is searched: `i2c=0x70,ch6:0x4B`.
-**Compiled, not yet tried on the sensor.**
+Tried on the sensor 2026-12-15 (1.3.1): works, but streaming at 200/200/100 Hz delayed the replies by ~1 s; 1.3.2 sends ~8 packets/s.
 
 ## Client (`client.py`, Python 3 stdlib only)
 

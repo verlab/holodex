@@ -100,10 +100,12 @@ static void onSensor(void*, sh2_SensorEvent_t* ev) {
 
 static bool enableReports() {
     sh2_SensorConfig_t c = {};
-    c.reportInterval_us = 5000;
-    bool ok = sh2_setSensorConfig(SH2_GYROSCOPE_CALIBRATED, &c) == SH2_OK && sh2_setSensorConfig(SH2_ACCELEROMETER, &c) == SH2_OK;
+    // 1.3.2: gyro 100 Hz, accel and rotation vector 50 Hz. At 200/200/100 Hz (55 packets/s) the uplink at 8.5 dBm drained only
+    // ~31 packets/s: replies queued behind IMU packets for ~1 s and ENABLE timed out (2026-12-15).
     c.reportInterval_us = 10000;
-    return ok && sh2_setSensorConfig(SH2_GAME_ROTATION_VECTOR, &c) == SH2_OK;
+    bool ok = sh2_setSensorConfig(SH2_GYROSCOPE_CALIBRATED, &c) == SH2_OK;
+    c.reportInterval_us = 20000;
+    return ok && sh2_setSensorConfig(SH2_ACCELEROMETER, &c) == SH2_OK && sh2_setSensorConfig(SH2_GAME_ROTATION_VECTOR, &c) == SH2_OK;
 }
 
 static char lines[40] = "-";  // state of the two wires, see checkLines()
@@ -242,12 +244,14 @@ static void begin() {
     xTaskCreatePinnedToCore(task, "imu", 8192, nullptr, 0, nullptr, 0);  // lowest priority: the driver may busy-wait
 }
 
-/** Up to 10 queued samples as text, "IMUD k,t_us,x,y,z[,w] ...". Returns the length, 0 if there are too few to send. */
+static const int PER_PACKET = 24;  // 200 samples/s -> ~8 packets/s; <= 24 * 47 + 4 bytes
+
+/** Up to PER_PACKET queued samples as text, "IMUD k,t_us,x,y,z[,w] ...". Returns the length, 0 if there are too few to send. */
 static size_t drain(char* buf, size_t size) {
-    if (!queue || uxQueueMessagesWaiting(queue) < 10) return 0;
+    if (!queue || uxQueueMessagesWaiting(queue) < PER_PACKET) return 0;
     size_t n = snprintf(buf, size, "IMUD");
     Sample s;
-    for (int i = 0; i < 10 && xQueueReceive(queue, &s, 0) == pdTRUE; ++i) {
+    for (int i = 0; i < PER_PACKET && xQueueReceive(queue, &s, 0) == pdTRUE; ++i) {
         n += snprintf(buf + n, size - n, " %c,%lld,%.4f,%.4f,%.4f", s.kind, (long long)s.t_us, s.v[0], s.v[1], s.v[2]);
         if (s.kind == 'Q') n += snprintf(buf + n, size - n, ",%.4f", s.v[3]);
     }
