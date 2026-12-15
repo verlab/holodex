@@ -2121,3 +2121,20 @@ Inclui a ida e volta anterior (`pair_20261214_181015`) e mais 5 (`_181446`, `_18
 * Correção: o fechamento da primeira ida e volta foi de 1.9 cm (posição final menos inicial dos marcadores), igual aos ~2 cm vistos pelo operador.
 * O erro de ajuste do corpo rígido sobe para 1.3 a 1.8 mm na ponta esquerda do percurso em várias paradas (0.4 a 0.7 mm na direita): rastreamento pior ali.
 * Uma volta foi recusada pela checagem de área, com limites definidos justos demais; recentralizados dentro do campo.
+
+## 2026-12-15 — Escopo do CROS 2027 e hipótese de firmware para o giro no strafe
+
+### CROS 2027 (fontes oficiais: sbrobotica.org/cros2027 e /cros2027/call_for_papers.html, lidas em 2026-12-15)
+- Brazilian Conference on Robotics, da SBRobotica. 3ª edição, São Paulo, 27–30/04/2027. Anais no IEEE Xplore. Os destaques podem ser convidados ao JIRS (South America Topical Collection).
+- **Prazo oficial do manuscrito: 28/12/2026.** As páginas não anunciam nenhuma extensão. O prazo de 11/01/2027 anotado antes não aparece em nenhuma delas e precisa ser confirmado com a organização. Resultado em 23/02/2027 e camera-ready em 07/04/2027.
+- Só existe full paper: **6 páginas no total**, incluindo as referências. Template IEEE, em inglês, **double-blind**. Submissão pelo CMT, numa trilha geral única.
+- Sobreposição: preprints são permitidos. Paper com DOI conta como publicação arquivada. O CFP não trata de versão estendida de paper de conferência, então o trabalho do LARS 2026 deve ser citado (de forma anonimizada) e o CROS precisa trazer uma contribuição nova.
+- O uso de IA generativa tem de ser declarado nos agradecimentos, citando o sistema e as seções afetadas.
+- Exemplos de papers aceitos em 2026: RL com quadrúpede só em simulação, sim-to-real em estimação de contato e localização indoor com EKF. Taxa de aceitação e critérios de revisão não são publicados.
+- Leitura: com 6 páginas, o artigo precisa de uma mensagem só. Qualquer resultado no robô real com OptiTrack é diferencial, mas há papers aceitos só com simulação.
+
+### Hipótese: o firmware antigo causava o giro?
+- O firmware do repo (`firmware/esp32_firmware`, ESP-IDF + micro-ROS) gera os pulsos com o **LEDC**, ou seja, em hardware. O jitter da CPU não muda o número de passos. Esse firmware troca a frequência com `ledc_set_freq` num laço de 50 Hz, não tem rampa limitada por roda e roda em **malha fechada** (IMU + Kalman).
+- O firmware de teste atual (`wifi_test`, FastAccelStepper) usa rampa de 2,5 rad/s² e trabalhou em **malha aberta** no teste de 2026-12-14.
+- Jitter de pulso, sozinho, não gera giro num motor de passo. Mecanismos que geram: perda de passo (rajadas e aceleração acima do limite), pulsos pausados quando o acesso à flash desliga a cache (ISR fora da IRAM, mesmo com núcleo dedicado), atualização das 4 rodas fora de sincronia e realimentação com um yaw ruim.
+- Teste decisivo proposto: gravar o firmware antigo e repetir as mesmas 6 idas e voltas no OptiTrack (mesmas rodas, bateria e chão). Se der, separar também malha aberta de malha fechada.
