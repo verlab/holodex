@@ -47,7 +47,7 @@
 static const char* AP_SSID = "HoloDex";
 static const char* AP_PASS = "holodex123";
 static const int LED_PIN = 2;
-static const char* FW_NAME = "holodex-wifi-test 1.3.2";
+static const char* FW_NAME = "holodex-wifi-test 1.3.3";
 static const char* MDNS_HOST = "holodex-esp";  // holodex.local is the Orange Pi
 
 // ---------------------------------------------------------------------------
@@ -492,6 +492,19 @@ static void handlePacket(char* msg) {
         reply("ACK REBOOT %lld", (long long)t);
         delay(100);
         ESP.restart();
+    } else if (!strcasecmp(tok, "ACC")) {  // 1.3.3: ACC <step Hz/s>, RAM only (reboot = NVS value again)
+        const char* v = strtok(nullptr, " \t\r\n");
+        const long acc = v ? strtol(v, nullptr, 10) : 0;
+        if (enabled) {
+            reply("NACK ACC %lld enabled (send DISABLE first)", (long long)t);
+        } else if (acc < 100 || acc > 30000) {
+            reply("NACK ACC %lld range 100..30000", (long long)t);
+        } else {
+            cfg.max_acc = (uint32_t)acc;
+            for (auto* m : motors)
+                if (m) m->setAcceleration(cfg.max_acc);
+            reply("ACK ACC %lld max_acc=%lu", (long long)t, (unsigned long)cfg.max_acc);
+        }
     } else if (!strcasecmp(tok, "CFG")) {
         reply("CFG %lld fw=%s r=%.4f lx=%.4f ly=%.4f spr=%.0f max_vx=%.3f max_vy=%.3f max_w=%.3f "
               "max_hz=%lu max_acc=%lu inv=%d,%d,%d ms=%d,%d,%d,%d nvs=%d",

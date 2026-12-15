@@ -73,6 +73,7 @@ match replies and compute RTT). `<t>` is the ESP time in microseconds (`esp_time
 | `IMU` | `IMU <t> ok= addr= stream= gyro= acc= quat= dropped= resets= i2c=<addresses on the bus>` |
 | `IMU ON` / `IMU OFF` | same reply; then `IMUD k,t_us,x,y,z[,w] ...` packets of 24 samples to the sender (1.3.2: G gyro 100 Hz, A accel 50 Hz, Q game rotation vector 50 Hz; 1.3.1 sent 200/200/100 Hz in packets of 10, which the 8.5 dBm uplink could not drain) |
 | `REBOOT` | `ACK REBOOT <t>`, then restarts (refused while enabled) |
+| `ACC <hz_per_s>` | `ACK ACC <t> max_acc=` (1.3.3: step acceleration limit, RAM only, 100..30000; refused while enabled) |
 | `CFG` | `CFG <t> fw= r= lx= ly= spr= max_vx= max_vy= max_w= max_hz= max_acc= inv= ms= nvs=` |
 | other | `ERR ...` |
 

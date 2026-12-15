@@ -273,6 +273,9 @@ def main():
     ap.add_argument("--reps", type=int, default=None, help="override repetitions (phase1, latency)")
     ap.add_argument("--pair", default=None, metavar="AXIS,SPEED,DIST",
                     help="instead of --plan: + then - along x, y [m/s, m] or w [rad/s, rad], --reps times (e.g. y,0.35,1.2)")
+    ap.add_argument("--step", action="store_true", help="--pair without the client ramp: the firmware ramps at max_acc")
+    ap.add_argument("--max-acc", type=int, default=None, metavar="HZ_PER_S",
+                    help="set the firmware step acceleration for this run (ACC, firmware >= 1.3.3), restored at the end")
     ap.add_argument("--only", default=None, help="comma list of trial-name prefixes to keep (e.g. y0.30,w1.00)")
     ap.add_argument("--out", default="runs/hwlab")
     ap.add_argument("--rate", type=float, default=25.0, help="command rate [Hz]")
@@ -308,12 +311,14 @@ def main():
         ap.error("--mocap is required")
     fw.FLIP_VY, fw.R_WHEEL = a.flip_vy, a.radius
     print(f"[cfg] wheel radius {a.radius:.4f} m (diameter {200 * a.radius:.1f} cm)")
+    acc0 = None
     if a.pair:
         ax, v, d = a.pair.split(",")
         v, d = float(v), float(d)
         if ax not in "xyw" or v <= 0 or d <= 0 or v > (fw.MAX_W if ax == "w" else fw.MAX_V):
             ap.error(f"--pair: axis x, y or w, positive values, up to {fw.MAX_V} m/s or {fw.MAX_W} rad/s")
-        plan, a.plan = pair(f"{ax}{v:.2f}", *[v * (ax == k) for k in "xyw"], d, reps=a.reps or 1), "pair"
+        name = f"{ax}{v:.2f}" + (f"_acc{a.max_acc}" if a.max_acc else "") + ("_step" if a.step else "")
+        plan, a.plan = pair(name, *[v * (ax == k) for k in "xyw"], d, ramp=not a.step, reps=a.reps or 1), "pair"
     else:
         plan = build(a.plan)
     if a.only:
@@ -355,6 +360,15 @@ def main():
                 raise Abort("IMU answers but sends no samples")
         with open(os.path.join(run, "meta.json"), "w") as f:
             json.dump(meta, f, indent=1)
+        if a.max_acc:
+            acc0 = int(meta["cfg"].split("max_acc=")[1].split()[0])
+            r = request(link, f"ACC {a.max_acc}")
+            if r is None or not r[1].startswith("ACK"):
+                raise Abort(f"ACC failed: {r} (firmware older than 1.3.3?)")
+            meta["max_acc_run"], meta["max_acc_nvs"] = a.max_acc, acc0
+            with open(os.path.join(run, "meta.json"), "w") as f:
+                json.dump(meta, f, indent=1)
+            print(f"[esp] {r[1]} (was {acc0})")
         if not a.no_enable:
             r = request(link, "ENABLE")
             if r is None or not r[1].startswith("ACK"):
@@ -376,6 +390,9 @@ def main():
         fw.emergency(link)
         if not a.no_enable:
             request(link, "DISABLE")
+        if a.max_acc and acc0:
+            r = request(link, f"ACC {acc0}")
+            print(f"[esp] {r[1] if r else 'ACC restore: no reply (reboot restores it)'}")
         if ilog:
             request(link, "IMU OFF")
         link.close()
