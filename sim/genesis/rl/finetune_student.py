@@ -53,6 +53,9 @@ def main():
     ap.add_argument("--gz-noise", type=float, default=None, help="as in train_student.py (default: as in --init)")
     ap.add_argument("--cmd-hold", type=float, default=0.0, help="EnvCfg.cmd_hold_prob")
     ap.add_argument("--cmd-full", type=float, default=0.0, help="EnvCfg.cmd_full_prob")
+    ap.add_argument("--patch-rate", type=float, default=0.0, help="EnvCfg.patch_rate (mid-episode friction patches)")
+    ap.add_argument("--push-rate", type=float, default=0.0, help="EnvCfg.push_rate")
+    ap.add_argument("--clean-prob", type=float, default=0.0, help="EnvCfg.clean_prob (no-slip episodes)")
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
@@ -63,6 +66,7 @@ def main():
 
     cfg = EnvCfg(dt=a.dt, pos_err_max=a.pos_err_max, ref_jump_p=a.ref_jump, rolling_per_env=True, rolling_log=True,
                  cmd_hold_prob=a.cmd_hold, cmd_full_prob=a.cmd_full,
+                 patch_rate=a.patch_rate, push_rate=a.push_rate, clean_prob=a.clean_prob,
                  roller_rolling_friction=tuple(a.rolling))
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)

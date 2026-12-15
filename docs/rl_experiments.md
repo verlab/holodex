@@ -2183,3 +2183,28 @@ Inclui a ida e volta anterior (`pair_20261214_181015`) e mais 5 (`_181446`, `_18
   
   O vetor privilegiado passa a trazer o atrito efetivo durante a mancha. Depois do treino, o `teacher10` é avaliado contra o `kf` nos mesmos seis níveis (`runs/eval_t10.txt`).
 - Nenhum dos dois rodou antes. O caminho dos episódios limpos (`clean_prob`) só é exercitado pelo `teacher10`.
+
+### 2026-12-15 02:20: perturbações e cenário limpo (`eval_disturb`, base 37)
+Protocolo: bb8, `odom_stress.py --policies-only`, 2048 robôs, física a 2 ms, sorteios novos (base 37). O professor é o `teacher9` (it 1200), que **não** viu manchas nem empurrões no treino. Nenhuma queda. Custo J e, entre parênteses, erro de strafe em cm:
+
+| nível | IK | professor | `kf` | `s15` s1 | s2 | s3 |
+|---|---:|---:|---:|---:|---:|---:|
+| nominal | 90.2 | 3.7 | **7.8** (8.0) | 9.4 (13.7) | 9.0 (12.9) | 9.0 (14.5) |
+| limpo | 24.5 | 2.5 | 6.3 (4.9) | 5.5 (5.5) | **4.4** (3.8) | 4.9 (5.1) |
+| manchas | 95.4 | 5.6 | **12.4** (18.0) | 14.6 (24.4) | 13.9 (23.2) | 13.9 (25.0) |
+| empurrões | 90.1 | 3.7 | **8.0** (8.4) | 9.3 (13.2) | 8.9 (12.5) | 9.1 (14.0) |
+| manchas+empurrões | 94.9 | 5.6 | **13.1** (19.5) | 14.6 (23.5) | 13.7 (22.9) | 13.5 (22.8) |
+| limpo+manchas | 27.3 | 2.6 | **6.3** (5.3) | 6.5 (8.4) | 5.7 (7.4) | 6.4 (8.8) |
+
+* **Cenário limpo (sem escorregamento):** a correção aprendida **não atrapalha**. As três sementes do `s15` ficam em J 4.4–5.5, contra 6.3 do `kf`: um ganho pequeno, que vem do erro de heading e não do strafe (strafe empatado, 3.8–5.5 contra 4.9 cm). Mesmo sem nada para corrigir, o IK puro erra 30 cm no strafe por causa da odometria e do roteiro; os dois controladores resolvem isso.
+* **Manchas de atrito no meio do episódio:** o `kf` vence o `s15` nas três sementes (12.4 contra 13.9–14.6) e erra menos no strafe (18 contra 23–25 cm). O `s15` não foi treinado com manchas.
+* **Empurrões:** quase não mudam nada (J 7.8 → 8.0 no `kf`). Com 0.05–0.2 m/s e 0.2 por segundo, o empurrão é fraco demais para separar as políticas. Se o nível for mantido no artigo, precisa ficar mais forte.
+* **Espaço para aprender:** o professor, que vê o atrito, fica em 5.6 com manchas, menos da metade do `kf`. Parte dessa diferença vem de informação que o aluno não tem (atrito e deslocamento lateral). O aluno precisa inferir isso de heading e odometria, o que limita quanto pode ser recuperado.
+* Conclusão provisória: com o `s15` atual, a resposta para "quando o aprendizado ajuda" é "no cenário limpo, pouco, e com manchas, não ajuda". A próxima pergunta é se treinar o aluno com manchas muda isso.
+
+**`teacher10`:** começou às 02:20 (it 1201). Nas primeiras iterações: recompensa por episódio subindo, nenhuma queda, |heading| 0.013 rad, std 1.0. Termina por volta das 04:00; depois vem o `eval_t10` (6 níveis, contra o `kf`).
+
+**Fila `s17`** (bb8, `run_s17.sh`, log `adapt/s17.log`, começa após o `T10DONE`):
+- `s17` = receita do `s15` (correção sobre o `kf`, parte do `s13`, sem vibração, 500 iterações) com duas mudanças: crítico do `teacher10` e manchas (0.15/s), empurrões (0.1/s) e 20% de episódios limpos no treino. `finetune_student.py` ganhou `--patch-rate`, `--push-rate` e `--clean-prob`.
+- `eval_s17`: IK, `teacher10`, `kf`, `s15` e `s17` em 15 níveis (os 6 novos e os 10 antigos), base 41.
+- Depois, `s17` com as sementes 2 e 3 e `eval_s17seeds` (mesmos níveis e base, com `s15` sementes 2 e 3).
