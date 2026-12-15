@@ -2281,3 +2281,28 @@ Treino: it 1201 → 1800, de 02:20 a 03:56. Recompensa por episódio estável em
   - depois de cada trecho de translação, aborta se o robô não cobriu metade da distância no sentido comandado. Conferido com os logs de hoje: aborta depois do 1º trecho do nível 2 e deixa passar todo o nível 1;
   - os logs (link, mocap, IMU) agora são gravados continuamente.
 - **Pendente antes de voltar ao chão:** reproduzir na bancada (rodas no ar) o degrau com `ACC 10000` e ver se as rodas giram e os passos contam.
+
+### 2026-12-15 14:32: `eval_s17` completo (15 níveis, base 41)
+J e, entre parênteses, erro de strafe em cm. Nenhuma queda.
+
+| nível | professor (`teacher10`) | `kf` | `s15` | `s17` |
+|---|---:|---:|---:|---:|
+| nominal | 3.7 | **7.8** (8.1) | 9.4 (13.3) | 11.5 (19.1) |
+| odometria ruim | 3.6 | 20.1 (29.4) | **17.4** (30.3) | 18.8 (33.2) |
+| sem odometria | 3.6 | 41.4 (111.1) | **29.7** (70.5) | 39.9 (102.8) |
+| troca de odometria | 3.7 | **10.2** (12.3) | 11.0 (16.4) | 12.5 (20.9) |
+| escala de yaw | 3.6 | 32.6 (8.4) | **10.8** (13.5) | 12.7 (19.2) |
+| objeto em movimento | 3.7 | 35.6 (43.1) | **21.4** (37.2) | 23.6 (39.8) |
+| inclinação | 3.6 | **7.9** (8.1) | 9.6 (13.8) | 11.8 (19.3) |
+| escorregamento médio | 2.9 | 6.6 (5.6) | **5.9** (7.2) | 6.5 (6.9) |
+| escorregamento baixo | 2.8 | 6.3 (5.2) | 5.5 (5.6) | **5.2** (3.9) |
+| escorr. baixo + odom. ruim | 2.8 | 18.3 (23.8) | 10.8 (16.9) | **8.9** (11.5) |
+| limpo | 3.0 | 6.2 (5.1) | 5.6 (5.5) | **4.6** (3.3) |
+| manchas | 5.2 | **13.0** (19.9) | 14.4 (23.2) | 16.1 (29.1) |
+| empurrões | 3.7 | **8.0** (8.5) | 9.4 (13.1) | 11.3 (18.2) |
+| manchas + empurrões | 5.0 | **13.0** (19.1) | 15.0 (24.5) | 16.0 (28.7) |
+| limpo + manchas | 3.0 | 6.5 (5.2) | 6.6 (8.6) | **5.2** (4.7) |
+
+* **Treinar com manchas não ajudou nas manchas:** o `s17` fica pior que o `s15` e que o `kf` nos três níveis com manchas (16.0–16.1 contra 13.0 do `kf`).
+* **Ganhou onde há pouco escorregamento:** limpo (4.6), escorregamento baixo (5.2) e escorregamento baixo com odometria ruim (8.9, o melhor de todos), além de limpo + manchas (5.2). Os 20% de episódios limpos parecem ter puxado o aluno para esse regime, à custa do resto.
+* Ainda é uma semente, e a troca do crítico não está isolada: o `s17nd` (mesma receita sem perturbações, crítico do `teacher10`) e as sementes 2 e 3 estão na fila da bb8.
