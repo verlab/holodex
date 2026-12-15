@@ -2241,3 +2241,8 @@ Treino: it 1201 → 1800, de 02:20 a 03:56. Recompensa por episódio estável em
 
 - O `s17` ficou **pior que o `s15` nos três níveis**, e no nominal pior até que o `kf`. Os níveis com manchas ainda não rodaram, então não se sabe se ele compensa ali.
 - Duas causas possíveis, que esta rodada não separa: (1) as manchas e os empurrões no treino; (2) a troca do crítico, que veio do `teacher10` e não do `teacher9`. Um `s17` sem perturbações e com o crítico do `teacher10` isolaria a segunda.
+
+### 2026-12-15 12:00: checagem da IMU (BNO086 no canal 6 do multiplexador)
+- Abrir a serial do ESP32 reseta a placa. Um reset no meio de uma leitura I2C deixou o BNO086 travado segurando o barramento (`sda16:LOW,scl5:LOW`): ele não tem RST nem corte de alimentação ligados ao ESP32, e a recuperação por 9 pulsos de clock não solta um SCL preso. Desligar e religar a chave geral resolveu. Para os testes: falar com o ESP32 só por Wi-Fi e, mais adiante, ligar o RST do BNO086 a um GPIO livre.
+- Depois de religar, 10 s parado (`client.py imu --seconds 10`): giroscópio a 200 Hz, média ~0 e desvio de 0.0013–0.0026 rad/s; aceleração a 255 Hz; quaternion a 100 Hz; sem perdas nem resets.
+- **A IMU está montada inclinada:** a gravidade aparece como (−2.11, −9.06, +3.04) m/s² (módulo 9.79). O eixo vertical do robô está perto do −y do sensor, e não do z, com ~22° de inclinação. O giroscópio z do sensor **não** mede a guinada do robô. É preciso fixar o sensor rigidamente e medir a rotação sensor→robô: a gravidade parado dá a vertical, e um giro no lugar dá o eixo de guinada.
