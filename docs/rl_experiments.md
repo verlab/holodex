@@ -2208,3 +2208,20 @@ Protocolo: bb8, `odom_stress.py --policies-only`, 2048 robôs, física a 2 ms, s
 - `s17` = receita do `s15` (correção sobre o `kf`, parte do `s13`, sem vibração, 500 iterações) com duas mudanças: crítico do `teacher10` e manchas (0.15/s), empurrões (0.1/s) e 20% de episódios limpos no treino. `finetune_student.py` ganhou `--patch-rate`, `--push-rate` e `--clean-prob`.
 - `eval_s17`: IK, `teacher10`, `kf`, `s15` e `s17` em 15 níveis (os 6 novos e os 10 antigos), base 41.
 - Depois, `s17` com as sementes 2 e 3 e `eval_s17seeds` (mesmos níveis e base, com `s15` sementes 2 e 3).
+
+### 2026-12-15 05:00: `teacher10` (manchas, empurrões e episódios limpos no treino)
+Treino: it 1201 → 1800, de 02:20 a 03:56. Recompensa por episódio estável em ~41 (episódios completos de 1000 passos), nenhuma queda, |heading| 0.013 rad, std 1.0 o tempo todo. Não divergiu.
+
+`eval_t10` (mesmo protocolo e base 37 do `eval_disturb`). Os números do `kf` diferem em até 0.5 dos da tabela anterior, apesar da mesma base: os sorteios dependem do conjunto de políticas na rodada. J e, entre parênteses, erro de strafe em cm:
+
+| nível | `teacher9` | `teacher10` | `kf` |
+|---|---:|---:|---:|
+| nominal | 3.7 (4.8) | **3.6** (3.5) | 7.9 (7.9) |
+| limpo | **2.5** (1.0) | 3.0 (1.2) | 6.4 (5.0) |
+| manchas | 5.6 (9.5) | **5.2** (7.9) | 12.9 (18.8) |
+| empurrões | 3.7 (4.7) | 3.7 (3.5) | 8.2 (8.5) |
+| manchas+empurrões | 5.6 (9.4) | **5.2** (7.9) | 13.4 (20.2) |
+| limpo+manchas | **2.6** (1.2) | 3.0 (1.4) | 6.6 (5.4) |
+
+* Treinar com manchas ajudou pouco o professor: J 5.6 → 5.2 e strafe 9.5 → 7.9 cm com manchas. O cenário limpo piorou um pouco (2.5 → 3.0, quase tudo no heading).
+* O `teacher9` já se recuperava bem das manchas sem tê-las visto, porque enxerga o atrito e o erro de posição. O ganho do `teacher10` serve sobretudo como crítico para o `s17`, que começou às 04:55 (it 30: erro de 10 cm, mesma curva do início do `s15`).
