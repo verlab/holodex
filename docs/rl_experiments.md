@@ -2160,3 +2160,10 @@ Inclui a ida e volta anterior (`pair_20261214_181015`) e mais 5 (`_181446`, `_18
   - o chão.
 - Também mudou a aceleração: a de hoje é suave (~0,14 m/s²), e a da versão mínima é desconhecida.
 - Teste barato para separar as causas: ler os ângulos dos AS5600 no firmware de teste e comparar com os passos comandados, roda a roda. Isso detecta passo perdido e escorregamento no eixo sem precisar do OptiTrack.
+- Correção do operador: nunca houve perda de passo, e cabos e drivers não foram mexidos na remontagem. A diferença conhecida passa a ser a **aceleração**: a versão mínima acelerava "o máximo que os motores aguentam", muito acima dos ~0,14 m/s² de hoje.
+- **Hipótese principal revista:** o giro grande vinha de **escorregamento dos roletes no chão** sob aceleração alta. A roda gira o que foi comandado, mas o contato desliza, e com o CG deslocado a frente e a trás escorregam de forma diferente. Isso também explica por que o giro piorava em velocidade alta, era sensível ao CG e não aparecia andando para a frente. Não testado. Teste: repetir o strafe de 1,2 m com aceleração alta no OptiTrack.
+
+### Ideia de escopo: recuperação de perturbações em terreno inconsistente (2026-12-15)
+- Proposta do operador: provocar erros no teste (papel ou fita sob as rodas no meio do caminho, isto é, mudança brusca de aderência) e mostrar que a política se recupera sozinha. O argumento do paper fica: robôs holonômicos de baixo custo são limitados pelo controle e pelas rodas, e a política aumenta os casos de uso em pisos inconsistentes.
+- Estado da simulação: o `holodex_env.py` sorteia o atrito (superfície × roda), a carga e o CG **uma vez por episódio**. Não existe mudança de atrito no meio do episódio (manchas), nem empurrão. Faltam os dois.
+- Limite de observabilidade: o heading se recupera porque a IMU vê o yaw, mas o deslocamento lateral causado por escorregamento não aparece na odometria das rodas. Recuperar a **trajetória** exige um sensor externo (odometria por nuvem de pontos ou o próprio OptiTrack em malha). Só com IMU e rodas, o claim honesto é recuperação de heading e de velocidade.
