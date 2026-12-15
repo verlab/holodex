@@ -92,8 +92,8 @@ class MocapLog:
         with self.lock:
             self.buf.append((f"{s['t']:.6f}", s["frame"], f"{s['x']:.5f}", f"{s['y']:.5f}", f"{s['z']:.5f}",
                              f"{s['yaw']:.6f}", int(s["valid"]), f"{s['err']:.6f}"))
-            if len(self.buf) >= 240:
-                self.w.writerows(self.buf); self.buf.clear()
+            if len(self.buf) >= 60:
+                self.w.writerows(self.buf); self.buf.clear(); self.f.flush()
 
     def close(self):
         with self.lock:
@@ -111,6 +111,7 @@ class ImuLog:
     def on_imu(self, t, samples):                   # called from the Link's receive thread only
         self.n += len(samples)
         self.w.writerows([f"{t:.6f}", us, k, *v] for k, us, v in samples)
+        self.f.flush()
 
     def close(self):
         self.f.close()
@@ -257,6 +258,18 @@ class Runner:
             print(f"[{idx + 1}/{n}] {name}: no end pose" + (f"  ABORT: {abort}" if abort else ""))
         if abort:
             raise Abort(abort)
+        # 2026-12-15: a leg that did not move turned the next (return) leg into a move to the other side, where
+        # there was no room. Translation legs must cover half the distance in the commanded direction, or stop.
+        if vx or vy:
+            if not rec["end"]:
+                raise Abort("no end pose: cannot confirm the leg moved")
+            h = start[2] - math.radians(a.rb_yaw_deg)
+            ux, uy = (math.cos(h) * vx - math.sin(h) * vy), (math.sin(h) * vx + math.cos(h) * vy)
+            un = math.hypot(ux, uy)
+            prog = ((rec["end"][0] - start[0]) * ux + (rec["end"][1] - start[1]) * uy) / un
+            if prog < 0.5 * dist:
+                raise Abort(f"leg covered {prog:+.2f} m of {dist:.2f} m in the commanded direction: stopping "
+                            "before the return leg")
 
 
 def main():

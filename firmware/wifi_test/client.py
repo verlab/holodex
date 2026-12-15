@@ -62,6 +62,7 @@ class Link:
     def _log(self, *row):
         with self.csv_lock:
             self.w.writerow(row)
+            self.f.flush()  # an interrupted run keeps its log
 
     @staticmethod
     def _esp_us(tokens):
