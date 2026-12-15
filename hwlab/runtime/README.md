@@ -1,0 +1,103 @@
+# hwlab/runtime: controle a 50 Hz na Orange Pi
+
+Laço de controle do robô real. Roda o **controlador Kalman** (`classical.py`, `runs/classical/kf.pt`) ou um
+**aluno residual** (`finetune_student.py`, ex. `runs/s17/last.pt`) e comanda a ESP32-P4 (firmware `holodex_p4`,
+`/dev/holodex-p4`).
+
+A regra central: **o robô monta exatamente a mesma entrada do simulador.** Não há porte do código de treino. O
+runtime importa o próprio `sim/genesis/rl` (`train_student.Odom/Hist/Student`, `classical.Strong`) e troca só o
+`holodex_env` (que puxa o Genesis) por um stub com as constantes (`simstub.py`). O `replay_check.py` confere a
+equivalência com uma gravação do simulador.
+
+## Arquivos
+
+| arquivo | o quê |
+|---|---|
+| `core.py` | passo de controle puro (sem E/S): referências, obs (21), mensagem de odometria (7), `RealOdom` (memória + features do Kalman), controladores, rampa |
+| `sources.py` | ESP32-P4 (`P4`, guarda de dry-run), IMU (eixos), fontes de odometria (`MocapOdom`, `NoOdom`, `GicpOdom` = stub) |
+| `run.py` | o laço de 50 Hz, segurança, logs |
+| `record_sim.py` | grava no simulador (bb8, docker, `--backend cpu`) o que entra e sai dos controladores |
+| `replay_check.py` | reproduz a gravação na Orange Pi e mede diferenças e tempo por passo |
+| `simstub.py` | constantes do robô e o stub do `holodex_env` |
+
+## Um passo de controle (20 ms), na ordem do simulador
+
+1. Referências avançam com o comando do passo anterior: `pos_ref += R(heading_ref)·cmd·dt`, `heading_ref += wz·dt`.
+2. `obs` (21) = `[cmd anterior, giro, acel, gravidade, velocidade das rodas, última ação, wrap(yaw_BNO − heading_ref)]`.
+   O aluno descarta giro x/y, acel e gravidade (`drop` = canais de vibração): na prática usa comando, giro z, rodas,
+   ação e yaw.
+3. Mensagem de odometria (7) = `[twist no corpo (3), erro de heading, erro de posição no corpo (2), válido]`,
+   mantida até a próxima leitura. Uma leitura tirada d passos atrás é comparada com as referências **daquele** passo
+   (o anel atrasado do `Odom` do simulador), e o Kalman recebe `delay = d`.
+4. Controlador → ação residual em [−1, 1] (× 10 rad/s por roda sobre a IK).
+5. `goal = clamp(IK·cmd + 10·a, ±25 rad/s)`; alvo da roda com rampa de 50 rad/s² (o firmware simulado) → `W` para a P4.
+
+Rodas no runtime: FL, FR, RL, RR, + = rola para a frente (como no sim). Mapa para os motores da P4
+(`sources.MOTOR_MAP`): M0 = −FL, M1 = −RL, M2 = +FR, M3 = +RR (mapa medido no robô antigo). **Na placa nova os
+conectores mudaram: medir um motor por vez antes de confiar** (`FLIP` no firmware se RL/RR estiverem invertidos).
+
+## Fontes de odometria (`--odom`)
+
+* `optitrack`: o corpo rígido do Motive. Degradado por padrão para parecer a câmera: 20 Hz, +80 ms de atraso, ruído
+  branco do `gicp_v2` (sem deriva, perdas ou saltos). `--mocap-noise none --mocap-delay-ms 0 --mocap-hz 50` = ideal.
+  `--rb-yaw-deg` = desvio do corpo rígido (−176.6 no corpo de 2026-12-15).
+* `none`: sem odometria externa (válido = 0 sempre), o nível `blind` do simulador.
+* `gicp`: **ainda não ligado** (a câmera chega em 2026-12-16). O que falta, em `sources.GicpOdom`:
+  * ler pose (x, y, yaw) e twist do `~/pointcloud_odometry` (small_gicp VGICP sobre a Astra), em ~20 Hz;
+  * o **instante de captura** do quadro de profundidade no relógio da Orange Pi (não o de entrega): é ele que dá o
+    atraso `d`;
+  * válido = 0 quando o rastreamento se perde; pose no referencial do início (zerar no `start()`);
+  * a pose da câmera (`camera_link`, 0.233 m à frente) levada para o `base_link` antes de sair;
+  * conferir que o `gicp_sim.py --v2` (de onde vem o preset `gicp_v2`) usa a mesma configuração (voxel 0.08 m, SE(2)).
+
+## Segurança
+
+* `--dry-run`: a classe `P4` recusa `ENABLE`, `W`, `V`, `ACC` antes de chegarem à porta. As rodas do modelo seguem o
+  alvo com rampa (sem firmware). Use sempre primeiro.
+* Sem `--dry-run`: pergunta antes do `ENABLE` (o operador no botão), `ACC 30000` (maior que o firmware aceita), `W` a
+  cada 20 ms (o watchdog da P4 para tudo em 500 ms sem comando).
+* Aborta (STOP + DISABLE): Ctrl-C, IMU sem dados por 0.2 s, P4 sem resposta por 0.3 s, odometria calada ou inválida
+  por 3 s, inclinação > 0.3 rad, robô a mais de 1.5 m do início (OptiTrack, sem degradação).
+* Limites do plano: 0.35 m/s, 1.5 rad/s.
+
+## Logs (`~/holodex_runs/<data>_<controlador>[_tag][_dry]/`)
+
+* `meta.json`: argumentos, plano, md5 dos modelos, `CFG` e `STATUS` da P4, origem do OptiTrack, versão do torch;
+* `steps.jsonl`: uma linha por passo: `t`, `cmd`, `obs` (21), `msg` (7), `delay`, `action`, `raw_action`,
+  `kf_action` (a ação do Kalman que o aluno corrige), `wheel_target`, `w_fw` (o `W` enviado), `act_hz` da P4,
+  tempo de controle `ctl_ms`, atraso do laço `late_ms`, pose verdadeira (`truth`);
+* `link.csv`: toda mensagem trocada com a P4; `natnet.bin`: os pacotes brutos do OptiTrack.
+
+## Uso
+
+```bash
+cd ~/holodex && . .venv/bin/activate
+# bancada, sem movimento nenhum
+python -m hwlab.runtime.run --controller student --ckpt ~/holodex_models/runs/s17/last.pt --odom none --dry-run --plan "5:0,0.25,0"
+# no chão, com o operador no botão
+python -m hwlab.runtime.run --controller kf --odom optitrack --rb-id 1 --rb-yaw-deg -176.6 --plan "4:0,0.25,0;2:0,0,0"
+```
+
+Modelos em `~/holodex_models/runs/...` (fora do git): `classical/kf.pt`, `s17/last.pt`, ...
+
+## Equivalência e latência
+
+```bash
+# bb8 (docker, CPU): grava 4 robôs x 600 passos com o aluno dirigindo e o Kalman ao lado
+python hwlab/runtime/record_sim.py --student runs/s17/last.pt --kf runs/classical/kf.pt --out rec_s17.pt
+# Orange Pi
+python -m hwlab.runtime.replay_check --rec rec_s17.pt --student ~/holodex_models/runs/s17/last.pt --kf ~/holodex_models/runs/classical/kf.pt
+```
+
+## Diferenças conhecidas entre o robô e o simulador
+
+* Rampa: o sim acelera as rodas a 50 rad/s²; o firmware aceita no máximo `ACC 30000` = 29.5 rad/s². O runtime já
+  rampa a 50 e manda o alvo; o firmware fica um pouco atrás em mudanças bruscas.
+* Velocidade máxima: o sim satura em 25 rad/s; o firmware em `max_hz` 12000 = 11.8 rad/s (escala as 4 rodas por
+  igual). Correções grandes sobre 0.35 m/s podem bater nesse limite (o `ACK W` diz `clamped`).
+* Raio da roda: o sim e a IK usam 0.0625 m; o robô tem 0.06 m. Aparece como eficiência de escorregamento (o Kalman
+  estima).
+* Velocidade das rodas: no sim é a da junta (com escorregamento de passos); aqui é a frequência de passos gerada
+  (`act_hz` do `STATUS`, um ciclo atrasada). Passos perdidos não aparecem.
+* IMU: eixos da BNO086 supostos iguais aos do robô (`--imu-axes` para corrigir); o giroscópio lê ~1.5% baixo (o sim
+  sorteia ±2%).

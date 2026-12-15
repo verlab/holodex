@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""HoloDex runtime: 50 Hz loop on the Orange Pi driving the ESP32-P4 with the Kalman controller or a student.
+
+  # bench, no motion at all (never sends ENABLE/W/ACC): checks sensors, odometry and the controller's timing
+  python -m hwlab.runtime.run --controller student --ckpt ~/holodex_models/runs/s17/last.pt --odom none --dry-run \\
+      --plan "3:0,0,0"
+  # on the floor (only with the operator at the switch): strafe left 0.25 m/s for 4 s, then stop 2 s
+  python -m hwlab.runtime.run --controller kf --odom optitrack --mocap 150.164.212.163 --rb-id 1 --rb-yaw-deg -176.6 \\
+      --plan "4:0,0.25,0;2:0,0,0"
+
+Plan: "seconds:vx,vy,wz;..." [m/s, rad/s], body frame, run in order, then zero.
+Logs (--out/<time>_<controller>/): meta.json, steps.jsonl (one line per control step), link.csv (every P4 message).
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+import signal
+import sys
+import time
+
+import torch
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))
+from hwlab.runtime import core, sources  # noqa: E402
+
+MAX_V, MAX_WZ = 0.35, 1.5
+
+
+class Abort(Exception):
+    pass
+
+
+def parse_plan(s):
+    out = []
+    for seg in s.split(";"):
+        dur, v = seg.split(":")
+        vx, vy, wz = (float(x) for x in v.split(","))
+        if abs(vx) > MAX_V or abs(vy) > MAX_V or abs(wz) > MAX_WZ:
+            raise ValueError(f"plan segment {seg}: limits {MAX_V} m/s, {MAX_WZ} rad/s")
+        out.append((float(dur), (vx, vy, wz)))
+    return out
+
+
+def plan_cmd(plan, t):
+    for dur, c in plan:
+        if t < dur:
+            return c
+        t -= dur
+    return None
+
+
+def md5(path):
+    with open(path, "rb") as f:
+        return hashlib.md5(f.read()).hexdigest()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--controller", choices=("kf", "student"), required=True)
+    ap.add_argument("--ckpt", default="", help="student checkpoint (finetune_student.py last.pt)")
+    ap.add_argument("--kf", default=os.path.expanduser("~/holodex_models/runs/classical/kf.pt"))
+    ap.add_argument("--port", default="/dev/holodex-p4")
+    ap.add_argument("--plan", required=True)
+    ap.add_argument("--dry-run", action="store_true", help="never send ENABLE/W/ACC; wheel speeds = the ramped target")
+    ap.add_argument("--odom", choices=("none", "optitrack", "gicp"), default="optitrack")
+    ap.add_argument("--mocap", default="150.164.212.163")
+    ap.add_argument("--rb-id", type=int, default=1)
+    ap.add_argument("--rb-yaw-deg", type=float, default=0.0, help="rigid body yaw offset (body x = mocap yaw - this)")
+    ap.add_argument("--multicast", default="")
+    ap.add_argument("--up", default="y")
+    ap.add_argument("--natnet-version", default="")
+    ap.add_argument("--mocap-hz", type=float, default=20.0, help="readings per second given to the controller")
+    ap.add_argument("--mocap-delay-ms", type=float, default=80.0, help="extra delivery delay (camera-like)")
+    ap.add_argument("--mocap-noise", choices=("none", "gicp_v2"), default="gicp_v2")
+    ap.add_argument("--imu-axes", default="x,y,z", help="robot axes from BNO086 axes, e.g. '-y,x,z'")
+    ap.add_argument("--no-imu", action="store_true", help="bench only (needs --dry-run): IMU at rest, level")
+    ap.add_argument("--bounds", type=float, default=1.5, help="[m] abort beyond this distance from the start (mocap)")
+    ap.add_argument("--odom-lost-s", type=float, default=3.0, help="abort when the odometry is silent this long")
+    ap.add_argument("--imu-lost-s", type=float, default=0.2)
+    ap.add_argument("--p4-lost-s", type=float, default=0.3)
+    ap.add_argument("--tilt-max", type=float, default=0.3, help="[rad] abort on tilt (gravity from the BNO)")
+    ap.add_argument("--out", default=os.path.expanduser("~/holodex_runs"))
+    ap.add_argument("--tag", default="")
+    ap.add_argument("--yes", action="store_true", help="do not ask before ENABLE (testers: leave it off)")
+    a = ap.parse_args()
+    if a.no_imu and not a.dry_run:
+        ap.error("--no-imu only with --dry-run")
+    plan = parse_plan(a.plan)
+    total = sum(d for d, _ in plan)
+
+    torch.set_num_threads(1)
+    if a.controller == "student":
+        if not a.ckpt:
+            ap.error("--ckpt is required with --controller student")
+        ctl = core.StudentController(os.path.expanduser(a.ckpt), a.kf)
+    else:
+        ctl = core.KFController(a.kf)
+    eng = core.Engine(ctl)
+
+    run = os.path.join(a.out, time.strftime("%Y%m%d_%H%M%S") + f"_{a.controller}" + (f"_{a.tag}" if a.tag else "")
+                       + ("_dry" if a.dry_run else ""))
+    os.makedirs(run, exist_ok=False)
+    meta = dict(args=vars(a), plan=plan, t0=time.time(), kf_md5=md5(a.kf),
+                ckpt_md5=md5(os.path.expanduser(a.ckpt)) if a.ckpt else None, motor_map=sources.MOTOR_MAP,
+                torch=torch.__version__)
+    p4 = sources.P4(a.port, os.path.join(run, "link.csv"), a.dry_run)
+    imu_frame = sources.ImuFrame(a.imu_axes)
+    odom = None
+    stop = dict(flag=False)
+    signal.signal(signal.SIGINT, lambda *_: stop.update(flag=True))
+    log = open(os.path.join(run, "steps.jsonl"), "w")
+    enabled, rc = False, 0
+    try:
+        meta["cfg"] = p4.request("CFG")
+        meta["status0"] = p4.request("STATUS")
+        if meta["cfg"] is None:
+            raise Abort("P4 does not answer CFG (is the client the only one on the port? LED red?)")
+        print(f"[p4] {meta['cfg']}")
+        p4.request("IMU ON")
+        t_wait = time.time() + 2.0
+        while not a.no_imu and not {"G", "Q"} <= p4.imu_latest().keys() and time.time() < t_wait:
+            time.sleep(0.02)
+        if not a.no_imu and not {"G", "Q"} <= p4.imu_latest().keys():
+            raise Abort("no BNO086 stream (IMU ON gave nothing): check the IMU with 'holodex check'")
+        if a.odom == "optitrack":
+            ver = tuple(int(v) for v in a.natnet_version.split(".")) if a.natnet_version else None
+            odom = sources.MocapOdom(a.mocap, a.rb_id, a.rb_yaw_deg, a.mocap_hz, a.mocap_delay_ms,
+                                     sources.GICP_V2_NOISE if a.mocap_noise == "gicp_v2" else None,
+                                     multicast=a.multicast, up=a.up, version=ver,
+                                     raw_path=os.path.join(run, "natnet.bin"))
+            meta["natnet"] = odom.info
+        elif a.odom == "gicp":
+            odom = sources.GicpOdom()
+        else:
+            odom = sources.NoOdom()
+        odom.start()
+        meta["origin"] = getattr(odom, "origin", None)
+        rest = lambda: {"G": (time.time(), [0.0, 0.0, 0.0]), "A": (time.time(), [0.0, 0.0, 9.81]),  # noqa: E731
+                        "Q": (time.time(), [0.0, 0.0, 0.0, 1.0])}
+        imu_now = rest if a.no_imu else p4.imu_latest
+        yaw0 = sources.quat_yaw(imu_now()["Q"][1])
+        with open(os.path.join(run, "meta.json"), "w") as f:
+            json.dump(meta, f, indent=1, default=str)
+
+        if not a.dry_run:
+            if not a.yes and input(f"ENABLE motors and run {total:.1f} s of '{a.plan}' with {a.controller}? "
+                                   "Operator at the switch? [y/N] ").strip().lower() != "y":
+                raise Abort("operator said no")
+            r = p4.request(f"ACC {sources.FW_MAX_ACC}")
+            if r is None or not r.startswith("ACK"):
+                raise Abort(f"ACC refused: {r}")
+            if p4.request("ENABLE") is None:
+                raise Abort("ENABLE not acknowledged")
+            enabled = True
+
+        eng.reset(plan[0][1])
+        t_start = time.monotonic()
+        host0 = time.time()
+        k = 0
+        lost_since = None
+        while True:
+            t_k = t_start + k * core.CTRL_DT
+            while time.monotonic() < t_k:
+                time.sleep(min(0.002, max(0.0, t_k - time.monotonic())))
+            now = time.time()
+            if stop["flag"]:
+                raise Abort("Ctrl-C")
+            cmd = plan_cmd(plan, k * core.CTRL_DT)
+            if cmd is None:
+                break
+            # --- sensors
+            st = p4.poll_status()
+            imu = imu_now()
+            if now - imu["G"][0] > a.imu_lost_s or now - imu["Q"][0] > a.imu_lost_s:
+                raise Abort(f"IMU silent for {now - min(imu['G'][0], imu['Q'][0]):.2f} s")
+            if not a.dry_run and k > 5 and now - p4.last_reply_t > a.p4_lost_s:
+                raise Abort(f"P4 silent for {now - p4.last_reply_t:.2f} s")
+            q = imu["Q"][1]
+            grav = imu_frame(sources.gravity_body(q))
+            if math.acos(max(-1.0, min(1.0, -grav[2] / 9.81))) > a.tilt_max:
+                raise Abort("tilted beyond --tilt-max")
+            if a.dry_run or st is None or "act_hz" not in st:
+                wheel = eng.wheel_target[0].tolist()
+            else:
+                wheel = sources.fw_to_wheels([h / sources.HZ_PER_RAD_S for h in st["act_hz"]])
+            sens = dict(gyro=imu_frame(imu["G"][1]), accel=imu_frame(imu["A"][1]) if "A" in imu else [0.0, 0.0, 9.81],
+                        gravity=grav, wheel_vel=wheel, yaw_est=math.remainder(sources.quat_yaw(q) - yaw0, 2 * math.pi))
+            # --- odometry
+            readings = odom.poll(now)
+            for r in readings[-1:]:
+                eng.odom_reading(r, round((now - r["t"]) / core.CTRL_DT))
+            if readings:
+                lost_since = None if readings[-1]["valid"] else (lost_since or now)
+            elif a.odom != "none" and odom.age(now) > a.odom_lost_s:
+                raise Abort(f"odometry silent for {odom.age(now):.1f} s")
+            if lost_since and now - lost_since > a.odom_lost_s:
+                raise Abort("odometry invalid (rigid body lost?)")
+            truth = odom.truth() if hasattr(odom, "truth") else None
+            if truth and math.hypot(truth["x"], truth["y"]) > a.bounds:
+                raise Abort(f"out of bounds: ({truth['x']:+.2f}, {truth['y']:+.2f}) m from the start")
+            # --- control
+            t0 = time.perf_counter()
+            out = eng.step(sens, cmd)
+            t_ctl = time.perf_counter() - t0
+            w_fw = sources.wheels_to_fw(out["wheel_target"][0].tolist())
+            if not a.dry_run:
+                p4.send("W " + " ".join(f"{v:.4f}" for v in w_fw))
+            row = dict(k=k, t=now - host0, cmd=list(cmd), obs=out["obs"][0].tolist(), msg=out["msg"][0].tolist(),
+                       delay=out["delay"], n_read=len(readings), action=out["action"][0].tolist(),
+                       raw_action=out["raw_action"][0].tolist(),
+                       kf_action=None if out["kf_action"] is None else out["kf_action"][0].tolist(),
+                       wheel_target=out["wheel_target"][0].tolist(), w_fw=w_fw, ctl_ms=round(1e3 * t_ctl, 3),
+                       late_ms=round(1e3 * (time.monotonic() - t_k), 3), status=st and st.get("act_hz"),
+                       truth=truth)
+            log.write(json.dumps(row) + "\n")
+            if k % 50 == 0:
+                print(f"[{k * core.CTRL_DT:5.1f}s] cmd {cmd} a {[round(v, 2) for v in row['action']]} "
+                      f"msg valid {row['msg'][6]:.0f} ctl {row['ctl_ms']:.1f} ms")
+            k += 1
+    except Abort as e:
+        print(f"[abort] {e}")
+        rc = 2
+    finally:
+        if enabled:
+            for c in ("STOP", "DISABLE"):
+                if p4.request(c) is None:
+                    print(f"[!!] {c} not acknowledged: CUT THE POWER")
+        p4.request("IMU OFF")
+        log.close()
+        if odom:
+            odom.close()
+        p4.close()
+        print(f"[log] {run}")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
