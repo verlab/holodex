@@ -2151,3 +2151,12 @@ Inclui a ida e volta anterior (`pair_20261214_181015`) e mais 5 (`_181446`, `_18
   1. todas as malhas desligadas, que deve repetir a linha de base de hoje;
   2. só `enc_speed_fb`;
   3. só `yaw_assist`.
+- Informação do operador: uma versão mínima, já perdida (um `main.cpp` de ~300 linhas que só recebia comandos por Zenoh e os aplicava de forma assíncrona, sem malha fechada, apenas mantendo a direção do vetor durante a aceleração), **também** apresentava o giro grande. Isso enfraquece a hipótese da malha fechada como causa única.
+- Com o firmware em malha aberta, sobram como suspeitos as mudanças **físicas** feitas na remontagem de 2026-12-14:
+  - o cabo novo soldado (um mau contato num fio de STEP ou de fase faz perder passo numa roda só);
+  - o aperto de acopladores e parafusos de fixação das rodas (escorregamento no eixo);
+  - os ajustes de corrente e micropasso dos drivers;
+  - a carga da bateria e a posição do CG;
+  - o chão.
+- Também mudou a aceleração: a de hoje é suave (~0,14 m/s²), e a da versão mínima é desconhecida.
+- Teste barato para separar as causas: ler os ângulos dos AS5600 no firmware de teste e comparar com os passos comandados, roda a roda. Isso detecta passo perdido e escorregamento no eixo sem precisar do OptiTrack.
