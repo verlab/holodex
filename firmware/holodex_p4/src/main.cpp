@@ -17,14 +17,20 @@
 #include <cstring>
 
 #include "imu.hpp"
+#include "status_led.hpp"
+
+#include <utility>
 
 #ifndef CMD_TIMEOUT_MS
 #define CMD_TIMEOUT_MS 500
 #endif
+#ifndef LINK_IDLE_MS
+#define LINK_IDLE_MS 2000  // no command for this long -> LED shows "disconnected" (client.py pings every 1 s)
+#endif
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.0.0";
+static const char* FW_NAME = "holodex-p4 2.1.0";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -38,6 +44,9 @@ static const MotorPins PINS[4] = {
     {13, 14, 15},  // M2 = FR (Front Right: FR_1..3)
     {10, 11, 12},  // M3 = RR (Back Right: BR_1..3)
 };
+// Connectors soldered the other way round (pins 3..1): STEP and ENA swap, DIR stays. One bit per motor (bit i = Mi),
+// NVS key "flip", set with "FLIP <mask>" + REBOOT. RL and RR may need it (2026-12-15).
+static MotorPins pins[4] = {PINS[0], PINS[1], PINS[2], PINS[3]};  // PINS after the flip mask
 
 // Per-motor sign pattern of each body-velocity component, copied from the legacy
 // HolonomicKinematics columns (the mapping legacy teleop used on this robot):
@@ -71,6 +80,8 @@ struct Config {
     uint32_t max_acc = 6000;
     bool inv_vx = false, inv_vy = false, inv_w = false;
     int8_t ms[4] = {1, 1, 1, 1};
+    uint8_t flip = 0;
+    int8_t led = -1;  // GPIO of the RGB status LED, -1 = none (NVS "led", command LED)
     bool from_nvs = false;
 
     void load() {
@@ -85,6 +96,8 @@ struct Config {
             if (p.isKey("max_w")) max_w = p.getFloat("max_w", max_w);
             if (p.isKey("max_hz")) max_hz = p.getUInt("max_hz", max_hz);
             if (p.isKey("max_acc")) max_acc = p.getUInt("max_acc", max_acc);
+            if (p.isKey("flip")) flip = p.getUChar("flip", 0) & 0x0F;
+            if (p.isKey("led")) led = p.getChar("led", -1);
             // legacy inv_* / ms* keys are NOT read: the sign tables above encode the measured wiring
             p.end();
         }
@@ -117,6 +130,8 @@ static uint32_t wd_trips = 0;
 static uint32_t link_stops = 0;
 static char stop_reason[16] = "boot";
 static bool link_was_up = false;
+static uint32_t last_cmd_ms = 0;  // any command, for the LED
+static bool any_cmd = false;
 
 static inline int64_t nowUs() { return esp_timer_get_time(); }
 
@@ -135,7 +150,10 @@ static void stopAll(bool immediate, const char* reason) {
         FastAccelStepper* m = motors[i];
         if (m) {
             if (immediate) {
-                m->forceStop();
+                // Only while running: forceStop() suspends the command queue and only a running ramp resumes it.
+                // On a stopped motor (e.g. DISABLE after a watchdog stop) every later move was silently dropped:
+                // the "only the first run after a reboot moves" bug of wifi_test 1.3.3 (found on the P4, 2026-12-15).
+                if (m->isRunning()) m->forceStop();
             } else {
                 m->setAcceleration(cfg.max_acc);
                 m->stopMove();
@@ -283,6 +301,8 @@ static void handlePacket(char* msg) {
         tok = strtok(nullptr, " \t\r\n");
     }
     if (!tok) return;
+    last_cmd_ms = millis();
+    any_cmd = true;
 
     if (!strcasecmp(tok, "PING")) {
         char* id = strtok(nullptr, " \t\r\n");
@@ -362,12 +382,76 @@ static void handlePacket(char* msg) {
                 if (m) m->setAcceleration(cfg.max_acc);
             reply("ACK ACC %lld max_acc=%lu", (long long)t, (unsigned long)cfg.max_acc);
         }
+    } else if (!strcasecmp(tok, "FLIP")) {  // FLIP [mask]: bit i = motor i's connector reversed (STEP<->ENA)
+        const char* v = strtok(nullptr, " \t\r\n");
+        if (!v) {
+            reply("FLIP %lld mask=%u (bits M0=FL M1=RL M2=FR M3=RR)", (long long)t, (unsigned)cfg.flip);
+            return;
+        }
+        char* end = nullptr;
+        const long mask = strtol(v, &end, 0);
+        Preferences p;
+        if (enabled) {
+            reply("NACK FLIP %lld enabled (send DISABLE first)", (long long)t);
+        } else if (end == v || *end != '\0' || mask < 0 || mask > 15) {
+            reply("NACK FLIP %lld mask 0..15", (long long)t);
+        } else if (!p.begin("holodex", false)) {
+            reply("ERR FLIP nvs open failed");
+        } else {
+            p.putUChar("flip", (uint8_t)mask);
+            p.end();
+            reply("ACK FLIP %lld mask=%ld (REBOOT to apply)", (long long)t, mask);
+        }
+    } else if (!strcasecmp(tok, "LEDSCAN")) {  // LEDSCAN [from] [to] [ms]: WS2812 white on each free GPIO in turn
+        const char* a1 = strtok(nullptr, " \t\r\n");
+        const char* a2 = strtok(nullptr, " \t\r\n");
+        const char* a3 = strtok(nullptr, " \t\r\n");
+        const int g0 = a1 ? atoi(a1) : 0, g1 = a2 ? atoi(a2) : 54, ms = a3 ? atoi(a3) : 1500;
+        if (enabled) {
+            reply("NACK LEDSCAN %lld enabled (send DISABLE first)", (long long)t);
+            return;
+        }
+        const int keep = status_led::pin;
+        for (int g = g0; g <= g1 && g <= 54; ++g) {
+            bool used = g == 24 || g == 25 || g == imu::SCL_PIN || g == imu::sda_pin;  // 24/25: USB-Serial-JTAG
+            for (const auto& p : pins) used |= g == p.step || g == p.dir || g == p.ena;
+            if (used) continue;
+            Serial.printf("LEDSCAN gpio=%d\n", g);
+            Serial.flush();
+            status_led::begin(g);
+            status_led::write(40, 40, 40);
+            delay(ms);
+            status_led::write(0, 0, 0);
+            pinMode(g, INPUT);
+        }
+        status_led::begin(keep);
+        reply("ACK LEDSCAN %lld done", (long long)t);
+    } else if (!strcasecmp(tok, "LED")) {  // LED [gpio|-1]: GPIO of the RGB status LED
+        const char* v = strtok(nullptr, " \t\r\n");
+        if (!v) {
+            reply("LED %lld gpio=%d", (long long)t, (int)status_led::pin);
+            return;
+        }
+        char* end = nullptr;
+        const long g = strtol(v, &end, 10);
+        Preferences p;
+        if (enabled) {
+            reply("NACK LED %lld enabled (send DISABLE first)", (long long)t);
+        } else if (end == v || *end != '\0' || g < -1 || g > 54) {
+            reply("NACK LED %lld gpio -1..54", (long long)t);
+        } else if (!p.begin("holodex", false)) {
+            reply("ERR LED nvs open failed");
+        } else {
+            p.putChar("led", (int8_t)g);
+            p.end();
+            reply("ACK LED %lld gpio=%ld (REBOOT to apply)", (long long)t, g);
+        }
     } else if (!strcasecmp(tok, "CFG")) {
         reply("CFG %lld fw=%s r=%.4f lx=%.4f ly=%.4f spr=%.0f max_vx=%.3f max_vy=%.3f max_w=%.3f "
-              "max_hz=%lu max_acc=%lu inv=%d,%d,%d ms=%d,%d,%d,%d nvs=%d",
+              "max_hz=%lu max_acc=%lu inv=%d,%d,%d ms=%d,%d,%d,%d flip=%u nvs=%d",
               (long long)t, FW_NAME, cfg.r_m, cfg.lx_m, cfg.ly_m, cfg.spr, cfg.max_vx, cfg.max_vy,
               cfg.max_w, (unsigned long)cfg.max_hz, (unsigned long)cfg.max_acc, cfg.inv_vx,
-              cfg.inv_vy, cfg.inv_w, cfg.ms[0], cfg.ms[1], cfg.ms[2], cfg.ms[3], cfg.from_nvs);
+              cfg.inv_vy, cfg.inv_w, cfg.ms[0], cfg.ms[1], cfg.ms[2], cfg.ms[3], (unsigned)cfg.flip, cfg.from_nvs);
     } else {
         reply("ERR unknown %s", tok);
     }
@@ -375,10 +459,17 @@ static void handlePacket(char* msg) {
 
 // ---------------------------------------------------------------------------
 void setup() {
-    // Drivers disabled before anything else (ENA active-LOW -> HIGH = disabled).
+    // Drivers disabled before anything else (ENA active-LOW -> HIGH = disabled). The flip mask lives in NVS, so it is
+    // read first (a few ms); until then both ends of a possibly reversed connector are held HIGH.
     for (const auto& p : PINS) {
         pinMode(p.ena, OUTPUT);
         digitalWrite(p.ena, HIGH);
+        pinMode(p.step, OUTPUT);
+        digitalWrite(p.step, HIGH);
+    }
+    cfg.load();
+    for (int i = 0; i < 4; ++i) {
+        if (cfg.flip >> i & 1) std::swap(pins[i].step, pins[i].ena);
     }
 
     Serial.setTxTimeoutMs(0);  // never block the loop (and the watchdog) when nobody reads the port
@@ -387,7 +478,6 @@ void setup() {
     delay(200);
     Serial.printf("\n=== %s ===\n", FW_NAME);
 
-    cfg.load();
     Serial.printf("[CFG] nvs=%d r=%.4f lx=%.4f ly=%.4f spr=%.0f max_hz=%lu max_acc=%lu "
                   "max_v=(%.2f,%.2f,%.2f) inv=%d,%d,%d ms=%d,%d,%d,%d wd=%dms\n",
                   cfg.from_nvs, cfg.r_m, cfg.lx_m, cfg.ly_m, cfg.spr, (unsigned long)cfg.max_hz,
@@ -397,21 +487,27 @@ void setup() {
 
     engine.init();
     for (int i = 0; i < 4; ++i) {
-        FastAccelStepper* m = engine.stepperConnectToPin(PINS[i].step);
+        FastAccelStepper* m = engine.stepperConnectToPin(pins[i].step);
         if (!m) {
-            Serial.printf("[MOT] M%d FAILED step pin %d\n", i, PINS[i].step);
+            Serial.printf("[MOT] M%d FAILED step pin %d\n", i, pins[i].step);
             continue;
         }
-        m->setDirectionPin(PINS[i].dir, true, 300);  // 300 us DIR setup (legacy)
-        m->setEnablePin(PINS[i].ena, true);          // active LOW
+        m->setDirectionPin(pins[i].dir, true, 300);  // 300 us DIR setup (legacy)
+        m->setEnablePin(pins[i].ena, true);          // active LOW
         m->setAutoEnable(false);
         m->disableOutputs();
         m->setAcceleration(cfg.max_acc);
         motors[i] = m;
-        Serial.printf("[MOT] M%d ok step=%d dir=%d ena=%d\n", i, PINS[i].step, PINS[i].dir,
-                      PINS[i].ena);
+        Serial.printf("[MOT] M%d ok step=%d dir=%d ena=%d\n", i, pins[i].step, pins[i].dir,
+                      pins[i].ena);
     }
     enabled = false;
+    bool led_clash = false;
+    for (const auto& p : pins) led_clash |= cfg.led == p.step || cfg.led == p.dir || cfg.led == p.ena;
+    led_clash |= cfg.led == imu::SCL_PIN || cfg.led == imu::sda_pin;
+    status_led::begin(led_clash ? -1 : cfg.led);
+    status_led::show(status_led::RED);
+    Serial.printf("[LED] gpio=%d%s\n", (int)cfg.led, led_clash ? " clashes with a motor/I2C pin: off" : "");
     imu::begin();
     Serial.println("[MOT] motors DISABLED at boot (send ENABLE)");
 
@@ -465,8 +561,12 @@ void loop() {
         Serial.printf("[NET] usb %s\n", up ? "connected" : "lost");
     }
 
-    static uint32_t last_info = 0;
     const uint32_t ms = millis();
+    // LED: red = no host talking (USB down or no command for LINK_IDLE_MS), blue = motors off, green = motors on
+    const bool talking = up && any_cmd && ms - last_cmd_ms < LINK_IDLE_MS;
+    status_led::show(!talking ? status_led::RED : enabled ? status_led::GREEN : status_led::BLUE);
+
+    static uint32_t last_info = 0;
     if (ms - last_info > 10000) {
         last_info = ms;
         Serial.printf("[INFO] en=%d wd_trips=%lu link_stops=%lu\n", enabled, (unsigned long)wd_trips,

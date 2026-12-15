@@ -45,6 +45,7 @@ class Link:
     def __init__(self, host, port, csv_path):
         self.addr = (host, port)
         self.ser = None
+        self.wlock = threading.Lock()  # main thread and keepalive write to the same port
         if host.startswith("/dev/"):
             import serial  # pyserial; opening the P4's USB-Serial-JTAG port does not reset it
             self.ser = serial.Serial(host, 115200, timeout=0.2)
@@ -65,6 +66,8 @@ class Link:
         self.alive = True
         self.rx = threading.Thread(target=self._rx_loop, daemon=True)
         self.rx.start()
+        if self.ser is not None:  # holodex_p4's LED turns red after 2 s without a command
+            threading.Thread(target=self._keepalive, daemon=True).start()
         print(f"[log] {csv_path}")
 
     def _log(self, *row):
@@ -94,6 +97,15 @@ class Link:
         except OSError:
             return None
 
+    def _keepalive(self):
+        while self.alive:
+            time.sleep(1.0)
+            try:
+                with self.wlock:
+                    self.ser.write(b"PING ka\n")  # no sequence number: its PONG is dropped below, not logged
+            except Exception:
+                break
+
     def _rx_loop(self):
         while self.alive:
             text = self._recv()
@@ -107,6 +119,8 @@ class Link:
                 self._log(f"{t:.6f}", "log", "", "", "", text)
                 continue
             tokens = text.split()
+            if tokens[:2] == ["PONG", "ka"]:
+                continue
             if tokens and tokens[0] == "IMUD":       # 50 packets/s: to the callback, not to this log
                 if self.on_imu:
                     self.on_imu(t, parse_imu(tokens[1:]))
@@ -134,7 +148,8 @@ class Link:
         t = time.time()
         self.sent[s] = t
         if self.ser is not None:
-            self.ser.write(f"@{s} {cmd}\n".encode())
+            with self.wlock:
+                self.ser.write(f"@{s} {cmd}\n".encode())
         else:
             self.sock.sendto(f"@{s} {cmd}".encode(), self.addr)
         self._log(f"{t:.6f}", "tx", s, "", "", cmd)

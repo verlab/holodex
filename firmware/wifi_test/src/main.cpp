@@ -176,7 +176,10 @@ static void stopAll(bool immediate, const char* reason) {
         FastAccelStepper* m = motors[i];
         if (m) {
             if (immediate) {
-                m->forceStop();
+                // Only while running: forceStop() suspends the command queue and only a running ramp resumes it.
+                // On a stopped motor (e.g. DISABLE after a watchdog stop) every later move was silently dropped:
+                // the "only the first run after a reboot moves" bug of wifi_test 1.3.3 (found on the P4, 2026-12-15).
+                if (m->isRunning()) m->forceStop();
             } else {
                 m->setAcceleration(cfg.max_acc);
                 m->stopMove();

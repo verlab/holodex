@@ -2368,3 +2368,20 @@ Strafe de 1.2 m a 0.35 m/s sem rampa do cliente (`--step`), firmware acelerando 
   * Compila com pioarduino 54.03.21 (Arduino 3.2.1 / IDF 5.4). Versões com IDF 5.5 assumem chip rev ≥ 3.
   * O FastAccelStepper só tem suporte experimental à P4 (RMT, até 200 kHz). Testar na bancada antes de ligar os motores.
 * `client.py` e `run_trials.py` aceitam `--host/--robot /dev/ttyACM0` (pyserial) e passam a rodar na Orange Pi.
+
+### 2026-12-15 19:30: holodex_p4 2.1.0 na P4; achada a causa do bug "só a primeira corrida anda"
+* **Bancada com os drivers desconectados** (2.0.0): a 1ª corrida gera 1019 Hz nos 4 motores, com o sinal certo, e para no watchdog. Na 2ª e na 3ª, o `ENABLE` e o `W` são aceitos, mas nenhum passo sai.
+  * O bug aparece **sem** o comando `ACC`, então não era ele.
+* **Causa:** `FastAccelStepper::forceStop()` suspende a fila de comandos, e só a rampa em andamento a libera.
+  * Chamado com o motor já parado (o `DISABLE` depois de uma parada do watchdog), ele deixava a fila suspensa para sempre.
+  * É o mesmo bug do `wifi_test` 1.3.3.
+* **Correção:** `forceStop()` só com `isRunning()`, nos dois firmwares. O `wifi_test` foi corrigido no código, mas ainda não foi regravado (o ESP32 antigo saiu do robô).
+  * Com a 2.1.0: 3 corridas seguidas andam (948 passos por segundo de comando), e STOP no meio do movimento seguido de outra corrida também.
+* **Novidades na 2.1.0:**
+  * `FLIP <máscara>`: conector de motor invertido, troca STEP↔ENA. Bit i = Mi (M0=FL, M1=RL, M2=FR, M3=RR); RL+RR = 10. Fica na NVS, vale após REBOOT.
+  * LED RGB de estado, WS2812 gerado por software, porque os 4 canais RMT estão com os motores:
+    * vermelho = ninguém falando com a P4 há 2 s;
+    * azul = motores desligados;
+    * verde = motores ligados.
+    * O GPIO vem da NVS (`LED <gpio>`). Ainda é desconhecido; `LEDSCAN` acende um GPIO livre por vez para achá-lo.
+  * O `client.py` manda `PING ka` a cada 1 s na serial, sem registrar no log.
