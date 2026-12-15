@@ -175,7 +175,8 @@ class Link:
         self.rx.join(timeout=1)
         if self.ser is not None:
             self.ser.close()
-        self.sock.close()
+        else:
+            self.sock.close()
         self.f.close()
 
 

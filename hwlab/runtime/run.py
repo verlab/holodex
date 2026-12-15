@@ -61,6 +61,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--controller", choices=("kf", "student"), required=True)
     ap.add_argument("--ckpt", default="", help="student checkpoint (finetune_student.py last.pt)")
+    ap.add_argument("--torch-net", action="store_true", help="run the student network in torch (default: onnxruntime)")
+    ap.add_argument("--cpu", type=int, default=7, help="pin the loop to this core (6, 7 = A76 on the Orange Pi 4 Pro); -1 = no")
     ap.add_argument("--kf", default=os.path.expanduser("~/holodex_models/runs/classical/kf.pt"))
     ap.add_argument("--port", default="/dev/holodex-p4")
     ap.add_argument("--plan", required=True)
@@ -92,12 +94,22 @@ def main():
     total = sum(d for d, _ in plan)
 
     torch.set_num_threads(1)
-    if a.controller == "student":
-        if not a.ckpt:
-            ap.error("--ckpt is required with --controller student")
-        ctl = core.StudentController(os.path.expanduser(a.ckpt), a.kf)
-    else:
-        ctl = core.KFController(a.kf)
+    if a.cpu >= 0:
+        os.sched_setaffinity(0, {a.cpu})
+
+    def make_ctl():
+        if a.controller == "student":
+            return core.StudentController(os.path.expanduser(a.ckpt), a.kf, onnx=not a.torch_net)
+        return core.KFController(a.kf)
+
+    if a.controller == "student" and not a.ckpt:
+        ap.error("--ckpt is required with --controller student")
+    warm = core.Engine(make_ctl())                 # first calls are slow (allocations): not inside the real run
+    warm.reset((0.0, 0.0, 0.0))
+    rest = dict(gyro=[0.0] * 3, accel=[0.0, 0.0, 9.81], gravity=[0.0, 0.0, -9.81], wheel_vel=[0.0] * 4, yaw_est=0.0)
+    for _ in range(20):
+        warm.step(rest, (0.0, 0.0, 0.0))
+    ctl = make_ctl()
     eng = core.Engine(ctl)
 
     run = os.path.join(a.out, time.strftime("%Y%m%d_%H%M%S") + f"_{a.controller}" + (f"_{a.tag}" if a.tag else "")
@@ -157,12 +169,15 @@ def main():
             enabled = True
 
         eng.reset(plan[0][1])
-        t_start = time.monotonic()
+        t_k = time.monotonic()
         host0 = time.time()
-        k = 0
+        k, overruns = 0, 0
         lost_since = None
         while True:
-            t_k = t_start + k * core.CTRL_DT
+            if k:
+                t_k += core.CTRL_DT
+                if time.monotonic() - t_k > core.CTRL_DT:  # a whole period late: start again from now, no burst
+                    t_k, overruns = time.monotonic(), overruns + 1
             while time.monotonic() < t_k:
                 time.sleep(min(0.002, max(0.0, t_k - time.monotonic())))
             now = time.time()
@@ -213,7 +228,8 @@ def main():
                        raw_action=out["raw_action"][0].tolist(),
                        kf_action=None if out["kf_action"] is None else out["kf_action"][0].tolist(),
                        wheel_target=out["wheel_target"][0].tolist(), w_fw=w_fw, ctl_ms=round(1e3 * t_ctl, 3),
-                       late_ms=round(1e3 * (time.monotonic() - t_k), 3), status=st and st.get("act_hz"),
+                       late_ms=round(1e3 * (time.monotonic() - t_k), 3), overruns=overruns,
+                       status=st and st.get("act_hz"),
                        truth=truth)
             log.write(json.dumps(row) + "\n")
             if k % 50 == 0:

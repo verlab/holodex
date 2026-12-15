@@ -12,6 +12,7 @@ One control step k (CTRL_DT = 20 ms), in the simulator's order (holodex_env.step
 Wheel order everywhere here: FL, FR, RL, RR, + = rolls forward (sim). Mapping to the firmware's motors: run.py.
 """
 import math
+import os
 from types import SimpleNamespace as NS
 
 import torch
@@ -117,9 +118,11 @@ class KFController:
 
 
 class StudentController:
-    """A distilled residual student (finetune_student.py), as check_dt.load_policy runs it in the evaluation."""
+    """A distilled residual student (finetune_student.py), as check_dt.load_policy runs it in the evaluation.
+    onnx=True: the network (not the features) runs in onnxruntime, exported from the checkpoint at load and cached
+    next to it (<ckpt>.<md5>.onnx); refused if it differs from torch by more than 1e-4 on random windows."""
 
-    def __init__(self, ck_path, kf_path):
+    def __init__(self, ck_path, kf_path, onnx=False):
         ck = torch.load(ck_path, map_location="cpu", weights_only=False)
         assert ck.get("odom") and not ck.get("motion"), "odometry students only"
         self.ck, self.action_scale = ck, ck.get("action_scale", 5.0)
@@ -129,10 +132,42 @@ class StudentController:
         self.odom = RealOdom(ck["odom"], kf_path)
         self.window = Hist(ck["hist"] - ck.get("long", 0), ck.get("long", 0), ck.get("stride", 10))
         self.nodone = torch.zeros(1, dtype=torch.bool)
+        self.sess = self._onnx(ck_path) if onnx else None
+
+    def _onnx(self, ck_path):
+        import hashlib
+
+        import onnxruntime as ort
+        with open(ck_path, "rb") as fh:
+            h = hashlib.md5(fh.read()).hexdigest()[:12]
+        path = f"{ck_path}.{h}.onnx"
+        H = self.ck["hist"]
+        win = torch.randn(1, H, self.ck["n_obs"])
+        if not os.path.exists(path):
+            torch.onnx.export(self.st, (win,), path + ".tmp", input_names=["win"], output_names=["action"],
+                              opset_version=17, dynamo=False, do_constant_folding=True)
+            os.replace(path + ".tmp", path)
+        so = ort.SessionOptions()
+        so.intra_op_num_threads, so.inter_op_num_threads = 1, 1
+        so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        sess = ort.InferenceSession(path, so, providers=["CPUExecutionProvider"])
+        g = torch.Generator().manual_seed(0)
+        with torch.inference_mode():
+            for _ in range(5):
+                w = torch.randn(1, H, self.ck["n_obs"], generator=g)
+                d = (torch.from_numpy(sess.run(None, {"win": w.numpy()})[0]) - self.st(w)).abs().max().item()
+                assert d < 1e-4, f"ONNX export differs from torch by {d:.2e}: delete {path} and retry, or run without --onnx"
+        self.onnx_path = path
+        return sess
 
     def __call__(self, obs, held, delay):
         f = self.odom(obs, held, delay, self.nodone)
-        a = self.st(self.window(f))
+        w = self.window(f)
+        if self.sess is not None:
+            a = torch.from_numpy(self.sess.run(None, {"win": w.float().numpy()})[0])
+        else:
+            a = self.st(w)
         return dict(action=a, kf_action=f[:, -4:] if self.odom.kf else None, feats=f)
 
 
