@@ -2248,3 +2248,18 @@ Treino: it 1201 → 1800, de 02:20 a 03:56. Recompensa por episódio estável em
 - **A IMU está montada inclinada:** a gravidade aparece como (−2.11, −9.06, +3.04) m/s² (módulo 9.79). O eixo vertical do robô está perto do −y do sensor, e não do z, com ~22° de inclinação. O giroscópio z do sensor **não** mede a guinada do robô. É preciso fixar o sensor rigidamente e medir a rotação sensor→robô: a gravidade parado dá a vertical, e um giro no lugar dá o eixo de guinada.
 - **Mau contato intermitente no SDA (GPIO 16):** depois de prender a IMU, o barramento inteiro sumiu (`sda16:open`, nem o mux 0x70 respondia; o SCL continuava ok). Ou seja, o defeito era entre o ESP32 e o mux, e não entre o mux e a IMU. A continuidade com o robô desligado estava ok e havia 3,3 V no SDA do mux. Voltou sozinho depois de medir no pino, o que aponta para contato mecânico perto do IO16. **Pode voltar a falhar no meio de um ensaio:** conferir `lines=sda16:ok` antes de cada bloco.
 - **IMU presa de novo, agora alinhada:** gravidade (+0.16, −0.25, +9.68) m/s², inclinação de ~1.7°, com o z do sensor na vertical. O ruído do giroscópio parado caiu para 0.0007–0.0011 rad/s (antes 0.0013–0.0026), coerente com a fixação rígida. O giro no lugar ainda é necessário para confirmar o sinal e o eixo da guinada.
+
+### 2026-12-15 14:15: firmware 1.3.2 e giro no lugar com IMU no OptiTrack
+- **Fluxo da IMU atrasava as respostas (1.3.1):** com 200/200/100 Hz em pacotes de 10 amostras (~55 pacotes/s), o ESP32 a 8.5 dBm só escoava ~31 pacotes/s. Os comandos chegavam na hora, mas as respostas iam para o fim da fila: o RTT mediano subia de 50 para 858 ms, com 6 de 15 respostas, e o `ENABLE` do `run_trials.py` dava timeout (o robô não andou).
+- **1.3.2** (commit ada152c, gravado por OTA): giroscópio a 100 Hz, aceleração a 64 Hz (o sensor arredonda os 50 pedidos), quaternion a 50 Hz, 24 amostras por pacote (~9 pacotes/s). RTT mediano de 42 ms com o fluxo ligado (43 desligado), 20 de 20 respostas.
+- **Corpo rígido novo no Motive** (os marcadores estavam tortos e mal presos). Parado: yaw com variação de 0.28° em 8 s e erro de 0.2 mm (antes de prender: 2.6°). O desvio de −117.6° de ontem entre o corpo rígido e o robô não vale mais e precisa ser medido de novo.
+- **Giro no lugar** (`--pair w,0.5,6.283 --imu`, uma volta para cada lado com rampa). Graus:
+
+| sentido | comandado | OptiTrack | giroscópio z integrado | yaw do quaternion | giroscópio x, y |
+|---|---:|---:|---:|---:|---:|
+| anti-horário | +360.0 | **+359.9** | +355.0 | +356.7 | +0.9, +2.1 |
+| horário | −360.0 | **−359.9** | −353.9 | −356.4 | +1.8, −1.5 |
+
+- **O giro do robô é praticamente perfeito:** 359.9° para 360° comandados, nos dois sentidos, voltando a menos de 1 cm do ponto de partida. Os passos foram iguais nas 4 rodas (44 719–44 727).
+- **A IMU está bem alinhada:** a guinada aparece no z do sensor, com o sinal certo (positivo no anti-horário), e o vazamento para x e y fica em ~2° por volta, coerente com a inclinação de 1.7°.
+- **Escala da IMU:** o giroscópio mede 1.4–1.7% a menos que o OptiTrack, e o quaternion 0.9–1.0% a menos, igual nos dois sentidos, então é um erro de escala e não de viés. Num strafe de 1.2 m com 1.5° de deriva, isso dá 0.02°: desprezível para medir a deriva. Para um `kf` usando o giroscópio real, convém corrigir a escala (×1.015).
