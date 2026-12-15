@@ -2173,3 +2173,13 @@ Inclui a ida e volta anterior (`pair_20261214_181015`) e mais 5 (`_181446`, `_18
 - Leitura atual: o resultado não é só negativo. Na simulação o `kf` ganha com sensores bons e o `s15` ganha quando a odometria se degrada ou há perturbação (7 de 10 níveis). A pergunta central passa a ser "quando o aprendizado ajuda".
 - Câmeras: são **duas Orbbec**. A já montada e presa no robô é um modelo ainda não identificado, com alcance de 3 a 4 m: fica na frente, na altura do eixo das rodas, com inclinação zero em relação ao chão. A **Astra Pro** (USB `2bc5:0403` + `2bc5:0501`, alcance de ~6 m) é melhor, mas não está montada. O driver ROS 2 dela, testado na Orange Pi, está em `ORBBEC-ASTRA-PRO/`, e a odometria por nuvem de pontos, em `pointcloud_odometry/`. Plano de 2026-12-16: colocar a câmera montada para funcionar no robô.
 - Equipe para os testes até 11/01: duas pessoas vão ao lab enquanto o operador estiver fora (treinamento dos dois juntos em 2026-12-17).
+
+### 2026-12-15 madrugada: fila na bb8 (perturbações e cenário limpo)
+- **`eval_disturb`** (`run_disturb.sh`, log `adapt/disturb.log`, saída `runs/eval_disturb.txt`): IK, `kf` e `s15` (3 sementes) nos níveis nominal, limpo, manchas, empurrões, manchas+empurrões e limpo+manchas. 2048 robôs, base 37. Começa com um teste curto de 256 robôs que interrompe a fila se o código novo quebrar.
+- **`teacher10`** (`run_teacher10.sh`, log `adapt/t10.log`, começa depois do `eval_disturb`): professor 9 (it 1200) ajustado por mais 600 iterações (até a it 1800) com a mesma receita, mais:
+  - manchas de atrito (0,15 por segundo por robô);
+  - empurrões (0,1 por segundo);
+  - 20% de episódios limpos: atrito no topo da faixa em todas as rodas, sem atrito de rolagem, bateria centrada e sem carga.
+  
+  O vetor privilegiado passa a trazer o atrito efetivo durante a mancha. Depois do treino, o `teacher10` é avaliado contra o `kf` nos mesmos seis níveis (`runs/eval_t10.txt`).
+- Nenhum dos dois rodou antes. O caminho dos episódios limpos (`clean_prob`) só é exercitado pelo `teacher10`.
