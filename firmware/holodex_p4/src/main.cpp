@@ -30,7 +30,7 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.1.0";
+static const char* FW_NAME = "holodex-p4 2.1.1";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -81,7 +81,7 @@ struct Config {
     bool inv_vx = false, inv_vy = false, inv_w = false;
     int8_t ms[4] = {1, 1, 1, 1};
     uint8_t flip = 0;
-    int8_t led = -1;  // GPIO of the RGB status LED, -1 = none (NVS "led", command LED)
+    int8_t led = 51;  // GPIO of the board's RGB status LED (found with LEDID/LEDSET, 2026-12-15); NVS "led" / LED, -1 = none
     bool from_nvs = false;
 
     void load() {
@@ -426,6 +426,66 @@ static void handlePacket(char* msg) {
         }
         status_led::begin(keep);
         reply("ACK LEDSCAN %lld done", (long long)t);
+    } else if (!strcasecmp(tok, "LEDSET")) {  // LEDSET <gpio> r g b: one WS2812 frame on any free GPIO (LED hunt)
+        float v[4];
+        if (!parseFloats(4, v)) {
+            reply("ERR LEDSET usage: LEDSET gpio r g b");
+            return;
+        }
+        const int g = (int)v[0];
+        bool used = g < 0 || g > 54 || g == 24 || g == 25 || g == imu::SCL_PIN || g == imu::sda_pin;
+        for (const auto& p : pins) used |= g == p.step || g == p.dir || g == p.ena;
+        if (enabled || used) {
+            reply("NACK LEDSET %lld %s", (long long)t, enabled ? "enabled" : "pin in use");
+            return;
+        }
+        const int keep = status_led::pin;
+        status_led::pin = g;
+        pinMode(g, OUTPUT);
+        digitalWrite(g, LOW);
+        delayMicroseconds(100);  // WS2812 reset before the frame
+        status_led::write((uint8_t)v[1], (uint8_t)v[2], (uint8_t)v[3]);
+        status_led::pin = keep;
+        reply("ACK LEDSET %lld gpio=%d", (long long)t, g);
+    } else if (!strcasecmp(tok, "LEDID")) {  // every free GPIO at once: colour = place in its group, blinks = group
+        if (enabled) {
+            reply("NACK LEDID %lld enabled (send DISABLE first)", (long long)t);
+            return;
+        }
+        static const uint8_t COL[7][3] = {{60, 0, 0}, {0, 60, 0}, {0, 0, 60}, {60, 60, 0},
+                                          {0, 60, 60}, {60, 0, 60}, {40, 40, 40}};
+        static const char* NAME[7] = {"red", "green", "blue", "yellow", "cyan", "magenta", "white"};
+        int cand[56], nc = 0;
+        for (int g = 0; g <= 54; ++g) {
+            bool used = g == 24 || g == 25 || g == imu::SCL_PIN || g == imu::sda_pin;  // 24/25: USB-Serial-JTAG
+            for (const auto& p : pins) used |= g == p.step || g == p.dir || g == p.ena;
+            if (!used) cand[nc++] = g;
+        }
+        for (int i = 0; i < nc; ++i) Serial.printf("LEDID gpio=%d -> %s x%d\n", cand[i], NAME[i % 7], i / 7 + 1);
+        Serial.flush();
+        const int keep = status_led::pin;
+        for (int i = 0; i < nc; ++i) {
+            status_led::begin(cand[i]);
+            status_led::write(0, 0, 0);
+        }
+        for (int grp = 0; grp * 7 < nc; ++grp) {
+            for (int k = 0; k <= grp; ++k) {
+                for (int i = grp * 7; i < nc && i < grp * 7 + 7; ++i) {
+                    status_led::pin = cand[i];
+                    status_led::write(COL[i % 7][0], COL[i % 7][1], COL[i % 7][2]);
+                }
+                delay(500);
+                for (int i = grp * 7; i < nc && i < grp * 7 + 7; ++i) {
+                    status_led::pin = cand[i];
+                    status_led::write(0, 0, 0);
+                }
+                delay(500);
+            }
+            delay(2000);
+        }
+        for (int i = 0; i < nc; ++i) pinMode(cand[i], INPUT);
+        status_led::begin(keep);
+        reply("ACK LEDID %lld done", (long long)t);
     } else if (!strcasecmp(tok, "LED")) {  // LED [gpio|-1]: GPIO of the RGB status LED
         const char* v = strtok(nullptr, " \t\r\n");
         if (!v) {

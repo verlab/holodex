@@ -2385,3 +2385,7 @@ Strafe de 1.2 m a 0.35 m/s sem rampa do cliente (`--step`), firmware acelerando 
     * verde = motores ligados.
     * O GPIO vem da NVS (`LED <gpio>`). Ainda é desconhecido; `LEDSCAN` acende um GPIO livre por vez para achá-lo.
   * O `client.py` manda `PING ka` a cada 1 s na serial, sem registrar no log.
+* **LED RGB de estado no GPIO 51** (2.1.1, padrão no código).
+  * Achado com `LEDSET <gpio> r g b`: todos os GPIOs livres acesos ao mesmo tempo, 11 cores; o LED ficou azul (candidatos 2, 19, 40, 51).
+  * O `LEDID` anterior tinha piscado vermelho, e só o 51 é vermelho entre esses quatro. Confirmado acendendo só o 51 em verde.
+  * O `LEDSCAN` dos GPIOs 22, 37 e 44 não acendeu nada, coerente com isso.

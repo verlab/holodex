@@ -2,7 +2,7 @@
 //
 // The four RMT TX channels of the P4 are all taken by FastAccelStepper (one per motor), so the LED is bit-banged:
 // 24 bits ~ 30 us with interrupts off, and only when the colour changes. Step pulses come from the RMT hardware, so
-// they do not notice. GPIO from NVS key "led" (command "LED <gpio>" + REBOOT, -1 = no LED).
+// they do not notice. GPIO 51 on this board; NVS key "led" (command "LED <gpio>" + REBOOT, -1 = no LED) overrides.
 #pragma once
 
 #include <Arduino.h>
