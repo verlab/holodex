@@ -40,10 +40,18 @@ def parse_imu(tokens):
 
 
 class Link:
+    """UDP to the wifi_test firmware, or USB serial to holodex_p4 when host is a device path (/dev/ttyACM0)."""
+
     def __init__(self, host, port, csv_path):
         self.addr = (host, port)
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.settimeout(0.2)
+        self.ser = None
+        if host.startswith("/dev/"):
+            import serial  # pyserial; opening the P4's USB-Serial-JTAG port does not reset it
+            self.ser = serial.Serial(host, 115200, timeout=0.2)
+            self.ser.reset_input_buffer()
+        else:
+            self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.sock.settimeout(0.2)
         self.seq = 0
         self.sent = {}       # seq -> host send time
         self.replies = {}    # seq -> (host time, text)
@@ -74,16 +82,30 @@ class Link:
             return tokens[idx]
         return ""
 
+    def _recv(self):
+        """One datagram or line as text, "" on timeout, None when the link is closed."""
+        try:
+            if self.ser is not None:
+                return self.ser.readline().decode(errors="replace")
+            data, _ = self.sock.recvfrom(2048)
+            return data.decode(errors="replace")
+        except socket.timeout:
+            return ""
+        except OSError:
+            return None
+
     def _rx_loop(self):
         while self.alive:
-            try:
-                data, _ = self.sock.recvfrom(2048)
-            except socket.timeout:
-                continue
-            except OSError:
+            text = self._recv()
+            if text is None:
                 break
+            text = text.strip()
+            if not text:
+                continue
             t = time.time()
-            text = data.decode(errors="replace").strip()
+            if text.startswith("["):                 # holodex_p4 log line
+                self._log(f"{t:.6f}", "log", "", "", "", text)
+                continue
             tokens = text.split()
             if tokens and tokens[0] == "IMUD":       # 50 packets/s: to the callback, not to this log
                 if self.on_imu:
@@ -111,7 +133,10 @@ class Link:
         s = self.seq
         t = time.time()
         self.sent[s] = t
-        self.sock.sendto(f"@{s} {cmd}".encode(), self.addr)
+        if self.ser is not None:
+            self.ser.write(f"@{s} {cmd}\n".encode())
+        else:
+            self.sock.sendto(f"@{s} {cmd}".encode(), self.addr)
         self._log(f"{t:.6f}", "tx", s, "", "", cmd)
         return s
 
@@ -133,6 +158,8 @@ class Link:
         time.sleep(0.2)  # let late acks get logged
         self.alive = False
         self.rx.join(timeout=1)
+        if self.ser is not None:
+            self.ser.close()
         self.sock.close()
         self.f.close()
 
@@ -335,7 +362,7 @@ def cmd_imu(link, a):
 def main():
     global FLIP_VY, R_WHEEL
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--host", default=DEFAULT_HOST)
+    p.add_argument("--host", default=DEFAULT_HOST, help="robot IP, or the P4's serial port (/dev/ttyACM0)")
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
     p.add_argument("--csv", default=None, help="CSV log path (default wifi_test_<time>.csv)")
     p.add_argument("--timeout", type=float, default=0.5, help="reply timeout [s]")

@@ -274,7 +274,7 @@ class Runner:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--robot", default="192.168.4.1", help="ESP32 IP / hostname (holodex-esp.local)")
+    ap.add_argument("--robot", default="192.168.4.1", help="ESP32 IP / hostname, or the P4 serial port (/dev/ttyACM0)")
     ap.add_argument("--port", type=int, default=4210)
     ap.add_argument("--mocap", help="Motive PC IP")
     ap.add_argument("--rb-id", type=int, default=1, help="Motive rigid body streaming ID")

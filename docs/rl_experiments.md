@@ -2336,3 +2336,35 @@ Strafe de 1.2 m a 0.35 m/s sem rampa do cliente (`--step`), firmware acelerando 
   * objetos sob as rodas (irregularidades).
 * **Argumento do artigo:** o aluno se adapta a contato ruim melhor que o PID+Kalman. No sim isso já aparece no escorregamento baixo com odometria ruim (`low_slip_bad`, J: `kf` 18.3, `s15` 10.8, `s17` 8.9). Nas manchas (`patch`) o `kf` ainda ganha (13.0 contra 14.4–16.1), e é o ponto a melhorar antes dos testes no robô.
 * **Robô em remontagem:** ESP32-P4 no lugar do ESP32, Orange Pi e câmera Orbbec Astra Mini. O firmware `wifi_test` terá de ser portado.
+
+### 2026-12-15 17:40: s18 na fila: penalidade no tamanho da correção
+* **Foco:** igualar o Kalman quando não há o que corrigir e corrigir quando há.
+* **Onde o aluno perde hoje (eval_s17, J):**
+  * nominal: `s15` 9.4 e `s17` 11.5, contra 7.8 do `kf`;
+  * manchas: `s17` 16.1, contra 13.0 do `kf`.
+* **Onde ganha:** limpo, escorregamento baixo e odometria ruim.
+* **Novo:** `finetune_student.py --res-l2 λ` soma `λ·mean(correção²)` à perda da política. A correção é a saída do aluno menos a ação do controlador Kalman. O aluno só sai do Kalman quando isso compensa no retorno.
+* **Log:** o `log.csv` ganhou a coluna `correction_abs`, o |correção| médio nas ações.
+* **Fila:** `s18a` (λ=0.1) e `s18b` (λ=1.0), com a receita do `s17` (manchas 0.15/s, empurrões 0.1/s, 20% de episódios limpos, crítico do `teacher10`). Antes deles roda um smoke de 8 iterações. Depois vem o `eval_s18` com `kf`, `s15`, `s17`, `s18a` e `s18b` (base 41).
+* Entra depois do `s17nd` (tmux `s18`, `s18.log`, termina com `S18DONE` ou `S18FAIL`).
+
+### 2026-12-15 17:40: remontagem do robô: Orange Pi e ESP32-P4
+* **Orange Pi 4 Pro** (`holodex.local`, acesso pelo notebook):
+  * Allwinner A733 (2× A76 a 2.0 GHz + 6× A55), 5.7 GB de RAM, cartão SD de 58 GB;
+  * Ubuntu 22.04, kernel 5.15, Wi-Fi do lab a −43 dBm;
+  * pendências: Wi-Fi com economia de energia ligada, governador `ondemand`, `sudo` com senha.
+* **ESP32-P4** (módulo WT0132P4-A1): chip rev v1.3, 16 MB de flash, 32 MB de PSRAM.
+  * Ligada à Orange Pi pela porta FUSB (USB-Serial-JTAG), que aparece como `/dev/ttyACM0`.
+  * Veio com uma demo de câmera e LCD (IDF 5.4.2). Backup da flash em `~/p4_backup/factory_16MB.bin` na Orange Pi (sha256 `0c3b94a3…`).
+* **Pinos da placa Holodex v4** (esquemático de 2026-12-15). Ordem dos conectores de motor definida agora como 1/2/3 = STEP/DIR/ENA:
+  * FL 26/27/28, RL 29/30/31, FR 13/14/15, RR 10/11/12;
+  * I2C do mux (PCA9548A): SDA 20, SCL 21; I2C de expansão: 22/23;
+  * UART_1 42/41, UART_2 6/9, DXL 19/18 (Tx/Rx);
+  * SPI 54/53/52/50 (SCK/MOSI/MISO/CS); ADC 16/17; GPIO_A/B 32/33;
+  * buzzer no 34, um pino de strapping: não será ligado.
+* **`firmware/holodex_p4`:** port do `wifi_test` 1.3.3. Mesmo protocolo de texto, agora uma linha por comando pela USB, sem Wi-Fi e sem OTA.
+  * Linhas que começam com `[` são log.
+  * O watchdog de 500 ms continua, e os motores param se a Orange Pi deixar de atender a USB.
+  * Compila com pioarduino 54.03.21 (Arduino 3.2.1 / IDF 5.4). Versões com IDF 5.5 assumem chip rev ≥ 3.
+  * O FastAccelStepper só tem suporte experimental à P4 (RMT, até 200 kHz). Testar na bancada antes de ligar os motores.
+* `client.py` e `run_trials.py` aceitam `--host/--robot /dev/ttyACM0` (pyserial) e passam a rodar na Orange Pi.

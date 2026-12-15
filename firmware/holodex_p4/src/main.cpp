@@ -1,0 +1,478 @@
+// HoloDex firmware for the ESP32-P4 on the Holodex v4 board (port of firmware/wifi_test 1.3.3).
+//
+// Four STEP/DIR/ENA stepper drivers driven by FastAccelStepper, commanded by the Orange Pi over the
+// P4's USB-Serial-JTAG port (FUSB, /dev/ttyACM0) with the same plain-text protocol as wifi_test, one
+// command per line. No Wi-Fi, no OTA: flash over the same USB port. Lines starting with '[' are logs.
+// No encoders are read yet: the wheel motion reported back is what was generated as step pulses.
+// Optional BNO086 behind the PCA9548A multiplexer (imu.hpp), streamed as IMUD lines.
+
+#include <Arduino.h>
+#include <FastAccelStepper.h>
+#include <Preferences.h>
+#include <esp_timer.h>
+
+#include <cmath>
+#include <cstdarg>
+#include <cstdlib>
+#include <cstring>
+
+#include "imu.hpp"
+
+#ifndef CMD_TIMEOUT_MS
+#define CMD_TIMEOUT_MS 500
+#endif
+#ifndef WHEEL_RADIUS_M
+#define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
+#endif
+static const char* FW_NAME = "holodex-p4 2.0.0";
+
+// ---------------------------------------------------------------------------
+// Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
+// (chosen when the connectors were made, 2026-12-15). Enable is active-LOW, as on the old robot.
+struct MotorPins {
+    int step, dir, ena;
+};
+static const MotorPins PINS[4] = {
+    {26, 27, 28},  // M0 = FL (Front Left: FL_1..3)
+    {29, 30, 31},  // M1 = RL (Back Left: BL_1..3)
+    {13, 14, 15},  // M2 = FR (Front Right: FR_1..3)
+    {10, 11, 12},  // M3 = RR (Back Right: BR_1..3)
+};
+
+// Per-motor sign pattern of each body-velocity component, copied from the legacy
+// HolonomicKinematics columns (the mapping legacy teleop used on this robot):
+//   vx -> ux = (-1,-1,+1,+1)/sqrt2
+//   vy -> lever = (x*uy - y*ux) = -(lx+ly)/sqrt2 on every wheel
+//   wz -> uy = (-1,+1,-1,+1)/sqrt2
+// Here they are scaled as mecanum rim speeds: v_i = KX*vx + KY*vy + KW*(lx+ly)*wz.
+// v1.1: tables replaced by the map measured on the robot (2026-12-04, one motor at a time, W +1):
+// M0=FL, M1=RL, M2=FR, M3=RR; electrical "+" turns the left wheels backward, the right ones forward.
+// Standard mecanum in the rolling-forward sense (x fwd, y left, wz CCW, L = lx + ly):
+//   FL = vx - vy - L wz, RL = vx + vy - L wz, FR = vx + vy + L wz, RR = vx - vy + L wz
+// times the electrical forward sign (-1,-1,+1,+1). The legacy NVS motor_sign / invert flags are ignored.
+// If +vy strafes right on the floor the rollers have the other handedness: negate KY.
+// P4 port: the electrical sign depends on how the new connectors are wired. Check one motor at a
+// time with W before driving the robot.
+static const float KX[4] = {-1.f, -1.f, +1.f, +1.f};
+static const float KY[4] = {+1.f, -1.f, +1.f, -1.f};
+static const float KW[4] = {+1.f, +1.f, +1.f, +1.f};
+
+// ---------------------------------------------------------------------------
+// Config: legacy defaults, overridden read-only from NVS namespace "holodex".
+struct Config {
+    float r_m = WHEEL_RADIUS_M;  // compile-time only, never read from NVS
+    float lx_m = 0.19f;
+    float ly_m = 0.195f;
+    float spr = 6400.f;  // 200 steps * 32 microsteps
+    float max_vx = 0.35f;
+    float max_vy = 0.35f;
+    float max_w = 1.5f;
+    uint32_t max_hz = 12000;
+    uint32_t max_acc = 6000;
+    bool inv_vx = false, inv_vy = false, inv_w = false;
+    int8_t ms[4] = {1, 1, 1, 1};
+    bool from_nvs = false;
+
+    void load() {
+        Preferences p;
+        if (p.begin("holodex", true)) {
+            from_nvs = true;
+            if (p.isKey("lx_m")) lx_m = p.getFloat("lx_m", lx_m);
+            if (p.isKey("ly_m")) ly_m = p.getFloat("ly_m", ly_m);
+            if (p.isKey("spr")) spr = p.getFloat("spr", spr);
+            if (p.isKey("max_vx")) max_vx = p.getFloat("max_vx", max_vx);
+            if (p.isKey("max_vy")) max_vy = p.getFloat("max_vy", max_vy);
+            if (p.isKey("max_w")) max_w = p.getFloat("max_w", max_w);
+            if (p.isKey("max_hz")) max_hz = p.getUInt("max_hz", max_hz);
+            if (p.isKey("max_acc")) max_acc = p.getUInt("max_acc", max_acc);
+            // legacy inv_* / ms* keys are NOT read: the sign tables above encode the measured wiring
+            p.end();
+        }
+        // Sanity: fall back to legacy defaults on nonsense values.
+        if (!(r_m > 0.005f && r_m < 0.5f)) r_m = WHEEL_RADIUS_M;
+        if (!(lx_m > 0.01f && lx_m < 1.f)) lx_m = 0.19f;
+        if (!(ly_m > 0.01f && ly_m < 1.f)) ly_m = 0.195f;
+        if (!(spr >= 200.f && spr <= 102400.f)) spr = 6400.f;
+        if (max_hz < 100 || max_hz > 40000) max_hz = 12000;
+        if (max_acc < 100 || max_acc > 30000) max_acc = 6000;
+        if (!(max_vx > 0.f && max_vx < 2.f)) max_vx = 0.35f;
+        if (!(max_vy > 0.f && max_vy < 2.f)) max_vy = 0.35f;
+        if (!(max_w > 0.f && max_w < 10.f)) max_w = 1.5f;
+    }
+
+    float hzPerRadS() const { return spr / (2.f * (float)M_PI); }
+};
+
+static Config cfg;
+
+// ---------------------------------------------------------------------------
+// Motion state
+static FastAccelStepperEngine engine;
+static FastAccelStepper* motors[4] = {};
+static bool enabled = false;
+static float target_hz[4] = {};       // last commanded step rate per motor (signed)
+static bool wd_armed = false;         // a non-zero motion command is active
+static int64_t last_motion_us = -1;   // time of the last V/W command
+static uint32_t wd_trips = 0;
+static uint32_t link_stops = 0;
+static char stop_reason[16] = "boot";
+static bool link_was_up = false;
+
+static inline int64_t nowUs() { return esp_timer_get_time(); }
+
+static float clampf(float v, float lim) { return v > lim ? lim : (v < -lim ? -lim : v); }
+
+static bool anyRunning() {
+    for (int i = 0; i < 4; ++i) {
+        if (motors[i] && motors[i]->isRunning()) return true;
+    }
+    return false;
+}
+
+/** Stop all motors. immediate=true: forceStop (no ramp); else ramp down at max_acc. */
+static void stopAll(bool immediate, const char* reason) {
+    for (int i = 0; i < 4; ++i) {
+        FastAccelStepper* m = motors[i];
+        if (m) {
+            if (immediate) {
+                m->forceStop();
+            } else {
+                m->setAcceleration(cfg.max_acc);
+                m->stopMove();
+            }
+        }
+        target_hz[i] = 0.f;
+    }
+    wd_armed = false;
+    strncpy(stop_reason, reason, sizeof(stop_reason) - 1);
+}
+
+/** Scale all four rates uniformly so none exceeds max_hz. Returns true if scaled. */
+static bool limitHz(float hz[4]) {
+    float peak = 0.f;
+    for (int i = 0; i < 4; ++i) peak = fmaxf(peak, fabsf(hz[i]));
+    const float lim = (float)cfg.max_hz;
+    if (peak <= lim) return false;
+    const float s = lim / peak;
+    for (int i = 0; i < 4; ++i) hz[i] *= s;
+    return true;
+}
+
+/**
+ * Apply signed step rates. Accelerations are proportional to each wheel's speed
+ * change so all wheels reach their targets together (legacy behaviour).
+ */
+static void applyHz(const float hz[4]) {
+    float delta[4];
+    float max_delta = 0.f;
+    for (int i = 0; i < 4; ++i) {
+        delta[i] = fabsf(hz[i] - target_hz[i]);
+        max_delta = fmaxf(max_delta, delta[i]);
+    }
+    // v1.1 fix: a re-sent identical target (watchdog keep-alive) used to set delta = 0 -> acceleration
+    // floored at 100 step/s^2, so wheels crawled toward speed and coasted after stop. Same target: keep
+    // the ramp that is running and only re-arm the watchdog.
+    if (max_delta < 1.f) {
+        bool nz = false;
+        for (int i = 0; i < 4; ++i) nz |= fabsf(target_hz[i]) >= 1.f;
+        wd_armed = nz;
+        return;
+    }
+    bool nonzero = false;
+    for (int i = 0; i < 4; ++i) {
+        FastAccelStepper* m = motors[i];
+        float h = hz[i];
+        if (fabsf(h) < 1.f) h = 0.f;
+        target_hz[i] = h;
+        if (!m) continue;
+        uint32_t acc = (uint32_t)((float)cfg.max_acc * delta[i] / max_delta);
+        if (acc < cfg.max_acc / 20) acc = cfg.max_acc / 20;  // tiny-delta wheels still settle quickly
+        if (acc < 100) acc = 100;
+        m->setAcceleration(acc);
+        if (h == 0.f) {
+            m->stopMove();
+            continue;
+        }
+        nonzero = true;
+        m->setSpeedInHz((uint32_t)lroundf(fabsf(h)));
+        if (h > 0.f) {
+            m->runForward();
+        } else {
+            m->runBackward();
+        }
+    }
+    wd_armed = nonzero;
+}
+
+static void setEnabled(bool on) {
+    if (!on) {
+        stopAll(true, "disable");
+    }
+    for (int i = 0; i < 4; ++i) {
+        if (!motors[i]) continue;
+        if (on) {
+            motors[i]->enableOutputs();
+        } else {
+            motors[i]->disableOutputs();
+        }
+    }
+    enabled = on;
+    Serial.printf("[MOT] %s\n", on ? "ENABLED" : "DISABLED");
+}
+
+/** Body twist (SI) -> signed step Hz per motor. Returns true if clamped. */
+static bool twistToHz(float vx, float vy, float wz, float hz[4]) {
+    bool clamped = fabsf(vx) > cfg.max_vx || fabsf(vy) > cfg.max_vy || fabsf(wz) > cfg.max_w;
+    vx = clampf(vx, cfg.max_vx);
+    vy = clampf(vy, cfg.max_vy);
+    wz = clampf(wz, cfg.max_w);
+    if (cfg.inv_vx) vx = -vx;
+    if (cfg.inv_vy) vy = -vy;
+    if (cfg.inv_w) wz = -wz;
+    const float k = cfg.hzPerRadS() / cfg.r_m;  // (m/s rim speed) -> step Hz
+    const float lw = cfg.lx_m + cfg.ly_m;
+    for (int i = 0; i < 4; ++i) {
+        hz[i] = cfg.ms[i] * k * (KX[i] * vx + KY[i] * vy + KW[i] * lw * wz);
+    }
+    return limitHz(hz) || clamped;
+}
+
+// ---------------------------------------------------------------------------
+// Text protocol over USB serial
+static char seq_prefix[24] = "";
+
+static void reply(const char* fmt, ...) {
+    char buf[384];
+    int n = snprintf(buf, sizeof(buf), "%s", seq_prefix);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf + n, sizeof(buf) - n, fmt, ap);
+    va_end(ap);
+    Serial.println(buf);
+}
+
+static bool parseFloats(int n, float* out) {
+    for (int i = 0; i < n; ++i) {
+        char* tok = strtok(nullptr, " \t\r\n");
+        if (!tok) return false;
+        char* end = nullptr;
+        out[i] = strtof(tok, &end);
+        if (end == tok || *end != '\0' || !std::isfinite(out[i])) return false;
+    }
+    return true;
+}
+
+static void handleMotion(const char* name, const float hz_in[4], bool clamped, int64_t t) {
+    if (!enabled) {
+        reply("NACK %s %lld disabled", name, (long long)t);
+        return;
+    }
+    float hz[4] = {hz_in[0], hz_in[1], hz_in[2], hz_in[3]};
+    last_motion_us = t;
+    applyHz(hz);
+    reply("ACK %s %lld %.0f %.0f %.0f %.0f%s", name, (long long)t, target_hz[0], target_hz[1],
+          target_hz[2], target_hz[3], clamped ? " clamped" : "");
+}
+
+static void handlePacket(char* msg) {
+    const int64_t t = nowUs();
+    seq_prefix[0] = '\0';
+    char* tok = strtok(msg, " \t\r\n");
+    if (tok && tok[0] == '@') {
+        snprintf(seq_prefix, sizeof(seq_prefix), "%s ", tok);
+        tok = strtok(nullptr, " \t\r\n");
+    }
+    if (!tok) return;
+
+    if (!strcasecmp(tok, "PING")) {
+        char* id = strtok(nullptr, " \t\r\n");
+        reply("PONG %s %lld", id ? id : "0", (long long)t);
+    } else if (!strcasecmp(tok, "V")) {
+        float v[3];
+        if (!parseFloats(3, v)) {
+            reply("ERR V usage: V vx vy wz");
+            return;
+        }
+        float hz[4];
+        const bool c = twistToHz(v[0], v[1], v[2], hz);
+        handleMotion("V", hz, c, t);
+    } else if (!strcasecmp(tok, "W")) {
+        float w[4];
+        if (!parseFloats(4, w)) {
+            reply("ERR W usage: W w0 w1 w2 w3 (rad/s)");
+            return;
+        }
+        float hz[4];
+        for (int i = 0; i < 4; ++i) hz[i] = w[i] * cfg.hzPerRadS();
+        const bool c = limitHz(hz);
+        handleMotion("W", hz, c, t);
+    } else if (!strcasecmp(tok, "STOP")) {
+        stopAll(true, "cmd");
+        reply("ACK STOP %lld", (long long)t);
+    } else if (!strcasecmp(tok, "ENABLE")) {
+        setEnabled(true);
+        reply("ACK ENABLE %lld", (long long)t);
+    } else if (!strcasecmp(tok, "DISABLE")) {
+        setEnabled(false);
+        reply("ACK DISABLE %lld", (long long)t);
+    } else if (!strcasecmp(tok, "STATUS")) {
+        float act[4];
+        long pos[4];
+        for (int i = 0; i < 4; ++i) {
+            act[i] = motors[i] ? motors[i]->getCurrentSpeedInMilliHz() * 1e-3f : 0.f;
+            pos[i] = motors[i] ? (long)motors[i]->getCurrentPosition() : 0;
+        }
+        const long age = last_motion_us < 0 ? -1 : (long)((t - last_motion_us) / 1000);
+        reply("STATUS %lld en=%d up_ms=%lu age_ms=%ld cmd_hz=%.0f,%.0f,%.0f,%.0f "
+              "act_hz=%.0f,%.0f,%.0f,%.0f pos=%ld,%ld,%ld,%ld net=usb "
+              "wd_ms=%d wd_trips=%lu link_stops=%lu stop=%s",
+              (long long)t, enabled ? 1 : 0, (unsigned long)millis(), age, target_hz[0],
+              target_hz[1], target_hz[2], target_hz[3], act[0], act[1], act[2], act[3], pos[0],
+              pos[1], pos[2], pos[3], CMD_TIMEOUT_MS, (unsigned long)wd_trips, (unsigned long)link_stops, stop_reason);
+    } else if (!strcasecmp(tok, "IMU")) {  // IMU [ON|OFF]
+        char* sub = strtok(nullptr, " \t\r\n");
+        if (sub && !strcasecmp(sub, "ON")) {
+            xQueueReset(imu::queue);
+            imu::streaming = true;
+        } else if (sub && !strcasecmp(sub, "OFF")) {
+            imu::streaming = false;
+        }
+        reply("IMU %lld ok=%d addr=0x%02X mux_ch=%d stream=%d gyro=%lu acc=%lu quat=%lu dropped=%lu resets=%lu i2c=%s lines=%s",
+              (long long)t, imu::addr != 0, (int)imu::addr, (int)imu::mux_ch, (int)imu::streaming, (unsigned long)imu::n_gyro,
+              (unsigned long)imu::n_acc, (unsigned long)imu::n_quat, (unsigned long)imu::n_drop,
+              (unsigned long)imu::n_reset, imu::found, imu::lines);
+    } else if (!strcasecmp(tok, "REBOOT")) {
+        if (enabled) {
+            reply("NACK REBOOT %lld enabled (send DISABLE first)", (long long)t);
+            return;
+        }
+        reply("ACK REBOOT %lld", (long long)t);
+        delay(100);
+        ESP.restart();
+    } else if (!strcasecmp(tok, "ACC")) {  // 1.3.3: ACC <step Hz/s>, RAM only (reboot = NVS value again)
+        const char* v = strtok(nullptr, " \t\r\n");
+        const long acc = v ? strtol(v, nullptr, 10) : 0;
+        if (enabled) {
+            reply("NACK ACC %lld enabled (send DISABLE first)", (long long)t);
+        } else if (acc < 100 || acc > 30000) {
+            reply("NACK ACC %lld range 100..30000", (long long)t);
+        } else {
+            cfg.max_acc = (uint32_t)acc;
+            for (auto* m : motors)
+                if (m) m->setAcceleration(cfg.max_acc);
+            reply("ACK ACC %lld max_acc=%lu", (long long)t, (unsigned long)cfg.max_acc);
+        }
+    } else if (!strcasecmp(tok, "CFG")) {
+        reply("CFG %lld fw=%s r=%.4f lx=%.4f ly=%.4f spr=%.0f max_vx=%.3f max_vy=%.3f max_w=%.3f "
+              "max_hz=%lu max_acc=%lu inv=%d,%d,%d ms=%d,%d,%d,%d nvs=%d",
+              (long long)t, FW_NAME, cfg.r_m, cfg.lx_m, cfg.ly_m, cfg.spr, cfg.max_vx, cfg.max_vy,
+              cfg.max_w, (unsigned long)cfg.max_hz, (unsigned long)cfg.max_acc, cfg.inv_vx,
+              cfg.inv_vy, cfg.inv_w, cfg.ms[0], cfg.ms[1], cfg.ms[2], cfg.ms[3], cfg.from_nvs);
+    } else {
+        reply("ERR unknown %s", tok);
+    }
+}
+
+// ---------------------------------------------------------------------------
+void setup() {
+    // Drivers disabled before anything else (ENA active-LOW -> HIGH = disabled).
+    for (const auto& p : PINS) {
+        pinMode(p.ena, OUTPUT);
+        digitalWrite(p.ena, HIGH);
+    }
+
+    Serial.setTxTimeoutMs(0);  // never block the loop (and the watchdog) when nobody reads the port
+    Serial.setRxBufferSize(1024);
+    Serial.begin(115200);
+    delay(200);
+    Serial.printf("\n=== %s ===\n", FW_NAME);
+
+    cfg.load();
+    Serial.printf("[CFG] nvs=%d r=%.4f lx=%.4f ly=%.4f spr=%.0f max_hz=%lu max_acc=%lu "
+                  "max_v=(%.2f,%.2f,%.2f) inv=%d,%d,%d ms=%d,%d,%d,%d wd=%dms\n",
+                  cfg.from_nvs, cfg.r_m, cfg.lx_m, cfg.ly_m, cfg.spr, (unsigned long)cfg.max_hz,
+                  (unsigned long)cfg.max_acc, cfg.max_vx, cfg.max_vy, cfg.max_w, cfg.inv_vx,
+                  cfg.inv_vy, cfg.inv_w, cfg.ms[0], cfg.ms[1], cfg.ms[2], cfg.ms[3],
+                  CMD_TIMEOUT_MS);
+
+    engine.init();
+    for (int i = 0; i < 4; ++i) {
+        FastAccelStepper* m = engine.stepperConnectToPin(PINS[i].step);
+        if (!m) {
+            Serial.printf("[MOT] M%d FAILED step pin %d\n", i, PINS[i].step);
+            continue;
+        }
+        m->setDirectionPin(PINS[i].dir, true, 300);  // 300 us DIR setup (legacy)
+        m->setEnablePin(PINS[i].ena, true);          // active LOW
+        m->setAutoEnable(false);
+        m->disableOutputs();
+        m->setAcceleration(cfg.max_acc);
+        motors[i] = m;
+        Serial.printf("[MOT] M%d ok step=%d dir=%d ena=%d\n", i, PINS[i].step, PINS[i].dir,
+                      PINS[i].ena);
+    }
+    enabled = false;
+    imu::begin();
+    Serial.println("[MOT] motors DISABLED at boot (send ENABLE)");
+
+    link_was_up = (bool)Serial;
+}
+
+/** All commands arrive over USB, one per line (wifi_test took motion commands over UDP only). */
+static void pollSerial() {
+    static char line[256];
+    static size_t n = 0;
+    while (Serial.available()) {
+        const char c = (char)Serial.read();
+        if (c != '\n' && c != '\r') {
+            if (n < sizeof(line) - 1) line[n++] = c;
+            continue;
+        }
+        line[n] = '\0';
+        if (n) handlePacket(line);
+        n = 0;
+    }
+}
+
+void loop() {
+    pollSerial();
+
+    char imu_buf[1400];
+    for (int k = 0; k < 4 && imu::streaming; ++k) {
+        const size_t n = imu::drain(imu_buf, sizeof(imu_buf));
+        if (!n) break;
+        Serial.write(reinterpret_cast<const uint8_t*>(imu_buf), n);
+        Serial.write('\n');
+    }
+
+    const int64_t t = nowUs();
+
+    // Command watchdog
+    if (wd_armed && last_motion_us >= 0 && t - last_motion_us > (int64_t)CMD_TIMEOUT_MS * 1000) {
+        stopAll(false, "watchdog");
+        ++wd_trips;
+        Serial.println("[MOT] watchdog stop");
+    }
+
+    // Link loss: the host stopped polling the USB port (unplugged, or the Orange Pi went down)
+    const bool up = (bool)Serial;
+    if (!up && (wd_armed || anyRunning())) {
+        stopAll(false, "link");
+        ++link_stops;
+    }
+    if (up != link_was_up) {
+        link_was_up = up;
+        Serial.printf("[NET] usb %s\n", up ? "connected" : "lost");
+    }
+
+    static uint32_t last_info = 0;
+    const uint32_t ms = millis();
+    if (ms - last_info > 10000) {
+        last_info = ms;
+        Serial.printf("[INFO] en=%d wd_trips=%lu link_stops=%lu\n", enabled, (unsigned long)wd_trips,
+                      (unsigned long)link_stops);
+        Serial.printf("[IMU] ok=%d addr=0x%02X mux_ch=%d resets=%lu i2c=%s lines=%s\n", imu::addr != 0,
+                      (int)imu::addr, (int)imu::mux_ch, (unsigned long)imu::n_reset, imu::found, imu::lines);
+    }
+    delay(1);
+}

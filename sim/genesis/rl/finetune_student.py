@@ -56,9 +56,13 @@ def main():
     ap.add_argument("--patch-rate", type=float, default=0.0, help="EnvCfg.patch_rate (mid-episode friction patches)")
     ap.add_argument("--push-rate", type=float, default=0.0, help="EnvCfg.push_rate")
     ap.add_argument("--clean-prob", type=float, default=0.0, help="EnvCfg.clean_prob (no-slip episodes)")
+    ap.add_argument("--res-l2", type=float, default=0.0,
+                    help="--residual: weight of mean(correction^2) in the policy loss, so the student leaves the "
+                         "Kalman controller alone unless correcting pays (2026-12-15, s18)")
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
+    assert a.res_l2 == 0.0 or a.residual, "--res-l2 needs --residual"
     gamma, lam, clip = 0.99, 0.95, 0.2
     os.makedirs(a.out, exist_ok=True)
     last = os.path.join(a.out, "last.pt")
@@ -126,12 +130,12 @@ def main():
     log = csv.writer(log_f)
     if new_log:
         log.writerow(["iter", "wall_s", "rew_per_s", "pos_err_cm", "heading_deg", "fell", "value_loss", "kl", "lr",
-                      "std", "mean_change_rad_s"])
+                      "std", "mean_change_rad_s", "correction_abs"])
     t_start = time.time()
     for it in range(it0, a.iters):
         t0 = time.time()
         std = log_std.detach().exp().clamp(0.05, 0.5)
-        stat = torch.zeros(5, device=dev)                     # reward, |e|, |heading|, fell, change of the mean action
+        stat = torch.zeros(6, device=dev)                     # reward, |e|, |heading|, fell, change of the mean action, |correction|
         with torch.no_grad():
             for t in range(T):
                 x = torch.cat([obs, priv], -1)
@@ -142,7 +146,9 @@ def main():
                 stat += torch.stack([rew.mean() / env.cfg.ctrl_dt, 100 * priv[:, PRIV["pos_err"]].norm(dim=-1).mean(),
                                      57.2958 * priv[:, PRIV["heading_err"]].abs().mean(), info["fell"].float().sum() * T,
                                      (mu.clamp(-1, 1) - bm[t - 1].clamp(-1, 1)).abs().mean() * env.cfg.action_scale
-                                     * T / (T - 1) if t else stat.new_zeros(())]) / T
+                                     * T / (T - 1) if t else stat.new_zeros(()),
+                                     (mu - hist[:, -1, st.n_obs - 4:st.n_obs].float()).abs().mean() if st.residual
+                                     else stat.new_zeros(())]) / T
                 br[t] = rew + gamma * v * info["time_out"].float()     # a time-out is not a real end
                 bd[t] = done.float()
                 hist = window(feat(tilt(obs, done), priv, done), done).half()
@@ -170,9 +176,14 @@ def main():
                     opt.zero_grad()
                     kl = torch.zeros((), device=dev)
                     for part in mb.split(a.part):
-                        d = torch.distributions.Normal(st(fh[part].float()), log_std.exp().clamp(0.05, 0.5))
+                        h = fh[part].float()
+                        mu_p = st(h)
+                        d = torch.distributions.Normal(mu_p, log_std.exp().clamp(0.05, 0.5))
                         ratio = (d.log_prob(fa[part]).sum(-1) - logp0[part]).exp()
                         pg = -torch.min(ratio * adv[part], ratio.clamp(1 - clip, 1 + clip) * adv[part]).sum() / len(mb)
+                        if a.res_l2:
+                            corr = mu_p - h[:, -1, st.n_obs - 4:st.n_obs]
+                            pg = pg + a.res_l2 * (corr ** 2).sum(-1).sum() / len(mb)
                         pg.backward()
                         with torch.no_grad():
                             kl += torch.distributions.kl_divergence(torch.distributions.Normal(fm[part], std), d).sum() / len(mb)
@@ -185,12 +196,13 @@ def main():
                         g["lr"] = lr
         s = stat.tolist()
         row = [it, round(time.time() - t_start), *s[:3], int(s[3]), vf.item(), sum(kls) / max(len(kls), 1), lr,
-               std.mean().item(), s[4]]
+               std.mean().item(), s[4], s[5]]
         log.writerow(row)
         log_f.flush()
         if it % 10 == 0:
             print(f"it {it:4d} | {time.time() - t0:.1f} s | rew/s {s[0]:6.3f} |e| {s[1]:5.1f} cm |head| {s[2]:.2f} deg "
-                  f"fell {int(s[3])} | vf {row[6]:.3f} kl {row[7]:.4f} lr {lr:.1e} std {row[9]:.3f} change {s[4]:.2f}", flush=True)
+                  f"fell {int(s[3])} | vf {row[6]:.3f} kl {row[7]:.4f} lr {lr:.1e} std {row[9]:.3f} change {s[4]:.2f} "
+                  f"corr {s[5]:.3f}", flush=True)
         if it % a.save_every == 0:
             save(os.path.join(a.out, f"model_{it:05d}.pt"), it, full=False)
         save(last, it)
