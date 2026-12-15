@@ -2225,3 +2225,6 @@ Treino: it 1201 → 1800, de 02:20 a 03:56. Recompensa por episódio estável em
 
 * Treinar com manchas ajudou pouco o professor: J 5.6 → 5.2 e strafe 9.5 → 7.9 cm com manchas. O cenário limpo piorou um pouco (2.5 → 3.0, quase tudo no heading).
 * O `teacher9` já se recuperava bem das manchas sem tê-las visto, porque enxerga o atrito e o erro de posição. O ganho do `teacher10` serve sobretudo como crítico para o `s17`, que começou às 04:55 (it 30: erro de 10 cm, mesma curva do início do `s15`).
+
+### 2026-12-15 07:20: treino do `s17`
+`runs/s17`, 500 iterações, de 04:55 a 07:21, sem quedas. No treino o erro médio foi de 7.0 cm (it 10) a 7.8 (it 490), heading de 1.5° a 1.7°, e a recompensa de 2.03 a 2.23 por segundo. O `s15` terminou em 6.7 cm e 2.33, mas os dois não são comparáveis: o `s17` treina com manchas e empurrões, que aumentam o erro. Quem decide é o `eval_s17` (15 níveis, base 41), que começou em seguida.
