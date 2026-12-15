@@ -2328,3 +2328,11 @@ Strafe de 1.2 m a 0.35 m/s sem rampa do cliente (`--step`), firmware acelerando 
   - deriva para a frente: ida **+5.6 a +6.8 cm**, volta **−5.6 a −7.0 cm** por ~1.1 m. É sistemática: a direção do movimento gira ~3.2° em relação ao eixo lateral do robô (o desvio do corpo rígido foi medido a 0.16 m/s², onde essa deriva era 0–2 cm);
   - yaw (OptiTrack): ida −0.96, −0.87, −0.11, −0.88° (média −0.7°); volta −0.28, −0.22, +0.06, +0.82° (média +0.1°). A IMU concorda dentro de ~0.5°. Em 8 trechos o heading total andou ~−1.6°.
   - Conclusão: com aceleração máxima o robô continua com yaw abaixo de 1° por trecho. O efeito da aceleração aparece como **desvio da direção do strafe (~3°)**, e não como giro. Num pico isolado o giroscópio z chegou a 33°/s no 1º trecho; o quaternion não mostra o giro correspondente, então provavelmente é um tranco ou uma amostra ruim.
+
+### 2026-12-15 16:20: mudança de plano: teste do firmware antigo cancelado; contato ruim forçado
+* O A/B com o firmware antigo (`fix/odom-imu-encoders`) foi cancelado. Ele exigiria gravação por USB, e as malhas de yaw dele só leem a BMI160, que não está mais no robô.
+* **Novo protocolo de hardware:** degradar o contato com o chão de propósito:
+  * lona com sabão (atrito baixo);
+  * objetos sob as rodas (irregularidades).
+* **Argumento do artigo:** o aluno se adapta a contato ruim melhor que o PID+Kalman. No sim isso já aparece no escorregamento baixo com odometria ruim (`low_slip_bad`, J: `kf` 18.3, `s15` 10.8, `s17` 8.9). Nas manchas (`patch`) o `kf` ainda ganha (13.0 contra 14.4–16.1), e é o ponto a melhorar antes dos testes no robô.
+* **Robô em remontagem:** ESP32-P4 no lugar do ESP32, Orange Pi e câmera Orbbec Astra Mini. O firmware `wifi_test` terá de ser portado.
