@@ -40,6 +40,15 @@ LEVELS2 = dict(**LEVELS,
                mid_slip=("gicp_v2", {}, dict(roller_rolling_friction=(2e-3, 2e-3))),
                low_slip=("gicp_v2", {}, dict(roller_rolling_friction=(5e-4, 5e-4))),   # closer to commercial wheels
                low_slip_bad=("gicp", ALL_BAD, dict(roller_rolling_friction=(5e-4, 5e-4))))
+# added 2026-12-15. clean = a robot that needs no correction: uniform high grip, no rolling friction (no slip-induced
+# yaw), battery centred, no payload, nominal odometry. patch/push = mid-episode disturbances (EnvCfg.patch_*/push_*).
+CLEAN = dict(roller_rolling_friction=(0.0, 0.0), friction_surface=(1.2, 1.2), friction_wheel=(1.0, 1.0),
+             com_shift_x=(0.0, 0.0))
+PATCH = dict(patch_rate=0.3)                  # ~3 patches per 10 s run, friction x0.1-0.4 on 1-4 wheels for 0.3-1.5 s
+PUSH = dict(push_rate=0.2)                    # ~2 kicks per 10 s run, 5-20 cm/s and up to 0.5 rad/s
+LEVELS3 = dict(clean=("gicp_v2", {}, CLEAN), patch=("gicp_v2", {}, PATCH), push=("gicp_v2", {}, PUSH),
+               patch_push=("gicp_v2", {}, {**PATCH, **PUSH}), clean_patch=("gicp_v2", {}, {**CLEAN, **PATCH}))
+LEVELS2.update(LEVELS3)
 SCEN = list(pb.SCEN)
 
 
@@ -107,12 +116,15 @@ def run(a):
             kw["sched"] = [(t, params(*c)) for t, c in kw["sched"]]
         return kw
 
+    phys_keys = {k for v in LEVELS2.values() if len(v) > 2 for k in v[2] if k != "tilt"}
+    phys0 = {k: getattr(env.cfg, k) for k in phys_keys}      # restored before every level
     for lev, (preset, ovr, *phys) in (LEVELS2 if a.policies_only else LEVELS).items():
         if a.levels and lev not in a.levels.split(","):
             continue
         kw = params(preset, ovr)
         if a.policies_only:                     # every controller in one batch, robots interleaved
-            env.cfg.roller_rolling_friction = (phys[0] if phys else {}).get("roller_rolling_friction", (5e-3,) * 2)
+            for k, v in {**phys0, **{k: v for k, v in (phys[0] if phys else {}).items() if k != "tilt"}}.items():
+                setattr(env.cfg, k, v)
             env._resample_rolling()
             tags, acts, scales = ["ik", "teacher"], [load_policy("", env), load_policy(a.teacher, env)], []
             scales.append(env.cfg.action_scale)

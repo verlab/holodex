@@ -105,6 +105,16 @@ class EnvCfg:
     # put the robot away from its reference. reward "position_far" = -|e| [m], and the reference jumps now and then.
     ref_jump_p: float = 0.0                # chance per command resample that pos_ref jumps, uniform direction
     ref_jump_max: float = 0.3              # [m] jump length, uniform from 0
+    # mid-episode disturbances (2026-12-15), both off by default so every earlier run is unchanged.
+    # patch: a sheet of paper / dusty spot under some wheels -> their roller friction x patch_factor for patch_s.
+    # Time-based, not spatial: each wheel joins an event with p 0.5 (at least one), a stand-in for crossing a strip.
+    patch_rate: float = 0.0                # events per second per robot
+    patch_s: tuple = (0.3, 1.5)            # [s] duration
+    patch_factor: tuple = (0.1, 0.4)       # multiplies the affected wheels' friction
+    # push: an instant body-velocity kick (bump, cable snag), world frame, uniform direction
+    push_rate: float = 0.0                 # events per second per robot
+    push_v: tuple = (0.05, 0.2)            # [m/s] planar speed added
+    push_w: float = 0.5                    # [rad/s] yaw rate added, uniform in +-
 
 
 def wrap(a):
@@ -152,6 +162,7 @@ class HolodexEnv:
         self.roller_geoms = [g.idx for w in self.roller_links for l in w for g in rb.links[l].geoms]
         self.rolling_steps = max(1, int(cfg.rolling_resample_s / cfg.ctrl_dt))
         self.rolling, self.global_step = 0.0, 0
+        self.rolling_on = rolling              # built with rolling friction: 0 can then be set too
         self.n_sub = max(1, round(cfg.ctrl_dt / cfg.dt))
         self.max_steps = int(cfg.episode_s / cfg.ctrl_dt)
         self.cmd_steps = int(cfg.cmd_resample_s / cfg.ctrl_dt)
@@ -170,6 +181,8 @@ class HolodexEnv:
         self.last_vel, self.acc_w, self.heading_ref, self.yaw_est = z(3), z(3), z(), z()
         self.yaw_prev = z()
         self.pos_ref = z(2)
+        self.patch_mul = torch.ones(n_envs, 4, device=self.dev, dtype=gs.tc_float)
+        self.patch_left = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         assert cfg.act_delay[1] <= DELAY_MAX, f"act_delay up to {DELAY_MAX} steps"
         self.act_buf = z(DELAY_MAX + 1, 4)                         # past actions, newest first
         self.act_k = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
@@ -220,7 +233,7 @@ class HolodexEnv:
         lo, hi = self.cfg.roller_rolling_friction
         self.rolling = (math.exp(self._u((math.log(lo), math.log(hi)), 1).item()) if self.cfg.rolling_log
                         else self._u((lo, hi), 1).item())
-        if self.rolling > 0:
+        if self.rolling > 0 or self.rolling_on:
             self.solver.set_geoms_friction_rolling(self.rolling, self.roller_geoms)
 
     def yaw(self):
@@ -264,6 +277,7 @@ class HolodexEnv:
                   self.yaw_est, self.yaw_prev):
             t[envs] = 0.0                    # heading_ref = yaw_est = 0 = yaw of qpos0
         self.pos_ref[envs] = self.qpos0[:2]
+        self.patch_mul[envs], self.patch_left[envs] = 1.0, 0     # friction itself was just set above
         self.act_buf[envs] = 0.0
         self.act_k[envs] = torch.randint(int(c.act_delay[0]), int(c.act_delay[1]) + 1, (k,), device=self.dev)
         self.step_count[envs] = 0
@@ -310,6 +324,8 @@ class HolodexEnv:
         self.global_step += 1
         if self.global_step % self.rolling_steps == 0:
             self._resample_rolling()
+        if c.patch_rate > 0 or c.push_rate > 0:
+            self._disturb()
 
         obs, priv = self.observe()
         rew, terms = self._reward(priv)
@@ -331,6 +347,37 @@ class HolodexEnv:
             self.reset_idx(envs)
             obs, priv = self.observe()                            # first obs of the new episodes
         return obs, priv, rew, done, dict(time_out=time_out, fell=fell, rew_terms=terms)
+
+    def _disturb(self):
+        """Friction patches and pushes (EnvCfg.patch_*, push_*). Host syncs only when an event starts or ends."""
+        c, n, rb = self.cfg, self.n, self.robot
+        if c.patch_rate > 0:
+            ending = self.patch_left == 1
+            self.patch_left = (self.patch_left - 1).clamp(min=0)
+            start = (self.patch_left == 0) & ~ending & (torch.rand(n, device=self.dev) < c.patch_rate * c.ctrl_dt)
+            changed = (start | ending).nonzero().flatten()
+            if len(changed):
+                st = start[changed]
+                k = len(changed)
+                mask = torch.rand(k, 4, device=self.dev) < 0.5
+                mask[torch.arange(k, device=self.dev), torch.randint(0, 4, (k,), device=self.dev)] = True
+                mul = torch.where(mask, self._u(c.patch_factor, k, 1), torch.ones(k, 4, device=self.dev))
+                self.patch_mul[changed] = torch.where(st[:, None], mul, torch.ones_like(mul))
+                steps = (self._u(c.patch_s, k) / c.ctrl_dt).long().clamp(min=2)
+                self.patch_left[changed] = torch.where(st, steps, torch.zeros_like(steps))
+                links = [l for w in self.roller_links for l in w]
+                rb.set_friction_ratio((self.friction[changed] * self.patch_mul[changed]).repeat_interleave(14, dim=1),
+                                      links, envs_idx=changed)
+        if c.push_rate > 0:
+            hit = (torch.rand(n, device=self.dev) < c.push_rate * c.ctrl_dt).nonzero().flatten()
+            if len(hit):
+                k = len(hit)
+                ang, mag = self._u((0.0, 2 * math.pi), k), self._u(c.push_v, k)
+                v = rb.get_dofs_velocity(envs_idx=hit)[:, :6].clone()          # free joint: lin xyz, ang xyz (world)
+                v[:, 0] += mag * torch.cos(ang)
+                v[:, 1] += mag * torch.sin(ang)
+                v[:, 5] += self._u((-c.push_w, c.push_w), k)
+                rb.set_dofs_velocity(v, dofs_idx_local=list(range(6)), envs_idx=hit)
 
     def observe(self):
         c = self.cfg
