@@ -2167,3 +2167,9 @@ Inclui a ida e volta anterior (`pair_20261214_181015`) e mais 5 (`_181446`, `_18
 - Proposta do operador: provocar erros no teste (papel ou fita sob as rodas no meio do caminho, isto é, mudança brusca de aderência) e mostrar que a política se recupera sozinha. O argumento do paper fica: robôs holonômicos de baixo custo são limitados pelo controle e pelas rodas, e a política aumenta os casos de uso em pisos inconsistentes.
 - Estado da simulação: o `holodex_env.py` sorteia o atrito (superfície × roda), a carga e o CG **uma vez por episódio**. Não existe mudança de atrito no meio do episódio (manchas), nem empurrão. Faltam os dois.
 - Limite de observabilidade: o heading se recupera porque a IMU vê o yaw, mas o deslocamento lateral causado por escorregamento não aparece na odometria das rodas. Recuperar a **trajetória** exige um sensor externo (odometria por nuvem de pontos ou o próprio OptiTrack em malha). Só com IMU e rodas, o claim honesto é recuperação de heading e de velocidade.
+
+### Enquadramento do artigo (decisão do operador, 2026-12-15)
+- O artigo vale mesmo se o `kf` vencer no robô real. A comparação sistemática entre controle clássico e correção aprendida, incluindo resultados negativos, entra como contribuição.
+- Leitura atual: o resultado não é só negativo. Na simulação o `kf` ganha com sensores bons e o `s15` ganha quando a odometria se degrada ou há perturbação (7 de 10 níveis). A pergunta central passa a ser "quando o aprendizado ajuda".
+- Câmera no robô: a Orbbec já montada é a **Astra Pro** (USB `2bc5:0403` profundidade/IR + `2bc5:0501` RGB UVC). O driver ROS 2 testado na Orange Pi está em `ORBBEC-ASTRA-PRO/`, e a odometria por nuvem de pontos, em `pointcloud_odometry/`.
+- Equipe para os testes até 11/01: duas pessoas vão ao lab enquanto o operador estiver fora (treinamento em 2026-12-16 e 2026-12-17).
