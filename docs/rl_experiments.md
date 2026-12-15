@@ -2306,3 +2306,20 @@ J e, entre parênteses, erro de strafe em cm. Nenhuma queda.
 * **Treinar com manchas não ajudou nas manchas:** o `s17` fica pior que o `s15` e que o `kf` nos três níveis com manchas (16.0–16.1 contra 13.0 do `kf`).
 * **Ganhou onde há pouco escorregamento:** limpo (4.6), escorregamento baixo (5.2) e escorregamento baixo com odometria ruim (8.9, o melhor de todos), além de limpo + manchas (5.2). Os 20% de episódios limpos parecem ter puxado o aluno para esse regime, à custa do resto.
 * Ainda é uma semente, e a troca do crítico não está isolada: o `s17nd` (mesma receita sem perturbações, crítico do `teacher10`) e as sementes 2 e 3 estão na fila da bb8.
+
+### 2026-12-15 14:45: varredura de aceleração no strafe (níveis 1–4): a aceleração alta não reproduz o giro grande
+Strafe de 1.2 m a 0.35 m/s sem rampa do cliente (`--step`), firmware acelerando no limite `max_acc`, local (−0.55, −0.32). Eficiência = distância real (OptiTrack) / percurso do aro (passos). Yaw pela mediana dos trechos parados (OptiTrack) e pelo quaternion da IMU:
+
+| nível | `max_acc` | aceleração no aro | eficiência ida / volta | deriva para a frente ida / volta | yaw ida (OptiTrack / IMU) | yaw volta |
+|---|---:|---:|---|---|---|---|
+| 1 (2 rep.) | 3000 | 0.16 m/s² | 88–90% | 0 a +2 cm | −0.86 e −0.16° / −0.67 e −0.07° | +2.00 e +2.09° / +1.46 e +1.62° |
+| 2 | 10000 | 0.54 m/s² | 92% / 92% | +0.7 / +1.7 cm | −1.47 / −1.39° | +2.05 / +1.90° |
+| 3 | 20000 | 1.1 m/s² | 91.5% / 90.7% | **+7.4 / −3.6 cm** | −1.60 / −1.34° | +2.01 / +2.05° |
+| 4 | 30000 (máx.) | 1.6 m/s² | 90.7% / 89.9% | **+7.0 / −5.0 cm** | −0.94 / −0.58° | +0.88 / +1.04° |
+
+* **A hipótese principal de ontem (escorregamento dos roletes sob aceleração alta) não se confirma para o yaw:** com 10× a aceleração, o yaw fica em ~1–2° por trecho, longe do giro de até ~60° por 2 m do firmware antigo. Passos idênticos nas 4 rodas em todos os níveis.
+* **O que cresce com a aceleração é a deriva para a frente/trás:** de 0–2 cm (níveis 1–2) para 4–7 cm (níveis 3–4), com o sinal trocando com o sentido. É o primeiro sinal de escorregamento por aceleração.
+* Ressalvas: 1 repetição nos níveis 2–4; velocidade fixa em 0.35 m/s (o limite do firmware); bateria e CG na posição de hoje.
+* Hipóteses que sobram para o giro grande antigo: velocidade acima de 0.35 m/s, posição da bateria e do CG, ou as malhas fechadas do firmware antigo com leituras ruins do I2C.
+
+**Bug do firmware 1.3.3:** com `--step`, só a primeira corrida depois de um reboot gira as rodas. Nas seguintes, o ESP32 responde `ACK W` com o alvo certo (`cmd_hz=6482`, `en=1`), mas `act_hz=0` e os passos não mudam (log completo do nível 3, 1ª tentativa). Contornado com `REBOOT` antes de cada corrida. Suspeita: o `setAcceleration` do novo comando `ACC` depois de um `forceStop`. Investigar na bancada.
