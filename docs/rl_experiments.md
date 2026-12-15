@@ -2323,3 +2323,8 @@ Strafe de 1.2 m a 0.35 m/s sem rampa do cliente (`--step`), firmware acelerando 
 * Hipóteses que sobram para o giro grande antigo: velocidade acima de 0.35 m/s, posição da bateria e do CG, ou as malhas fechadas do firmware antigo com leituras ruins do I2C.
 
 **Bug do firmware 1.3.3:** com `--step`, só a primeira corrida depois de um reboot gira as rodas. Nas seguintes, o ESP32 responde `ACK W` com o alvo certo (`cmd_hz=6482`, `en=1`), mas `act_hz=0` e os passos não mudam (log completo do nível 3, 1ª tentativa). Contornado com `REBOOT` antes de cada corrida. Suspeita: o `setAcceleration` do novo comando `ACC` depois de um `forceStop`. Investigar na bancada.
+- **Nível 4 com 4 idas e voltas** (pedido do operador; a bateria não pode mais ser movida, então o teste de CG fica fora). Muito repetível:
+  - eficiência: ida 90.8–91.4%, volta 89.9–90.5%;
+  - deriva para a frente: ida **+5.6 a +6.8 cm**, volta **−5.6 a −7.0 cm** por ~1.1 m. É sistemática: a direção do movimento gira ~3.2° em relação ao eixo lateral do robô (o desvio do corpo rígido foi medido a 0.16 m/s², onde essa deriva era 0–2 cm);
+  - yaw (OptiTrack): ida −0.96, −0.87, −0.11, −0.88° (média −0.7°); volta −0.28, −0.22, +0.06, +0.82° (média +0.1°). A IMU concorda dentro de ~0.5°. Em 8 trechos o heading total andou ~−1.6°.
+  - Conclusão: com aceleração máxima o robô continua com yaw abaixo de 1° por trecho. O efeito da aceleração aparece como **desvio da direção do strafe (~3°)**, e não como giro. Num pico isolado o giroscópio z chegou a 33°/s no 1º trecho; o quaternion não mostra o giro correspondente, então provavelmente é um tranco ou uma amostra ruim.
