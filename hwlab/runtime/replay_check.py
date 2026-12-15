@@ -33,6 +33,7 @@ def main():
     ap.add_argument("--student", required=True)
     ap.add_argument("--kf", required=True)
     ap.add_argument("--threads", type=int, default=1)
+    ap.add_argument("--onnx", action="store_true", help="student network in onnxruntime (as run.py by default)")
     a = ap.parse_args()
     torch.set_num_threads(a.threads)
     R = torch.load(a.rec, map_location="cpu", weights_only=False)
@@ -50,7 +51,7 @@ def main():
         g = lambda key, k: R[key][i:i + 1, k]  # noqa: E731
         refs = core.Refs()
         rodom = core.RealOdom(R["odom_kw"], a.kf)
-        eng = core.Engine(core.StudentController(a.student, a.kf))
+        eng = core.Engine(core.StudentController(a.student, a.kf, onnx=a.onnx))
         eng_kf = core.Engine(core.KFController(a.kf))
         eng.reset(g("obs", 0)[0, :3]), eng_kf.reset(g("obs", 0)[0, :3])
         nodone = torch.zeros(1, dtype=torch.bool)
@@ -90,7 +91,7 @@ def main():
     ms = lambda v: dict(median=round(1e3 * statistics.median(v), 3), p99=round(1e3 * sorted(v)[int(0.99 * len(v))], 3),  # noqa: E731
                         max=round(1e3 * max(v), 3))
     res = dict(robots=n, steps=T, max_abs_diff={k: float(f"{v:.3g}") for k, v in mx.items()}, worst=worst,
-               step_ms_student=ms(t_st[10:]), step_ms_kf=ms(t_kf[10:]), threads=a.threads, torch=torch.__version__)
+               step_ms_student=ms(t_st[10:]), step_ms_kf=ms(t_kf[10:]), threads=a.threads, onnx=a.onnx, torch=torch.__version__)
     print(json.dumps(res, indent=1))
 
 
