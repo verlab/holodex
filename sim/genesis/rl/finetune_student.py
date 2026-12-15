@@ -59,6 +59,8 @@ def main():
     ap.add_argument("--res-l2", type=float, default=0.0,
                     help="--residual: weight of mean(correction^2) in the policy loss, so the student leaves the "
                          "Kalman controller alone unless correcting pays (2026-12-15, s18)")
+    ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]",
+                    help="any other EnvCfg field, e.g. tug_rate=0.1 tug_f=5,30 (a comma makes a tuple)")
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
@@ -73,6 +75,10 @@ def main():
                  patch_rate=a.patch_rate, push_rate=a.push_rate, clean_prob=a.clean_prob,
                  roller_rolling_friction=tuple(a.rolling))
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
+    for kv in a.env:
+        k, v = kv.split("=")
+        assert hasattr(cfg, k), f"EnvCfg has no {k}"
+        setattr(cfg, k, tuple(float(x) for x in v.split(",")) if "," in v else type(getattr(cfg, k))(float(v)))
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)
     dev, N, T = env.dev, env.n, a.steps
     ck = torch.load(last if resume else a.init, map_location=dev)

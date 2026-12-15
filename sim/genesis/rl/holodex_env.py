@@ -118,6 +118,18 @@ class EnvCfg:
     # share of episodes on a robot that needs no correction: top of friction_surface on every wheel, no rolling
     # friction (needs rolling_per_env), battery centred, no payload
     clean_prob: float = 0.0
+    # 2026-12-15, the lab tests planned with the advisor (rope, soapy floor, pushes, weight on one side), off by default.
+    # tug: someone pulls a rope tied to the edge of the top plate -> constant horizontal world force for tug_s, applied
+    # at a point of the plate rim, so it also twists the robot. Not in PRIV (the teacher only sees its effect).
+    tug_rate: float = 0.0                  # events per second per robot
+    tug_f: tuple = (5.0, 30.0)             # [N]
+    tug_s: tuple = (1.0, 4.0)              # [s]
+    tug_arm: tuple = (0.0, 0.20)           # [m] attachment point: uniform angle, this distance from the centre
+    # drag: a cable / chain dragged on the floor for the whole episode, F = -drag_c * planar velocity
+    drag_c: tuple = (0.0, 0.0)             # [N s/m]
+    # weak wheel: one motor much weaker (loose coupling, bad driver current) -> it loses steps under load (in PRIV)
+    weak_wheel_p: float = 0.0              # chance per episode
+    weak_factor: tuple = (0.2, 0.5)        # multiplies that wheel's torque
 
 
 def wrap(a):
@@ -186,6 +198,9 @@ class HolodexEnv:
         self.pos_ref = z(2)
         self.patch_mul = torch.ones(n_envs, 4, device=self.dev, dtype=gs.tc_float)
         self.patch_left = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
+        self.tug_left = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
+        self.tug_F, self.tug_p, self.drag = z(2), z(2), z(1)       # world force, body-frame lever, drag coefficient
+        self.wrench = None                                         # (force, torque) per env, held over the substeps
         assert cfg.act_delay[1] <= DELAY_MAX, f"act_delay up to {DELAY_MAX} steps"
         self.act_buf = z(DELAY_MAX + 1, 4)                         # past actions, newest first
         self.act_k = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
@@ -282,6 +297,18 @@ class HolodexEnv:
         self.solver.set_links_COM(com[:, None, :], [self.base.idx], envs_idx=envs)
         self.payload_m[envs], self.com_offset[envs] = m, com - self.base_com0
         self.torque0[envs] = self._u(c.motor_torque, k, 4)
+        if c.weak_wheel_p > 0:
+            weak = torch.rand(k, device=self.dev) < c.weak_wheel_p
+            if clean is not None:
+                weak &= ~clean[:, 0]
+            onehot = torch.nn.functional.one_hot(torch.randint(0, 4, (k,), device=self.dev), 4).bool() & weak[:, None]
+            self.torque0[envs] = torch.where(onehot, self.torque0[envs] * self._u(c.weak_factor, k, 1),
+                                             self.torque0[envs])
+        if c.drag_c[1] > 0:                  # only then: random draws stay as before when every new term is off
+            self.drag[envs] = self._u(c.drag_c, k, 1) * (~clean if clean is not None else 1.0)
+        else:
+            self.drag[envs] = 0.0
+        self.tug_left[envs], self.tug_F[envs] = 0, 0.0
         self.gyro_b[envs] = c.gyro_bias * torch.randn(k, 3, device=self.dev)
         self.gyro_k[envs] = self._u(c.gyro_scale, k, 1)
         for t in (self.wheel_target, self.action, self.last_action, self.last_vel, self.acc_w, self.heading_ref,
@@ -314,6 +341,8 @@ class HolodexEnv:
         self.robot.set_dofs_force_range(-tau, tau, self.wheel_dofs)
         self.robot.control_dofs_velocity(self.wheel_target, self.wheel_dofs)
         for i in range(self.n_sub):
+            if self.wrench is not None:                           # Genesis clears external forces after each step
+                self.solver.apply_links_external_wrench(self.wrench[0], self.wrench[1], [self.base.idx])
             self.scene.step(update_visualizer=i == self.n_sub - 1)   # a viewer only needs the last substep
         self.step_count += 1
         vel_w = self.robot.get_vel()
@@ -335,8 +364,10 @@ class HolodexEnv:
         self.global_step += 1
         if self.global_step % self.rolling_steps == 0:
             self._resample_rolling()
-        if c.patch_rate > 0 or c.push_rate > 0:
+        if c.patch_rate > 0 or c.push_rate > 0 or c.tug_rate > 0 or c.drag_c[1] > 0:
             self._disturb()
+        else:
+            self.wrench = None
 
         obs, priv = self.observe()
         rew, terms = self._reward(priv)
@@ -389,6 +420,36 @@ class HolodexEnv:
                 v[:, 1] += mag * torch.sin(ang)
                 v[:, 5] += self._u((-c.push_w, c.push_w), k)
                 rb.set_dofs_velocity(v, dofs_idx_local=list(range(6)), envs_idx=hit)
+        if c.tug_rate > 0 or c.drag_c[1] > 0:
+            self._wrench()
+        else:
+            self.wrench = None                                    # a level without them follows one with them
+
+    def _wrench(self):
+        """Rope pull and cable drag (EnvCfg.tug_*, drag_c) as one world wrench on the base, for the next control step."""
+        c, n = self.cfg, self.n
+        if c.tug_rate > 0:
+            self.tug_left = (self.tug_left - 1).clamp(min=0)
+            start = (self.tug_left == 0) & (torch.rand(n, device=self.dev) < c.tug_rate * c.ctrl_dt)
+            ang, mag = self._u((0.0, 2 * math.pi), n), self._u(c.tug_f, n)
+            F = torch.stack([mag * torch.cos(ang), mag * torch.sin(ang)], -1)
+            arm_a, arm_r = self._u((0.0, 2 * math.pi), n), self._u(c.tug_arm, n)
+            lever = torch.stack([arm_r * torch.cos(arm_a), arm_r * torch.sin(arm_a)], -1)
+            self.tug_F = torch.where(start[:, None], F, self.tug_F * (self.tug_left > 0)[:, None])
+            self.tug_p = torch.where(start[:, None], lever, self.tug_p)
+            steps = (self._u(c.tug_s, n) / c.ctrl_dt).long().clamp(min=1)
+            self.tug_left = torch.where(start, steps, self.tug_left)
+        v = self.robot.get_vel()[:, :2]
+        Fxy = self.tug_F - self.drag * v                          # drag acts at the centre
+        yaw = self.yaw()
+        cy, sy = torch.cos(yaw), torch.sin(yaw)
+        rx = cy * self.tug_p[:, 0] - sy * self.tug_p[:, 1]        # lever in world
+        ry = sy * self.tug_p[:, 0] + cy * self.tug_p[:, 1]
+        tz = rx * self.tug_F[:, 1] - ry * self.tug_F[:, 0]
+        zero = torch.zeros_like(tz)
+        force = torch.stack([Fxy[:, 0], Fxy[:, 1], zero], -1)[:, None, :]
+        torque = torch.stack([zero, zero, tz], -1)[:, None, :]
+        self.wrench = (force, torque)
 
     def observe(self):
         c = self.cfg

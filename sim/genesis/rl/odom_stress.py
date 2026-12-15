@@ -49,6 +49,24 @@ PUSH = dict(push_rate=0.2)                    # ~2 kicks per 10 s run, 5-20 cm/s
 LEVELS3 = dict(clean=("gicp_v2", {}, CLEAN), patch=("gicp_v2", {}, PATCH), push=("gicp_v2", {}, PUSH),
                patch_push=("gicp_v2", {}, {**PATCH, **PUSH}), clean_patch=("gicp_v2", {}, {**CLEAN, **PATCH}))
 LEVELS2.update(LEVELS3)
+# added 2026-12-15 evening: the lab tests (rope, soapy floor, pushes, weight on one side) and a few more, most of them
+# harder than any training range, so they measure adaptation and not memory. Robot ~14.8 kg: traction ~60-80 N.
+SOAP = dict(friction_surface=(0.12, 0.25))                     # soapy tarp: whole floor, below the training range (0.3)
+PUDDLE = dict(patch_rate=0.3, patch_s=(2.0, 5.0), patch_factor=(0.05, 0.2))       # long soapy spots under 1-4 wheels
+BUMPS = dict(patch_rate=1.5, patch_s=(0.08, 0.25), patch_factor=(0.0, 0.05))      # objects under the wheels: one or
+                                                                                  # more wheels lose the floor briefly
+PUSH_HARD = dict(push_rate=0.3, push_v=(0.2, 0.5), push_w=1.5)                   # a shove / a collision
+ROPE = dict(tug_rate=0.25, tug_f=(10.0, 40.0), tug_s=(1.0, 4.0))                  # someone pulls a rope for 1-4 s
+DRAG = dict(drag_c=(15.0, 40.0))                                                  # cable/chain dragged: 5-14 N at 0.35 m/s
+SIDE_LOAD = dict(payload_kg=(3.0, 4.0), payload_x=(-0.05, 0.05), payload_y=(0.10, 0.12))   # weight on one side (> 2 kg)
+WEAK = dict(weak_wheel_p=1.0, weak_factor=(0.2, 0.4))                             # one motor at 20-40% torque
+LEVELS4 = dict(soap=("gicp_v2", {}, SOAP), puddle=("gicp_v2", {}, PUDDLE), bumps=("gicp_v2", {}, BUMPS),
+               push_hard=("gicp_v2", {}, PUSH_HARD), rope=("gicp_v2", {}, ROPE), drag=("gicp_v2", {}, DRAG),
+               side_load=("gicp_v2", {}, SIDE_LOAD), weak_wheel=("gicp_v2", {}, WEAK),
+               soap_rope=("gicp_v2", {}, {**SOAP, **ROPE}),
+               chaos=("gicp_v2", {}, {**PUDDLE, **PUSH_HARD, **ROPE, **SIDE_LOAD}),
+               chaos_bad=("gicp", ALL_BAD, {**PUDDLE, **PUSH_HARD, **ROPE, **SIDE_LOAD}))
+LEVELS2.update(LEVELS4)
 SCEN = list(pb.SCEN)
 
 

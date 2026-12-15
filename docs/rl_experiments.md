@@ -2389,3 +2389,37 @@ Strafe de 1.2 m a 0.35 m/s sem rampa do cliente (`--step`), firmware acelerando 
   * Achado com `LEDSET <gpio> r g b`: todos os GPIOs livres acesos ao mesmo tempo, 11 cores; o LED ficou azul (candidatos 2, 19, 40, 51).
   * O `LEDID` anterior tinha piscado vermelho, e só o 51 é vermelho entre esses quatro. Confirmado acendendo só o 51 em verde.
   * O `LEDSCAN` dos GPIOs 22, 37 e 44 não acendeu nada, coerente com isso.
+
+### 2026-12-15 19:10: perturbações dos testes de laboratório no simulador (corda, sabão, empurrão, peso de um lado e mais)
+Plano com o orientador: forçar contato ruim e perturbações no robô real e mostrar que o aluno se adapta melhor que o PID+Kalman. Checklist dos ensaios reais em `docs/hw_test_checklist.md`.
+
+**Novo no `EnvCfg`** (tudo desligado por padrão; com tudo desligado, os sorteios aleatórios são os mesmos de antes):
+* `tug_*`: corda. Força horizontal constante no mundo, por `tug_s`, aplicada num ponto da borda da placa (`tug_arm`), então também gira o robô. Usa `apply_links_external_wrench` antes de cada substep.
+* `drag_c`: cabo ou corrente arrastado, F = −c·v no episódio inteiro.
+* `weak_wheel_p` / `weak_factor`: um motor com 20–50% do torque, que perde passos sob carga (aparece no PRIV via `torque`).
+* A corda e o arrasto não estão no PRIV: o professor só vê o efeito.
+
+**Novos níveis em `odom_stress.py`** (`LEVELS4`). Quase todos ficam além das faixas de treino, para medir adaptação e não memória. Robô de ~14.8 kg, tração de ~60–80 N:
+
+| nível | o que simula | parâmetros |
+|---|---|---|
+| `soap` | lona com sabão no chão todo | atrito da superfície 0.12–0.25 (treino ≥ 0.3) |
+| `puddle` | manchas de sabão longas sob 1–4 rodas | 0.3/s, 2–5 s, atrito ×0.05–0.2 |
+| `bumps` | objetos sob as rodas (a roda perde o chão) | 1.5/s, 0.08–0.25 s, atrito ×0–0.05 |
+| `push_hard` | empurrão forte ou colisão | 0.3/s, 0.2–0.5 m/s, até 1.5 rad/s |
+| `rope` | puxão de corda | 0.25/s, 10–40 N, 1–4 s, braço de até 0.2 m |
+| `drag` | cabo arrastado | c = 15–40 N·s/m (5–14 N a 0.35 m/s) |
+| `side_load` | peso de um lado | 3–4 kg a 0.10–0.12 m do centro (treino ≤ 2 kg) |
+| `weak_wheel` | um motor fraco | 20–40% do torque |
+| `soap_rope` | sabão + corda | |
+| `chaos` | manchas + empurrão forte + corda + peso lateral | |
+| `chaos_bad` | `chaos` com odometria `all_bad` | |
+
+**`finetune_student.py --env CHAVE=V[,V]`:** qualquer campo do `EnvCfg` (uma vírgula forma uma tupla).
+
+**Fila na bb8**, com o código novo numa cópia separada (`sim/genesis/rl_lab`) para não mexer na fila em curso:
+* Smoke na CPU agora.
+* Depois do `s18`:
+  * `s19`: receita do `s17` + perturbações no treino (corda 0.1/s de 5–25 N, arrasto 0–15, motor fraco em 15% dos episódios, empurrões até 0.35 m/s, manchas de 0.3–3 s com ×0.05–0.4, carga até 3 kg, atrito do chão a partir de 0.2);
+  * `s19r`: o mesmo com `--res-l2 0.3`;
+  * `eval_lab`: os 26 níveis com `kf`, `s15`, `s17`, `s18a`, `s18b`, `s19` e `s19r`.
