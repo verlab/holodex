@@ -2126,7 +2126,7 @@ Inclui a ida e volta anterior (`pair_20261214_181015`) e mais 5 (`_181446`, `_18
 
 ### CROS 2027 (fontes oficiais: sbrobotica.org/cros2027 e /cros2027/call_for_papers.html, lidas em 2026-12-15)
 - Brazilian Conference on Robotics, da SBRobotica. 3ª edição, São Paulo, 27–30/04/2027. Anais no IEEE Xplore. Os destaques podem ser convidados ao JIRS (South America Topical Collection).
-- **Prazo oficial do manuscrito: 28/12/2026.** As páginas não anunciam nenhuma extensão. O prazo de 11/01/2027 anotado antes não aparece em nenhuma delas e precisa ser confirmado com a organização. Resultado em 23/02/2027 e camera-ready em 07/04/2027.
+- **Prazo oficial do manuscrito: 28/12/2026.** As páginas não anunciam nenhuma extensão. O prazo de 11/01/2027 anotado antes não aparece em nenhuma delas e precisa ser confirmado com a organização. Atualização no mesmo dia: segundo o orientador, que tem contato com os organizadores, o prazo será adiado para 11/01/2027. Esse continua sendo o prazo de trabalho, até sair o aviso oficial. Resultado em 23/02/2027 e camera-ready em 07/04/2027.
 - Só existe full paper: **6 páginas no total**, incluindo as referências. Template IEEE, em inglês, **double-blind**. Submissão pelo CMT, numa trilha geral única.
 - Sobreposição: preprints são permitidos. Paper com DOI conta como publicação arquivada. O CFP não trata de versão estendida de paper de conferência, então o trabalho do LARS 2026 deve ser citado (de forma anonimizada) e o CROS precisa trazer uma contribuição nova.
 - O uso de IA generativa tem de ser declarado nos agradecimentos, citando o sistema e as seções afetadas.
