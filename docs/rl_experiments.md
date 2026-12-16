@@ -2475,3 +2475,33 @@ Observações:
 - O teacher fica bem à frente do kf em todos os níveis de laboratório (rope 14 vs 34, weak_wheel 10 vs 22). Ou seja, existe margem real de correção para um student explorar.
 - O s17, treinado sem essas perturbações, perde do kf em todos os níveis de laboratório, sobretudo drag (29 vs 16) e weak_wheel (28 vs 22). Isso justifica o s19/s19r, treinados com as perturbações novas.
 - Conclusão provisória: o resultado do artigo depende do s19/s19r (fila eval_lab, ETA 2026-12-16 ~13:30).
+
+## 2026-12-16 01:10 — eval_s17seeds: s17 nas sementes 2 e 3 (2048 robôs, base 41)
+
+`runs/eval_s17seeds.txt` (bb8). s15b/s15c = s15 sementes 2/3; s17b/s17c = s17 sementes 2/3; s17 (semente 1) vem de `eval_s17.txt`, mesma base 41 e mesmos níveis (o kf bate com ±0.2 entre as duas avaliações).
+
+| Nível | kf | s15b | s15c | s17 (s1) | s17b | s17c |
+|---|---|---|---|---|---|---|
+| nominal | 8.0 | 9.1 | 8.9 | 11.5 | 9.4 | 10.9 |
+| clean | 6.3 | 4.5 | 4.8 | 4.6 | 4.5 | 4.5 |
+| patch | 12.9 | 13.9 | 13.5 | 16.1 | 14.5 | 16.0 |
+| push | 8.0 | 9.0 | 8.8 | 11.3 | 9.5 | 10.7 |
+| patch_push | 12.5 | 14.0 | 13.6 | 16.0 | 14.5 | 15.9 |
+| clean_patch | 6.5 | 5.7 | 6.2 | 5.2 | 4.9 | 4.9 |
+| all_bad | 20.0 | 17.1 | 17.1 | 18.8 | 17.5 | 18.9 |
+| blind | 41.7 | 30.0 | 28.5 | 39.9 | 37.1 | 37.6 |
+| switch | 10.1 | 10.6 | 10.3 | 12.5 | 11.0 | 12.1 |
+| yaw_scale | 32.6 | 10.7 | 10.0 | 12.7 | 10.3 | 12.4 |
+| moving_obj | 35.7 | 21.4 | 21.3 | 23.6 | 22.2 | 21.9 |
+| tilt | 8.0 | 9.2 | 8.8 | 11.8 | 9.5 | 10.8 |
+| mid_slip | 6.6 | 5.5 | 5.3 | 6.5 | 5.7 | 5.8 |
+| low_slip | 6.4 | 4.8 | 4.7 | 5.2 | 4.8 | 4.8 |
+| low_slip_bad | 18.3 | 10.1 | 10.7 | 8.9 | 9.5 | 8.6 |
+
+(J; teacher 2.8–5.1 e nenhuma queda em nenhum nível.)
+
+Observações:
+- O padrão do s17 se repete nas três sementes. Ganha do kf onde a odometria/escala de yaw é ruim (low_slip_bad 8.6–9.5 vs 18.3, yaw_scale ~10–13 vs 32.6, moving_obj ~22 vs 36) e no clean (4.5 vs 6.3). Perde no nominal (9.4–11.5 vs 8.0), push, tilt e patch (14.5–16.1 vs 12.9).
+- Spread entre sementes do s17: nominal 9.4–11.5, patch 14.5–16.1. A semente 1 foi a pior em nominal/push/tilt; a semente 2 (s17b) fica perto do s15.
+- As perturbações no treino do s17 (patch/push/clean) **não** fecharam a diferença para o kf em patch: s15 (13.5–13.9) continua igual ou melhor que s17 (14.5–16.1). O ganho do s17 é só em low_slip_bad/clean_patch (~1 J).
+- Treino do `s17nd` (receita do s15 + crítico do teacher10, sem distúrbios) terminou às 01:03: it499 rew/s 2.31, |e| 6.9 cm, head 1.75°, std 0.069, sem queda. O s17 no fim teve 2.23 / 7.7 cm. O `eval_s17nd` começou às 01:03 e vai dizer se o crítico sozinho explica a diferença s15→s17.
