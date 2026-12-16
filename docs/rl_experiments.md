@@ -2553,3 +2553,10 @@ Motivação (eval_s18): penalizar a correção em todo lugar aproxima o student 
 - Nada muda no sorteio aleatório do ambiente (contadores novos só, sem rand novo), então s19 e s20 veem os mesmos episódios na mesma semente.
 
 Fila na bb8 (código em `sim/genesis/rl_s20`, cópia do rl_lab + as duas mudanças; o rl_lab segue intocado para o s19r): `s20` (receita do s19 + `--res-l2 1.0 --res-l2-calm`), depois `eval_s20` nos 26 níveis com kf, s17, s18b, s19, s19r e s20 → `S20DONE`. Espera o `S19DONE`. ETA: madrugada de 2026-12-17.
+
+## 2026-12-16 21:10 — robô remontado: motores na P4, roda por roda
+
+- Conectores da frente (FL, FR) ficaram em ordem invertida por limitação da placa (rear 1-2-3 = STEP/DIR/ENA, front 3-2-1). Com os drivers energizados e `en=0`, os da frente ficavam travados (ENA ativo-baixo recebendo o STEP). Corrigido sem mexer em cabo: `FLIP 5` (bits M0=FL e M2=FR) + `REBOOT` → `CFG flip=5 nvs=1`. (A anotação de ontem previa `FLIP 10` para os rear; na montagem real foram os da frente.)
+- Teste com o robô suspenso, um motor por vez, `W` = 1 rad/s por 2 s, na ordem M0..M3: as quatro rodas giraram, na ordem FL, RL, FR, RR, todas no sentido de andar para frente. 2050 passos cada (1019 Hz, ~115° de roda). Sinais corretos, nenhuma inversão (`inv=0,0,0`).
+- `link_stops` subiu para 3 durante a janela da FR, sem cortar o movimento (FR fez os 2050 passos). É o contador de `(bool)Serial` falso com os motores armados. Acompanhar nos próximos testes; se voltar, investigar a detecção de link do USB-Serial-JTAG.
+- I2C do mux (SDA 20, SCL 21) com as duas linhas presas em nível baixo, com a IMU desconectada. Ontem o mux respondia em 0x70. Suspeita: mux sem 3,3 V ou curto após a remontagem. Não afeta os motores.
