@@ -2540,4 +2540,4 @@ Observações:
 
 ### 2026-12-16 12:40: s19r troca para `--res-l2 0.03`
 
-Por causa do resultado acima (res-l2 0.1/1.0 perde todo o ganho em yaw_scale/blind), o `s19r` na fila foi trocado de `--res-l2 0.3` para `--res-l2 0.03` (decisão do Alisson). Editado em `run_s19.sh` na bb8 no mesmo arquivo (o bash da fila está lendo o script); o comentário da linha 2 ainda diz 0.3 e foi deixado assim de propósito para não deslocar o script. Backup: `run_s19.sh.bak-20261216`. O `s19` (sem penalidade) já estava treinando desde ~12:10 e não foi afetado.
+Por causa do resultado acima (res-l2 0.1/1.0 perde todo o ganho em yaw_scale/blind), o `s19r` na fila foi trocado de `--res-l2 0.3` para `--res-l2 0.03` (decisão aprovada). Editado em `run_s19.sh` na bb8 no mesmo arquivo (o bash da fila está lendo o script); o comentário da linha 2 ainda diz 0.3 e foi deixado assim de propósito para não deslocar o script. Backup: `run_s19.sh.bak-20261216`. O `s19` (sem penalidade) já estava treinando desde ~12:10 e não foi afetado.
