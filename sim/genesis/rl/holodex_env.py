@@ -201,6 +201,8 @@ class HolodexEnv:
         self.tug_left = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.tug_F, self.tug_p, self.drag = z(2), z(2), z(1)       # world force, body-frame lever, drag coefficient
         self.wrench = None                                         # (force, torque) per env, held over the substeps
+        self.clean = torch.zeros(n_envs, dtype=torch.bool, device=self.dev)        # clean episode (EnvCfg.clean_prob)
+        self.since_push = torch.full((n_envs,), 10 ** 6, dtype=torch.long, device=self.dev)  # control steps
         assert cfg.act_delay[1] <= DELAY_MAX, f"act_delay up to {DELAY_MAX} steps"
         self.act_buf = z(DELAY_MAX + 1, 4)                         # past actions, newest first
         self.act_k = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
@@ -309,6 +311,8 @@ class HolodexEnv:
         else:
             self.drag[envs] = 0.0
         self.tug_left[envs], self.tug_F[envs] = 0, 0.0
+        self.clean[envs] = clean[:, 0] if clean is not None else False
+        self.since_push[envs] = 10 ** 6
         self.gyro_b[envs] = c.gyro_bias * torch.randn(k, 3, device=self.dev)
         self.gyro_k[envs] = self._u(c.gyro_scale, k, 1)
         for t in (self.wheel_target, self.action, self.last_action, self.last_vel, self.acc_w, self.heading_ref,
@@ -411,7 +415,9 @@ class HolodexEnv:
                 rb.set_friction_ratio((self.friction[changed] * self.patch_mul[changed]).repeat_interleave(14, dim=1),
                                       links, envs_idx=changed)
         if c.push_rate > 0:
+            self.since_push += 1
             hit = (torch.rand(n, device=self.dev) < c.push_rate * c.ctrl_dt).nonzero().flatten()
+            self.since_push[hit] = 0
             if len(hit):
                 k = len(hit)
                 ang, mag = self._u((0.0, 2 * math.pi), k), self._u(c.push_v, k)
@@ -424,6 +430,12 @@ class HolodexEnv:
             self._wrench()
         else:
             self.wrench = None                                    # a level without them follows one with them
+
+    def calm(self, settle_s=1.0):
+        """Robots with nothing to correct right now: clean episode, no friction patch or rope pull, no push in the
+        last settle_s. Training-only label (finetune_student --res-l2-calm); the policy never sees it."""
+        return self.clean & (self.patch_left == 0) & (self.tug_left == 0) & \
+            (self.since_push * self.cfg.ctrl_dt > settle_s)
 
     def _wrench(self):
         """Rope pull and cable drag (EnvCfg.tug_*, drag_c) as one world wrench on the base, for the next control step."""

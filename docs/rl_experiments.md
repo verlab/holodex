@@ -2541,3 +2541,14 @@ Observações:
 ### 2026-12-16 12:40: s19r troca para `--res-l2 0.03`
 
 Por causa do resultado acima (res-l2 0.1/1.0 perde todo o ganho em yaw_scale/blind), o `s19r` na fila foi trocado de `--res-l2 0.3` para `--res-l2 0.03` (decisão aprovada). Editado em `run_s19.sh` na bb8 no mesmo arquivo (o bash da fila está lendo o script); o comentário da linha 2 ainda diz 0.3 e foi deixado assim de propósito para não deslocar o script. Backup: `run_s19.sh.bak-20261216`. O `s19` (sem penalidade) já estava treinando desde ~12:10 e não foi afetado.
+
+## 2026-12-16 14:20 — s20: penalidade na correção só nos trechos calmos (`--res-l2-calm`)
+
+Motivação (eval_s18): penalizar a correção em todo lugar aproxima o student do kf no nominal, mas mata a correção persistente (yaw_scale, blind). A ideia do s20 é penalizar só onde não há nada a corrigir. Assim ele segue o kf quando está tudo bem e corrige livremente no resto. O rótulo "calmo" é privilegiado (só no treino, a política nunca o vê). Ela precisa inferir pela observação se a situação é nominal, que é justamente a adaptação que queremos.
+
+- `HolodexEnv.calm()`: episódio clean (`clean_prob`), sem patch de atrito ativo, sem puxão de corda ativo e sem empurrão no último 1 s.
+- Odometria calma (em `finetune_student.py`): rastreamento não perdido, não cego, sem erro de escala de yaw, não degenerado.
+- Perda: `res_l2 * calm * |correção|²`. Com `clean_prob 0.2`, a fração calma esperada é ~10–15% das amostras, então λ=1.0 (o do s18b) atua com a mesma força por amostra, mas só nelas.
+- Nada muda no sorteio aleatório do ambiente (contadores novos só, sem rand novo), então s19 e s20 veem os mesmos episódios na mesma semente.
+
+Fila na bb8 (código em `sim/genesis/rl_s20`, cópia do rl_lab + as duas mudanças; o rl_lab segue intocado para o s19r): `s20` (receita do s19 + `--res-l2 1.0 --res-l2-calm`), depois `eval_s20` nos 26 níveis com kf, s17, s18b, s19, s19r e s20 → `S20DONE`. Espera o `S19DONE`. ETA: madrugada de 2026-12-17.

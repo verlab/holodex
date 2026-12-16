@@ -59,12 +59,16 @@ def main():
     ap.add_argument("--res-l2", type=float, default=0.0,
                     help="--residual: weight of mean(correction^2) in the policy loss, so the student leaves the "
                          "Kalman controller alone unless correcting pays (2026-12-15, s18)")
+    ap.add_argument("--res-l2-calm", action="store_true",
+                    help="--res-l2 only where nothing needs correcting (HolodexEnv.calm() and Odom calm): follow the "
+                         "Kalman controller when all is well, correct freely otherwise (2026-12-16, s20)")
     ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]",
                     help="any other EnvCfg field, e.g. tug_rate=0.1 tug_f=5,30 (a comma makes a tuple)")
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
     assert a.res_l2 == 0.0 or a.residual, "--res-l2 needs --residual"
+    assert not a.res_l2_calm or a.res_l2 > 0, "--res-l2-calm needs --res-l2"
     gamma, lam, clip = 0.99, 0.95, 0.2
     os.makedirs(a.out, exist_ok=True)
     last = os.path.join(a.out, "last.pt")
@@ -130,7 +134,18 @@ def main():
     bh = torch.zeros(T, N, H, F, device=dev, dtype=torch.float16)
     bx = torch.zeros(T, N, tk["n_in"], device=dev)
     ba, bm = torch.zeros(T, N, 4, device=dev), torch.zeros(T, N, 4, device=dev)
-    br, bd, bv = (torch.zeros(T, N, device=dev) for _ in range(3))
+    br, bd, bv, bc = (torch.zeros(T, N, device=dev) for _ in range(4))
+
+    def odom_calm():
+        """Odometry the Kalman controller can trust: tracking not lost, not blind, no yaw-scale error, not degenerate."""
+        ok = torch.ones(N, dtype=torch.bool, device=dev)
+        if torch.is_tensor(getattr(feat, "lost", None)):
+            ok &= feat.lost == 0
+        for k in ("blind", "degen"):
+            if torch.is_tensor(getattr(feat, k, None)):
+                ok &= ~getattr(feat, k)
+        ys = getattr(feat, "yaw_scale", 0.0)
+        return ok & (ys == 0) if torch.is_tensor(ys) else ok & (ys == 0.0)
     new_log = not (resume and os.path.exists(os.path.join(a.out, "log.csv")))
     log_f = open(os.path.join(a.out, "log.csv"), "w" if new_log else "a", newline="")
     log = csv.writer(log_f)
@@ -148,6 +163,8 @@ def main():
                 mu, v = mean(hist), ac.value(x)
                 act = mu + std * torch.randn_like(mu)
                 bh[t], bx[t], ba[t], bm[t], bv[t] = hist, x, act, mu, v
+                if a.res_l2_calm:
+                    bc[t] = (env.calm() & odom_calm()).float()
                 obs, priv, rew, done, info = env.step(act)
                 stat += torch.stack([rew.mean() / env.cfg.ctrl_dt, 100 * priv[:, PRIV["pos_err"]].norm(dim=-1).mean(),
                                      57.2958 * priv[:, PRIV["heading_err"]].abs().mean(), info["fell"].float().sum() * T,
@@ -167,6 +184,7 @@ def main():
             adv = adv.flatten()
             adv = (adv - adv.mean()) / (adv.std() + 1e-8)
         fh, fx, fa, fm = bh.flatten(0, 1), bx.flatten(0, 1), ba.flatten(0, 1), bm.flatten(0, 1)
+        fc = bc.flatten()
         logp0 = torch.distributions.Normal(fm, std).log_prob(fa).sum(-1)
         for _ in range(5):                                    # critic: cheap MLP, large minibatches
             for mb in torch.randperm(len(fx), device=dev).chunk(4):
@@ -189,7 +207,8 @@ def main():
                         pg = -torch.min(ratio * adv[part], ratio.clamp(1 - clip, 1 + clip) * adv[part]).sum() / len(mb)
                         if a.res_l2:
                             corr = mu_p - h[:, -1, st.n_obs - 4:st.n_obs]
-                            pg = pg + a.res_l2 * (corr ** 2).sum(-1).sum() / len(mb)
+                            c2 = (corr ** 2).sum(-1)
+                            pg = pg + a.res_l2 * ((c2 * fc[part]) if a.res_l2_calm else c2).sum() / len(mb)
                         pg.backward()
                         with torch.no_grad():
                             kl += torch.distributions.kl_divergence(torch.distributions.Normal(fm[part], std), d).sum() / len(mb)
@@ -208,7 +227,7 @@ def main():
         if it % 10 == 0:
             print(f"it {it:4d} | {time.time() - t0:.1f} s | rew/s {s[0]:6.3f} |e| {s[1]:5.1f} cm |head| {s[2]:.2f} deg "
                   f"fell {int(s[3])} | vf {row[6]:.3f} kl {row[7]:.4f} lr {lr:.1e} std {row[9]:.3f} change {s[4]:.2f} "
-                  f"corr {s[5]:.3f}", flush=True)
+                  f"corr {s[5]:.3f}" + (f" calm {fc.mean():.2f}" if a.res_l2_calm else ""), flush=True)
         if it % a.save_every == 0:
             save(os.path.join(a.out, f"model_{it:05d}.pt"), it, full=False)
         save(last, it)
