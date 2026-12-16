@@ -30,7 +30,7 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.2.0";
+static const char* FW_NAME = "holodex-p4 2.2.1";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -596,7 +596,7 @@ void setup() {
     imu::begin();
     Serial.println("[MOT] motors DISABLED at boot (send ENABLE)");
 
-    link_was_up = (bool)Serial;
+    link_was_up = HWCDC::isPlugged();
 }
 
 /** All commands arrive over USB, one per line (wifi_test took motion commands over UDP only). */
@@ -636,7 +636,10 @@ void loop() {
     }
 
     // Link loss: the host stopped polling the USB port (unplugged, or the Orange Pi went down)
-    const bool up = (bool)Serial;
+    // 2.2.1: host SOFs (usb_serial_jtag_is_connected), not (bool)Serial: with setTxTimeoutMs(0) HWCDC marks itself
+    // disconnected whenever one write does not fit the TX ring, so (bool)Serial flickered while driving (link_stops=3
+    // at 0.35 m/s, 2026-12-16). A hung host program is the 500 ms command watchdog's job.
+    const bool up = HWCDC::isPlugged();
     if (!up && (wd_armed || anyRunning())) {
         stopAll(false, "link");
         ++link_stops;
