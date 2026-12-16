@@ -33,8 +33,9 @@ equivalência com uma gravação do simulador.
 5. `goal = clamp(IK·cmd + 10·a, ±25 rad/s)`; alvo da roda com rampa de 50 rad/s² (o firmware simulado) → `W` para a P4.
 
 Rodas no runtime: FL, FR, RL, RR, + = rola para a frente (como no sim). Mapa para os motores da P4
-(`sources.MOTOR_MAP`): M0 = −FL, M1 = −RL, M2 = +FR, M3 = +RR (mapa medido no robô antigo). **Na placa nova os
-conectores mudaram: medir um motor por vez antes de confiar** (`FLIP` no firmware se RL/RR estiverem invertidos).
+(`sources.MOTOR_MAP`): M0 = +FL, M1 = +RL, M2 = +FR, M3 = +RR. Desde o holodex-p4 2.2.0 o protocolo inteiro (`W`, `V`,
+`cmd_hz`/`act_hz`/`pos`) fala "+ = rola para a frente"; o sinal elétrico de cada motor fica no firmware (`SIGN <máscara>`,
+NVS). Placa P4 medida em 2026-12-16, um motor por vez: `SIGN 0`, `FLIP 5` (conectores da frente com STEP/ENA trocados).
 
 ## Fontes de odometria (`--odom`)
 

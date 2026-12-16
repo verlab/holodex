@@ -30,7 +30,7 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.1.1";
+static const char* FW_NAME = "holodex-p4 2.2.0";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -60,11 +60,13 @@ static MotorPins pins[4] = {PINS[0], PINS[1], PINS[2], PINS[3]};  // PINS after 
 //   FL = vx - vy - L wz, RL = vx + vy - L wz, FR = vx + vy + L wz, RR = vx - vy + L wz
 // times the electrical forward sign (-1,-1,+1,+1). The legacy NVS motor_sign / invert flags are ignored.
 // If +vy strafes right on the floor the rollers have the other handedness: negate KY.
-// P4 port: the electrical sign depends on how the new connectors are wired. Check one motor at a
-// time with W before driving the robot.
-static const float KX[4] = {-1.f, -1.f, +1.f, +1.f};
-static const float KY[4] = {+1.f, -1.f, +1.f, -1.f};
-static const float KW[4] = {+1.f, +1.f, +1.f, +1.f};
+// P4 port, 2.2.0: the protocol speaks the rolling-forward sense only (W, V, STATUS cmd_hz/act_hz/pos: + = the
+// wheel rolls the robot forward). The electrical sign of each motor lives in NVS "sign" (SIGN <mask>, bit i = motor
+// i's electrical + rolls backward) and is applied only where steps are issued and read back. P4 board 2026-12-16:
+// every motor rolls forward on electrical + -> mask 0. (The wifi_test robot was mask 3.)
+static const float KX[4] = {+1.f, +1.f, +1.f, +1.f};
+static const float KY[4] = {-1.f, +1.f, +1.f, -1.f};
+static const float KW[4] = {-1.f, -1.f, +1.f, +1.f};
 
 // ---------------------------------------------------------------------------
 // Config: legacy defaults, overridden read-only from NVS namespace "holodex".
@@ -81,6 +83,7 @@ struct Config {
     bool inv_vx = false, inv_vy = false, inv_w = false;
     int8_t ms[4] = {1, 1, 1, 1};
     uint8_t flip = 0;
+    uint8_t sign = 0;  // bit i: motor i's electrical + rolls the wheel backward (NVS "sign", SIGN <mask>)
     int8_t led = 51;  // GPIO of the board's RGB status LED (found with LEDID/LEDSET, 2026-12-15); NVS "led" / LED, -1 = none
     bool from_nvs = false;
 
@@ -97,6 +100,7 @@ struct Config {
             if (p.isKey("max_hz")) max_hz = p.getUInt("max_hz", max_hz);
             if (p.isKey("max_acc")) max_acc = p.getUInt("max_acc", max_acc);
             if (p.isKey("flip")) flip = p.getUChar("flip", 0) & 0x0F;
+            if (p.isKey("sign")) sign = p.getUChar("sign", 0) & 0x0F;
             if (p.isKey("led")) led = p.getChar("led", -1);
             // legacy inv_* / ms* keys are NOT read: the sign tables above encode the measured wiring
             p.end();
@@ -213,7 +217,7 @@ static void applyHz(const float hz[4]) {
         }
         nonzero = true;
         m->setSpeedInHz((uint32_t)lroundf(fabsf(h)));
-        if (h > 0.f) {
+        if ((h > 0.f) == (cfg.ms[i] > 0)) {  // electrical sign applied here only
             m->runForward();
         } else {
             m->runBackward();
@@ -250,7 +254,7 @@ static bool twistToHz(float vx, float vy, float wz, float hz[4]) {
     const float k = cfg.hzPerRadS() / cfg.r_m;  // (m/s rim speed) -> step Hz
     const float lw = cfg.lx_m + cfg.ly_m;
     for (int i = 0; i < 4; ++i) {
-        hz[i] = cfg.ms[i] * k * (KX[i] * vx + KY[i] * vy + KW[i] * lw * wz);
+        hz[i] = k * (KX[i] * vx + KY[i] * vy + KW[i] * lw * wz);
     }
     return limitHz(hz) || clamped;
 }
@@ -339,8 +343,8 @@ static void handlePacket(char* msg) {
         float act[4];
         long pos[4];
         for (int i = 0; i < 4; ++i) {
-            act[i] = motors[i] ? motors[i]->getCurrentSpeedInMilliHz() * 1e-3f : 0.f;
-            pos[i] = motors[i] ? (long)motors[i]->getCurrentPosition() : 0;
+            act[i] = motors[i] ? cfg.ms[i] * motors[i]->getCurrentSpeedInMilliHz() * 1e-3f : 0.f;
+            pos[i] = motors[i] ? cfg.ms[i] * (long)motors[i]->getCurrentPosition() : 0;
         }
         const long age = last_motion_us < 0 ? -1 : (long)((t - last_motion_us) / 1000);
         reply("STATUS %lld en=%d up_ms=%lu age_ms=%ld cmd_hz=%.0f,%.0f,%.0f,%.0f "
@@ -401,6 +405,26 @@ static void handlePacket(char* msg) {
             p.putUChar("flip", (uint8_t)mask);
             p.end();
             reply("ACK FLIP %lld mask=%ld (REBOOT to apply)", (long long)t, mask);
+        }
+    } else if (!strcasecmp(tok, "SIGN")) {  // SIGN [mask]: bit i = motor i's electrical + rolls its wheel backward
+        const char* v = strtok(nullptr, " \t\r\n");
+        if (!v) {
+            reply("SIGN %lld mask=%u (bits M0=FL M1=RL M2=FR M3=RR)", (long long)t, (unsigned)cfg.sign);
+            return;
+        }
+        char* end = nullptr;
+        const long mask = strtol(v, &end, 0);
+        Preferences p;
+        if (enabled) {
+            reply("NACK SIGN %lld enabled (send DISABLE first)", (long long)t);
+        } else if (end == v || *end != '\0' || mask < 0 || mask > 15) {
+            reply("NACK SIGN %lld mask 0..15", (long long)t);
+        } else if (!p.begin("holodex", false)) {
+            reply("ERR SIGN nvs open failed");
+        } else {
+            p.putUChar("sign", (uint8_t)mask);
+            p.end();
+            reply("ACK SIGN %lld mask=%ld (REBOOT to apply)", (long long)t, mask);
         }
     } else if (!strcasecmp(tok, "LEDSCAN")) {  // LEDSCAN [from] [to] [ms]: WS2812 white on each free GPIO in turn
         const char* a1 = strtok(nullptr, " \t\r\n");
@@ -508,10 +532,10 @@ static void handlePacket(char* msg) {
         }
     } else if (!strcasecmp(tok, "CFG")) {
         reply("CFG %lld fw=%s r=%.4f lx=%.4f ly=%.4f spr=%.0f max_vx=%.3f max_vy=%.3f max_w=%.3f "
-              "max_hz=%lu max_acc=%lu inv=%d,%d,%d ms=%d,%d,%d,%d flip=%u nvs=%d",
+              "max_hz=%lu max_acc=%lu inv=%d,%d,%d ms=%d,%d,%d,%d flip=%u sign=%u nvs=%d",
               (long long)t, FW_NAME, cfg.r_m, cfg.lx_m, cfg.ly_m, cfg.spr, cfg.max_vx, cfg.max_vy,
               cfg.max_w, (unsigned long)cfg.max_hz, (unsigned long)cfg.max_acc, cfg.inv_vx,
-              cfg.inv_vy, cfg.inv_w, cfg.ms[0], cfg.ms[1], cfg.ms[2], cfg.ms[3], (unsigned)cfg.flip, cfg.from_nvs);
+              cfg.inv_vy, cfg.inv_w, cfg.ms[0], cfg.ms[1], cfg.ms[2], cfg.ms[3], (unsigned)cfg.flip, (unsigned)cfg.sign, cfg.from_nvs);
     } else {
         reply("ERR unknown %s", tok);
     }
@@ -530,6 +554,7 @@ void setup() {
     cfg.load();
     for (int i = 0; i < 4; ++i) {
         if (cfg.flip >> i & 1) std::swap(pins[i].step, pins[i].ena);
+        cfg.ms[i] = (cfg.sign >> i & 1) ? -1 : 1;
     }
 
     Serial.setTxTimeoutMs(0);  // never block the loop (and the watchdog) when nobody reads the port

@@ -189,7 +189,8 @@ class Link:
 # If +vy strafes RIGHT on the floor, the rollers are the other handedness: run with --flip-vy.
 R_WHEEL, LX, LY = 0.06, 0.19, 0.195
 MAX_V, MAX_W, MAX_WHEEL = 0.35, 1.5, 11.0          # m/s, rad/s, wheel rad/s (12000 step/s = 11.8)
-FWD = (-1, -1, +1, +1)                              # electrical sign of "wheel forward" per motor M0..M3
+FWD = (+1, +1, +1, +1)                              # sign of "wheel forward" per motor M0..M3 on the wire:
+# holodex-p4 >= 2.2.0 applies the electrical sign itself (NVS SIGN); the old ESP32 wifi_test robot was (-1, -1, +1, +1)
 CORNER = ((1, -1, -1), (1, +1, -1), (1, +1, +1), (1, -1, +1))   # (cx, cy, cw) for M0..M3 = FL, RL, FR, RR
 FLIP_VY = False
 

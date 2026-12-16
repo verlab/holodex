@@ -19,9 +19,9 @@ import client as fw  # noqa: E402  (Link: serial/UDP text protocol, IMU stream p
 HZ_PER_RAD_S = 6400 / (2 * math.pi)            # firmware spr / 2 pi
 FW_MAX_ACC = 30000                             # [step Hz/s] largest ACC the firmware takes = 29.5 rad/s^2
 # Firmware motor i <- (sim wheel index, sign). Sim wheels: FL, FR, RL, RR, + = rolls forward. Firmware: M0=FL, M1=RL,
-# M2=FR, M3=RR, electrical + turns the left wheels backward (wifi_test map measured 2026-12-04, client.py KX).
-# The P4 board has new connectors: re-measure one motor at a time before trusting it (holodex check).
-MOTOR_MAP = ((0, -1), (2, -1), (1, +1), (3, +1))
+# M2=FR, M3=RR. holodex-p4 >= 2.2.0 speaks the rolling-forward sense on the wire (W, cmd_hz/act_hz/pos); the
+# electrical sign of each motor is the firmware's NVS "sign" mask (SIGN). Measured on the P4 robot 2026-12-16.
+MOTOR_MAP = ((0, +1), (2, +1), (1, +1), (3, +1))
 MOTION_CMDS = {"ENABLE", "W", "V", "ACC"}
 
 
