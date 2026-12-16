@@ -2537,3 +2537,7 @@ Observações:
 - **res-l2 faz o que promete em nominal**: s18b fica a 0.3–0.4 J do kf em nominal/push/tilt/patch (melhor student até aqui nesses níveis), e s18a fica no meio.
 - **Resultado estranho: com res-l2, blind e yaw_scale ficam iguais ou piores que o kf** (blind 41.7 = kf exatamente nos dois; yaw_scale 35.2/33.8 vs kf 32.6), enquanto s15/s17/s17nd ganham ~3x ali (10–13). Até s18a, com correção média igual à do s17, perde todo o ganho em yaw_scale/blind. Hipótese: a penalidade é uniforme nos 4 canais e na escala da ação, então correção persistente (erro de escala de yaw, odometria cega) é sempre cara, enquanto correção transitória (patch, slip) sai barata. Ou seja, res-l2 troca adaptação lenta por fidelidade ao kf.
 - Implicação para a fila: `s19r` usa `--res-l2 0.3` e provavelmente vai perder yaw_scale/blind do mesmo jeito. Se o objetivo é o artigo ("student adapta melhor que o kf"), a penalidade deveria ser só nos canais/situações transitórias, ou bem menor (≤0.03).
+
+### 2026-12-16 12:40: s19r troca para `--res-l2 0.03`
+
+Por causa do resultado acima (res-l2 0.1/1.0 perde todo o ganho em yaw_scale/blind), o `s19r` na fila foi trocado de `--res-l2 0.3` para `--res-l2 0.03` (decisão do Alisson). Editado em `run_s19.sh` na bb8 no mesmo arquivo (o bash da fila está lendo o script); o comentário da linha 2 ainda diz 0.3 e foi deixado assim de propósito para não deslocar o script. Backup: `run_s19.sh.bak-20261216`. O `s19` (sem penalidade) já estava treinando desde ~12:10 e não foi afetado.
