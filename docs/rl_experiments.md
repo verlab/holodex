@@ -2505,3 +2505,35 @@ Observações:
 - Spread entre sementes do s17: nominal 9.4–11.5, patch 14.5–16.1. A semente 1 foi a pior em nominal/push/tilt; a semente 2 (s17b) fica perto do s15.
 - As perturbações no treino do s17 (patch/push/clean) **não** fecharam a diferença para o kf em patch: s15 (13.5–13.9) continua igual ou melhor que s17 (14.5–16.1). O ganho do s17 é só em low_slip_bad/clean_patch (~1 J).
 - Treino do `s17nd` (receita do s15 + crítico do teacher10, sem distúrbios) terminou às 01:03: it499 rew/s 2.31, |e| 6.9 cm, head 1.75°, std 0.069, sem queda. O s17 no fim teve 2.23 / 7.7 cm. O `eval_s17nd` começou às 01:03 e vai dizer se o crítico sozinho explica a diferença s15→s17.
+
+## 2026-12-16 12:15 — eval_s17nd e eval_s18 (2048 robôs, base 41)
+
+`runs/eval_s17nd.txt` e `runs/eval_s18.txt` (bb8). s17nd = receita do s15 + crítico do teacher10, sem distúrbios. s18a/s18b = s17 + `--res-l2` 0.1/1.0 (penalidade em mean(correção²) na perda da política). Valores de kf/s15/s17 de cada avaliação; diferem ±0.5 entre as duas.
+
+| Nível | kf | s15 | s17 | s17nd | s18a | s18b |
+|---|---|---|---|---|---|---|
+| nominal | 7.6–8.0 | 9.2 | 11.2–11.6 | 9.0 | 10.4 | 8.4 |
+| clean | 6.1–6.3 | 5.5 | 4.4 | 5.3 | 4.3 | 5.8 |
+| patch | 12.3–12.9 | 14.5 | 16.0 | 13.8 | 15.1 | 13.3 |
+| push | 7.9–8.0 | 9.3 | 11.4 | 9.0 | 10.4 | 8.3 |
+| patch_push | 12.5–13.0 | 14.5 | 16.1 | 14.0 | 14.8 | 13.6 |
+| clean_patch | 6.3 | 6.7 | 4.9 | 6.8 | (pendente) | (pendente) |
+| all_bad | 19.2–20.0 | 17.2 | 18.8 | 16.9 | 19.9 | 19.3 |
+| blind | 41.4–41.7 | 29.5 | 39.7 | 29.5 | **41.7** | **41.7** |
+| switch | 9.9–10.1 | 10.8 | 12.5 | 10.4 | 11.7 | 10.3 |
+| yaw_scale | 32.6–32.9 | 10.7 | 12.6 | 10.3 | **35.2** | **33.8** |
+| moving_obj | 35.7–36.0 | 21.1 | 23.5 | 21.0 | 24.3 | 32.8 |
+| tilt | 7.6–8.0 | 9.4 | 11.5 | 9.1 | 10.5 | 8.3 |
+| mid_slip | 6.4–6.6 | 5.8 | 6.4 | 5.8 | 6.0 | 6.4 |
+| low_slip | 6.2–6.4 | 5.3 | 5.1 | 5.6 | 4.9 | 5.9 |
+| low_slip_bad | 18.2–18.3 | 10.6 | 8.8 | 11.6 | 9.6 | 17.0 |
+
+(J; nenhuma queda.)
+
+Treinos: s18a it499 rew/s 2.20, |e| 8.0 cm, corr 0.23 (igual ao s17); s18b it499 rew/s 1.92, |e| 10.3 cm, corr 0.06 e std preso no piso 0.05 desde ~it250.
+
+Observações:
+- **s17nd ≈ s15** em todos os níveis (nominal 9.0 vs 9.2, patch 13.8 vs 14.5, blind 29.5 vs 29.5). O crítico do teacher10 não muda nada sozinho. A piora do s17 em nominal/push/tilt/patch (+2 J) vem dos distúrbios no treino (patch/push/clean), que só compram ganho em clean/clean_patch/low_slip_bad.
+- **res-l2 faz o que promete em nominal**: s18b fica a 0.3–0.4 J do kf em nominal/push/tilt/patch (melhor student até aqui nesses níveis), e s18a fica no meio.
+- **Resultado estranho: com res-l2, blind e yaw_scale ficam iguais ou piores que o kf** (blind 41.7 = kf exatamente nos dois; yaw_scale 35.2/33.8 vs kf 32.6), enquanto s15/s17/s17nd ganham ~3x ali (10–13). Até s18a, com correção média igual à do s17, perde todo o ganho em yaw_scale/blind. Hipótese: a penalidade é uniforme nos 4 canais e na escala da ação, então correção persistente (erro de escala de yaw, odometria cega) é sempre cara, enquanto correção transitória (patch, slip) sai barata. Ou seja, res-l2 troca adaptação lenta por fidelidade ao kf.
+- Implicação para a fila: `s19r` usa `--res-l2 0.3` e provavelmente vai perder yaw_scale/blind do mesmo jeito. Se o objetivo é o artigo ("student adapta melhor que o kf"), a penalidade deveria ser só nos canais/situações transitórias, ou bem menor (≤0.03).
