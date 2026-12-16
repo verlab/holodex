@@ -2546,9 +2546,10 @@ Por causa do resultado acima (res-l2 0.1/1.0 perde todo o ganho em yaw_scale/bli
 
 Motivação (eval_s18): penalizar a correção em todo lugar aproxima o student do kf no nominal, mas mata a correção persistente (yaw_scale, blind). A ideia do s20 é penalizar só onde não há nada a corrigir. Assim ele segue o kf quando está tudo bem e corrige livremente no resto. O rótulo "calmo" é privilegiado (só no treino, a política nunca o vê). Ela precisa inferir pela observação se a situação é nominal, que é justamente a adaptação que queremos.
 
-- `HolodexEnv.calm()`: episódio clean (`clean_prob`), sem patch de atrito ativo, sem puxão de corda ativo e sem empurrão no último 1 s.
-- Odometria calma (em `finetune_student.py`): rastreamento não perdido, não cego, sem erro de escala de yaw, não degenerado.
-- Perda: `res_l2 * calm * |correção|²`. Com `clean_prob 0.2`, a fração calma esperada é ~10–15% das amostras, então λ=1.0 (o do s18b) atua com a mesma força por amostra, mas só nelas.
+- `HolodexEnv.calm()`: regime nominal = física sorteada de sempre, mas sem patch de atrito ativo, sem puxão de corda ativo, sem empurrão no último 1 s, sem roda fraca e com piso ≥ 0.3 (faixa do treino antigo).
+- Odometria calma (em `finetune_student.py`): rastreamento não perdido, não cego e sem erro de escala de yaw. A geometria degenerada fica dentro, porque faz parte da odometria gicp_v2 do nível nominal.
+- Perda: `res_l2 * calm * |correção|²`, com λ=1.0 (o do s18b): mesma força por amostra, mas só nas calmas.
+- Primeira versão exigia também episódio clean e odometria não degenerada. Deu só ~5% de amostras calmas (1% no smoke), e o nível nominal da avaliação nem é clean (tem a física sorteada normal). Diagnóstico na bb8 (128 robôs × 150 passos): clean 0.28, sem patch 0.87, sem corda 0.92, sem empurrão 0.92, não perdido 0.71, não cego 0.91, sem yaw_scale 0.64, não degenerado 0.61. Com a definição final: sem roda fraca 0.88, piso ≥ 0.3 0.90, ambiente calmo 0.58, **calmo total 0.25**. Smoke CPU (64 robôs, 3 iterações) passou: calm 0.35 no it 0, FT_EXIT=0.
 - Nada muda no sorteio aleatório do ambiente (contadores novos só, sem rand novo), então s19 e s20 veem os mesmos episódios na mesma semente.
 
 Fila na bb8 (código em `sim/genesis/rl_s20`, cópia do rl_lab + as duas mudanças; o rl_lab segue intocado para o s19r): `s20` (receita do s19 + `--res-l2 1.0 --res-l2-calm`), depois `eval_s20` nos 26 níveis com kf, s17, s18b, s19, s19r e s20 → `S20DONE`. Espera o `S19DONE`. ETA: madrugada de 2026-12-17.

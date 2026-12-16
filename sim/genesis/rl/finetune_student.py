@@ -137,13 +137,13 @@ def main():
     br, bd, bv, bc = (torch.zeros(T, N, device=dev) for _ in range(4))
 
     def odom_calm():
-        """Odometry the Kalman controller can trust: tracking not lost, not blind, no yaw-scale error, not degenerate."""
+        """Odometry the Kalman controller can trust: tracking not lost, not blind, no yaw-scale error (degenerate
+        geometry stays: it is part of the nominal gicp_v2 odometry)."""
         ok = torch.ones(N, dtype=torch.bool, device=dev)
         if torch.is_tensor(getattr(feat, "lost", None)):
             ok &= feat.lost == 0
-        for k in ("blind", "degen"):
-            if torch.is_tensor(getattr(feat, k, None)):
-                ok &= ~getattr(feat, k)
+        if torch.is_tensor(getattr(feat, "blind", None)):
+            ok &= ~feat.blind
         ys = getattr(feat, "yaw_scale", 0.0)
         return ok & (ys == 0) if torch.is_tensor(ys) else ok & (ys == 0.0)
     new_log = not (resume and os.path.exists(os.path.join(a.out, "log.csv")))
