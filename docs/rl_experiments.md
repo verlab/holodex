@@ -2454,3 +2454,24 @@ Plano com o orientador: forçar contato ruim e perturbações no robô real e mo
   * velocidade das rodas: vem dos passos gerados, sem passos perdidos;
   * eixos da IMU: supostos iguais aos do robô;
   * mapa dos motores: o da placa antiga, a medir na P4.
+
+## 2026-12-15 20:40 — smoke da avaliação de laboratório (CPU, 32 robôs)
+
+Teste de fumaça do eval_lab na bb8 (cópia rl_lab), só para validar o código das perturbações novas. Amostra pequena (32 robôs), então os números são indicativos, não resultado.
+
+| Nível | ik | teacher | kf | s17 |
+|---|---|---|---|---|
+| nominal | — | 3.8 | 7.5 | 9.3 |
+| soap | 89.9 | 10.7 | 16.1 | 17.8 |
+| rope | 103.9 | 14.1 | 33.5 | 37.8 |
+| drag | 97.1 | 14.4 | 16.4 | 29.0 |
+| weak_wheel | 116.2 | 9.8 | 21.5 | 27.7 |
+| chaos | 218.5 | 86.3 | 124.9 | 155.0 |
+
+(J; nenhuma queda em nenhum nível.)
+
+Observações:
+- O código das perturbações funciona: corda, arrasto, roda fraca e sabão degradam muito o ik e todos rodaram sem queda nem erro (FT_EXIT=0 e eval completo).
+- O teacher fica bem à frente do kf em todos os níveis de laboratório (rope 14 vs 34, weak_wheel 10 vs 22). Ou seja, existe margem real de correção para um student explorar.
+- O s17, treinado sem essas perturbações, perde do kf em todos os níveis de laboratório, sobretudo drag (29 vs 16) e weak_wheel (28 vs 22). Isso justifica o s19/s19r, treinados com as perturbações novas.
+- Conclusão provisória: o resultado do artigo depende do s19/s19r (fila eval_lab, ETA 2026-12-16 ~13:30).
