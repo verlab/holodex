@@ -2566,3 +2566,17 @@ Fila na bb8 (código em `sim/genesis/rl_s20`, cópia do rl_lab + as duas mudanç
 - **2.2.0:** `V 0.05 0 0` (frente) mandou `cmd_hz = -849,-849,849,849`: a tabela de cinemática ainda tinha o sinal elétrico do robô antigo (o "+" girava as rodas da esquerda para trás). Na placa P4 todo motor rola para a frente no "+" (teste roda por roda). Agora o protocolo inteiro (`W`, `V`, `cmd_hz`/`act_hz`/`pos`) fala "+ = rola para a frente", e o sinal elétrico fica no firmware (`SIGN <máscara>`, NVS, 0 na placa P4). Runtime (`MOTOR_MAP`) e client (`FWD`) passaram a +1 em todas as rodas. Commit 34be82a.
 - Robô no chão: strafe +y a 0,05 m/s por 3 s foi para a esquerda (correto, rodas FL/RR para trás, RL/FR para a frente). Strafe −y a 0,35 m/s (1,5 s de comando, rampa de 0,9 s) andou ~37 cm de passos. O `STOP` é parada de emergência (forceStop, de 0,35 m/s a zero em <0,15 s) e o robô parou bruscamente; parada normal agora é `V 0 0 0` (rampa). Strafe +y a 0,35 m/s, ~2 m de passos (34295 por roda), parada em rampa de ~1,2 s.
 - **2.2.1:** `link_stops` subiu para 3 de novo no meio do strafe de 2 m (`stop=link`, o próximo `V` religou). Causa no core Arduino (HWCDC.cpp): com `setTxTimeoutMs(0)`, uma escrita que não cabe inteira no ring de TX põe `connected = false`, e `(bool)Serial` pisca. A detecção de link agora usa `HWCDC::isPlugged()` (SOF do host, `usb_serial_jtag_is_connected`); programa travado no host continua coberto pelo watchdog de 500 ms. Gravado na P4 (`CFG fw=holodex-p4 2.2.1 flip=5 sign=0`).
+
+## 2026-12-16 23:05 — chão: o comando de giro anda para frente (montagem das rodas)
+
+Testes no chão com a 2.2.1 (`sign=0`), todos com parada em rampa e `link_stops=0` (correção do link confirmada):
+
+| Comando (sentido "+ = rola para frente" do firmware) | Rodas (FL, RL, FR, RR) | O robô fez |
+|---|---|---|
+| `V 0 0.35 0`, ~2 m | −, +, +, − | foi para a esquerda, reto |
+| `V 0 0 1.0` / `0.3` / `1.5` | −, −, +, + | **foi para frente** (5 m a 0,58 m/s, "foi bom") |
+| `V 0.1 0 0` | +, +, +, + | movimento estranho |
+
+Rodas para trás não empurram o robô para frente em roda mecanum (a força de tração tem componente no sentido do aro), então no padrão de giro as rodas da esquerda estavam de fato rolando para frente: o "+" elétrico dos motores da esquerda gira a roda para trás. É o mesmo sinal do robô antigo (`FWD = -1,-1,+1,+1`, medido em 2026-12-04); a leitura "todas para frente" do teste suspenso provavelmente se enganou nas rodas da esquerda (efeito visual dos roletes). Com só isso, porém, o strafe daria rodas reais (+, −, +, −), que numa montagem em X padrão não move o robô. A única montagem consistente com as três observações: **sinal elétrico da esquerda invertido e rodas FL/RL trocadas** (tipo de rolete s = +1, −1, +1, −1 em FL, RL, FR, RR, em vez do X padrão −1, +1, +1, −1). Nela: giro → frente pura; strafe → +y puro; frente → (−1)·vx + giro (ré com giro, o "estranho").
+
+Correção proposta (pendente, o robô ficou parado): trocar fisicamente as rodas FL e RL e gravar `SIGN 3` (+ `REBOOT`). Não corrigir só no software: as políticas são treinadas com o X padrão, e na montagem atual as rodas da esquerda quase não contribuem para o giro (lx ≈ ly). Conferência visual: os roletes da FL e da FR devem ser espelhados, não paralelos. Depois, validar devagar no chão: frente, strafe para a esquerda e giro.
