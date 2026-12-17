@@ -2674,3 +2674,15 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
 
   * Frente/trás: o robô anda ~4,5% a mais que as rodas dizem (raio efetivo ~6,27 cm, ou escala do OptiTrack); strafe bate com as rodas (+0,6%), o que com raio 6,27 cm seria ~4% de escorregamento lateral. Trena ainda necessária para separar.
   * GICP: +2–6% na frente, **+19% no strafe** em relação ao OptiTrack, e ±1° de yaw no strafe. A IMU fica a <0,5° do OptiTrack.
+- 22:45: TF real da câmera (base_link→camera_link x 0,24, z 0,11; base_link no eixo das rodas, câmera a 17 cm do chão); IMU a 3,5 cm atrás do centro (imu_link x −0,035). Novo `hwlab/mapping/p4_bridge.py` (dono da serial da P4: publica `/imu/data` ~79 Hz e `/odom/wheel` 20 Hz, recebe `/holodex/cmd`) e `odom_legs.py` (trechos com rodas × GICP × IMU × OptiTrack, log JSONL). GICP agora usa giroscópio + rodas como chute inicial.
+
+| Trecho | Rodas | GICP | OptiTrack | Yaw: rodas / GICP / IMU / OptiTrack |
+|---|---|---|---|---|
+| frente 1 m (sem IMU/rodas no GICP, cena aberta ~260 pts) | 1,016 | 1,182 | 1,056 | 0 / +4,1 / +1,0 / +0,9° |
+| trás 1 m (com IMU+rodas) | 1,007 | 1,131 | 1,045 | 0 / −0,0 / −0,2 / +0,3° |
+| giro 360° 0,3 rad/s | — | 0,472 m falsos | 0,002 | 360,8 / 359,0 / 356,2 / 360,8° |
+| frente 1 m | 1,007 | 1,191 | 1,048 | 0 / +6,0 / −0,3 / +1,0° |
+
+  * Com o giroscópio, o GICP passou de 338° para 359° na volta (OptiTrack 360,8°). Ainda acumula 0,47 m de translação falsa numa volta e erra +8 a +14% na distância (strafe antes: +19%). Como o erro é de escala e aparece mesmo com a TF real, a suspeita principal passa a ser a **escala da profundidade da Astra** (todo o cenário escalado → translação escalada). Teste: distância câmera→parede pela trena × profundidade medida.
+  * OptiTrack × rodas: +3,8% e +4,1% em 1 m (antes +3,9% e +4,5%): consistente; raio efetivo ~6,24 cm ou escala do Motive. Falta a trena.
+  * IMU integrada pela ponte: 356,2° na volta (antes 358,4–358,7° lendo a serial direto); a ponte entrega ~79 Hz de 100, a investigar.
