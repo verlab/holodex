@@ -2610,3 +2610,16 @@ Observações (parciais):
 - O student mais forte em odometria continua sendo o s15/s17 (blind, yaw_scale, moving_obj, low_slip_bad: 2–3x melhor que o kf).
 
 Mudança na fila: como a base do s20 (receita s19) perdeu os ganhos de odometria, a penalidade calma sozinha não deve trazê-los de volta. Acrescentado o **s21 = receita do s17 (sem perturbações de laboratório) + `--res-l2 1.0 --res-l2-calm`**, que mira o "empata com o kf no nominal e mantém os ganhos do s17". O tmux `s20` (ainda esperando o S19DONE, nada rodando) foi trocado pelo `s20b` (`run_s20b.sh`, log `s20b.log`): s20, s21 e um único eval_s20 com kf, s15, s17, s18b, s19, s19r, s20 e s21 → S20DONE. ETA: eval_lab ~23:30, s20 ~02:00, s21 ~04:30, eval ~10:00 de 2026-12-17.
+
+## 2026-12-16 22:45 — teacher11: corda e arrasto no vetor privilegiado
+
+Por que o s19 foi mal: o student é ajustado por PPO com o crítico do teacher10, e o vetor privilegiado do crítico não tem a corda nem o arrasto (atrito, carga, CoM, torque com a roda fraca, erros e twist, sim). No s19 o robô era puxado e freado sem o crítico enxergar a causa, então as vantagens viram ruído justamente nesses trechos. O teacher10 também nunca treinou com corda, arrasto ou piso < 0.3 (mesmo assim ganha do kf com folga: soap 10.3 vs 16.9).
+
+- `EnvCfg.priv_wrench` (desligado por padrão): acrescenta 4 valores no fim do vetor privilegiado: força da corda no referencial do robô /20 N (2), o torque dela em z /5 N·m e o coeficiente de arrasto /20. No fim, para teachers antigos continuarem com a sua fatia (`load_policy` já corta e completa).
+- `train_teacher.py`: `--env` (como no finetune) e, ao retomar um checkpoint com menos entradas, expande a primeira camada do ator e do crítico com pesos zero nas entradas novas (normalizador com média 0 e variância 1; Adam reiniciado). Salva `priv_wrench` no checkpoint.
+- `finetune_student.py` e `odom_stress.py` montam o ambiente com `priv_wrench` quando o teacher dado tem.
+- Smoke CPU na bb8 (`smoke_t11.sh`): teacher10 expandido de 40 para 44 entradas e 2 iterações com as perturbações de laboratório; avaliação nominal/rope rodou (teacher 3.9 / 14.1, kf 7.4 / 26.8, 32 robôs); finetune de student com o crítico de 44 entradas rodou (FT_EXIT=0).
+
+Fila na bb8 (tmux `s20c`, `run_s20c.sh`, log `s20c.log`; troca o `s20b`, que só esperava): s20, s21, **teacher11** (teacher10 it 1800 + 600 iterações com as perturbações de laboratório do s19 e `priv_wrench=1`, código `sim/genesis/rl_t11`), **eval_t11** (teacher11 vs kf nos 26 níveis, base 41, comparável ao teacher10 do eval_lab) e eval_s20 → S20DONE. ETA: eval_lab ~23:30, s20 ~02:00, s21 ~04:30, teacher11 ~06:30, eval_t11 ~08:00, eval_s20 ~14:00 de 2026-12-17.
+
+Próximo passo se o teacher11 for melhor no laboratório: students ajustados com o crítico do teacher11 (receita s21 e receita s19), para separar "o crítico não enxergava" de "o histórico do student não basta".

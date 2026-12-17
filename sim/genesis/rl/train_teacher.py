@@ -91,6 +91,8 @@ def main():
     ap.add_argument("--push-rate", type=float, default=0.0, help="velocity kicks per second per robot")
     ap.add_argument("--clean-prob", type=float, default=0.0, help="share of episodes with no slip (needs --rolling-per-env)")
     ap.add_argument("--reward", nargs="*", default=[], help="reward scale overrides, e.g. heading=1.0")
+    ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]",
+                    help="any other EnvCfg field, e.g. tug_rate=0.1 tug_f=5,25 priv_wrench=1 (a comma makes a tuple)")
     a = ap.parse_args()
     gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.001, 0.01
 
@@ -101,6 +103,10 @@ def main():
                  patch_rate=a.patch_rate, push_rate=a.push_rate, clean_prob=a.clean_prob,
                  **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {}))
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
+    for kv in a.env:
+        k, v = kv.split("=")
+        assert hasattr(cfg, k), f"EnvCfg has no {k}"
+        setattr(cfg, k, tuple(float(x) for x in v.split(",")) if "," in v else type(getattr(cfg, k))(float(v)))
     print("reward scales", cfg.reward_scales, "action_scale", cfg.action_scale)
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)
     dev, N, T = env.dev, env.n, a.steps
@@ -110,14 +116,25 @@ def main():
     lr, it0, total = 1e-3, 0, 0
     if a.resume:
         ck = torch.load(a.resume, map_location=dev)
-        ac.load_state_dict(ck["model"]), opt.load_state_dict(ck["opt"])
+        if ck["n_in"] < n_in:      # 2026-12-16: wider privileged vector (priv_wrench): new inputs start at zero weight
+            k = n_in - ck["n_in"]
+            m = dict(ck["model"])
+            for net in ("actor", "critic"):
+                w = m[f"{net}.0.weight"]
+                m[f"{net}.0.weight"] = torch.cat([w, w.new_zeros(w.shape[0], k)], 1)
+            m["norm.mean"] = torch.cat([m["norm.mean"], m["norm.mean"].new_zeros(k)])
+            m["norm.var"] = torch.cat([m["norm.var"], m["norm.var"].new_ones(k)])
+            ac.load_state_dict(m)                          # fresh Adam state: its moments have the old shapes
+            print(f"expanded {a.resume}: n_in {ck['n_in']} -> {n_in} (new inputs zero-weighted)")
+        else:
+            ac.load_state_dict(ck["model"]), opt.load_state_dict(ck["opt"])
         lr, it0, total = ck["lr"], ck["iter"] + 1, ck["total_steps"]
         print(f"resumed {a.resume} at iter {it0}, {total:.3g} steps")
 
     def save(path, it):
         torch.save(dict(model=ac.state_dict(), opt=opt.state_dict(), lr=lr, iter=it, total_steps=total,
                         n_in=n_in, n_act=env.num_actions, dt=a.dt,
-                        action_scale=a.action_scale, act_delay=a.act_delay), path)
+                        action_scale=a.action_scale, act_delay=a.act_delay, priv_wrench=cfg.priv_wrench), path)
 
     buf = {k: torch.zeros(T, N, *s, device=dev) for k, s in
            dict(x=(n_in,), act=(env.num_actions,), mu=(env.num_actions,), logp=(), val=(), rew=(), done=()).items()}

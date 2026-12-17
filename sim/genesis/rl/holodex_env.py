@@ -118,6 +118,9 @@ class EnvCfg:
     # share of episodes on a robot that needs no correction: top of friction_surface on every wheel, no rolling
     # friction (needs rolling_per_env), battery centred, no payload
     clean_prob: float = 0.0
+    # 2026-12-16 (teacher11): append the rope/drag wrench to the privileged vector (4 values, after everything else, so
+    # older teachers keep their slice): rope force in the body frame /20 N (2), its yaw torque /5 N m, drag coef /20.
+    priv_wrench: bool = False
     # 2026-12-15, the lab tests planned with the advisor (rope, soapy floor, pushes, weight on one side), off by default.
     # tug: someone pulls a rope tied to the edge of the top plate -> constant horizontal world force for tug_s, applied
     # at a point of the plate rim, so it also twists the robot. Not in PRIV (the teacher only sees its effect).
@@ -209,7 +212,8 @@ class HolodexEnv:
         # with latency the teacher also gets the actions still in flight (+ the delay), appended after PRIV so older
         # teachers keep their slice; without latency the privileged vector is unchanged
         self.n_delay = int(cfg.act_delay[1])
-        self.num_privileged = HolodexEnv.num_privileged + (4 * DELAY_MAX + 1 if self.n_delay else 0)
+        self.num_privileged = HolodexEnv.num_privileged + (4 * DELAY_MAX + 1 if self.n_delay else 0) + \
+            (4 if cfg.priv_wrench else 0)
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
         if cfg.rolling_per_env:
@@ -491,6 +495,13 @@ class HolodexEnv:
             D = DELAY_MAX
             fly = torch.arange(D, device=self.dev)[None] < self.act_k[:, None]       # issued but not yet applied
             priv = torch.cat([priv, (self.act_buf[:, :D] * fly[..., None]).flatten(1), self.act_k[:, None] / D], -1)
+        if c.priv_wrench:
+            yaw = self.yaw()
+            cy, sy = torch.cos(yaw), torch.sin(yaw)
+            F = self.tug_F
+            fb = torch.stack([cy * F[:, 0] + sy * F[:, 1], -sy * F[:, 0] + cy * F[:, 1]], -1)   # world -> body
+            tz = self.tug_p[:, 0] * fb[:, 1] - self.tug_p[:, 1] * fb[:, 0]                   # lever x force, body
+            priv = torch.cat([priv, fb / 20.0, tz[:, None] / 5.0, self.drag / 20.0], -1)
         return obs, priv
 
     def _reward(self, priv):

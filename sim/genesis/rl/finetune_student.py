@@ -83,8 +83,11 @@ def main():
         k, v = kv.split("=")
         assert hasattr(cfg, k), f"EnvCfg has no {k}"
         setattr(cfg, k, tuple(float(x) for x in v.split(",")) if "," in v else type(getattr(cfg, k))(float(v)))
+    tk = torch.load(a.teacher, map_location="cpu")
+    cfg.priv_wrench = bool(tk.get("priv_wrench", False))     # the critic's inputs follow the teacher (teacher11: wrench)
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)
     dev, N, T = env.dev, env.n, a.steps
+    assert tk["n_in"] == env.num_obs + env.num_privileged, (tk["n_in"], env.num_obs, env.num_privileged)
     ck = torch.load(last if resume else a.init, map_location=dev)
     assert ck.get("odom") and not ck.get("motion"), "odometry students only"
     env.cfg.action_scale = ck["action_scale"]
@@ -101,7 +104,6 @@ def main():
         st.residual = ck["residual"] = True
         nn.init.zeros_(st.head[-1].weight), nn.init.zeros_(st.head[-1].bias)
     log_std = nn.Parameter(torch.full((ck["n_act"],), a.std, device=dev).log())
-    tk = torch.load(a.teacher, map_location=dev)
     assert tk["action_scale"] == ck["action_scale"]
     ac = ActorCritic(tk["n_in"], tk["n_act"]).to(dev)         # only norm + critic are used
     ac.load_state_dict(tk["model"])
