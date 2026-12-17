@@ -2642,3 +2642,17 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
 - 16:10: IMU (BNO086) conectada à P4: detectada em 0x4B no canal 2 do mux. O stream perdia ~2/3 das amostras e cortava linhas no meio (buffer TX USB de 256 B com timeout 0). fw 2.3.1: `setTxBufferSize(16384)` e só escreve linha inteira (o resto espera na fila; estouro conta em `dropped`). Depois: gyro 99,9 Hz, accel 63,8 Hz, quat 50,0 Hz recebidos na Orange Pi, nenhum buraco >1,5x o período, dropped=0. Parado: |accel| ≈ 9,90 m/s². Eixos ainda não conferidos.
 - 19:50: robô remontado (IMU colada ~5 cm atrás do centro, câmera no suporte). Rodas uma a uma (W +1 rad/s, 2 s): FL, RL, FR, RR nessa ordem, todas para frente. No chão, 0,1 m/s e 0,3 rad/s (~10 cm de roda cada), confirmados ao olho: frente → frente; `V 0 0.1 0` → **strafe para a esquerda (sinal certo agora)**; `V 0 0 0.3` 1 s → giro anti-horário, IMU +17,5° (giroscópio integrado e quaternion; comando 17,2°). Gyro z do sensor = guinada do robô, positivo anti-horário (igual ao sim). Eixos x/y do acelerômetro ainda não separados (0,35 m/s² some na vibração). IMU parada: gravidade (−0,19, −0,41, +9,68), ~2,6° de inclinação.
 - Carga: câmera + GICP (29,8 Hz, ICP 13–21 ms, TF câmera provisória) + stream da IMU por ~10 min: P4 sem reset, link_stops 0, IMU 0 perdas; Orange Pi load ~1,8, 55–57 °C. Falta testar com os motores girando.
+- 20:15, sala do OptiTrack: depois de religar a chave, a câmera subiu só com o RGB (2bc5:0501); a profundidade (0403) só voltou reconectando o USB da câmera (suspeita: corrente na partida). A IMU tinha travado o I2C (sda/scl LOW) após os strafes e voltou só com o religamento.
+- Quadrado de 40 cm a 0,2 m/s (frente, direita, trás, esquerda) + giro de 90° anti-horário, GICP reiniciado com o robô parado, TF da câmera **provisória** (base_link→camera_link x 0,2 z 0,2):
+
+| Trecho | Rodas | GICP | IMU (yaw) |
+|---|---|---|---|
+| frente | dx +0,412 | dx +0,443 dy +0,016, +0,5° | +0,7° |
+| direita | dy −0,411 | dx −0,038 dy −0,433, +0,6° | +0,7° |
+| trás | dx −0,411 | dx −0,439 dy −0,053, +1,4° | +0,4° |
+| esquerda | dy +0,411 | dx +0,051 dy +0,482, −1,5° | −0,6° |
+| giro 90° | +93,5° | +88,0° (com 0,40 m de translação falsa) | +92,4° |
+
+  * GICP mede ~7–17% a mais que as rodas por trecho, mas fecha o quadrado a ~2 cm. A translação de 0,40 m no giro puro é a TF errada (braço da câmera): precisa da posição real da câmera.
+  * OptiTrack: o cliente parou de atualizar depois do 1º trecho (dado velho); no total o Motive deu +94,5° de yaw no giro. Nos strafes anteriores ele deu 28,9 e 21,8 cm contra 31 cm das rodas e 32,6 do GICP: escala do OptiTrack suspeita, pendente de trena.
+  * Mapa: `/icp/save_map` → 12637 pontos (`~/submap_cloud.ply` na Orange Pi).
