@@ -2580,3 +2580,33 @@ Testes no chão com a 2.2.1 (`sign=0`), todos com parada em rampa e `link_stops=
 Rodas para trás não empurram o robô para frente em roda mecanum (a força de tração tem componente no sentido do aro), então no padrão de giro as rodas da esquerda estavam de fato rolando para frente: o "+" elétrico dos motores da esquerda gira a roda para trás. É o mesmo sinal do robô antigo (`FWD = -1,-1,+1,+1`, medido em 2026-12-04); a leitura "todas para frente" do teste suspenso provavelmente se enganou nas rodas da esquerda (efeito visual dos roletes). Com só isso, porém, o strafe daria rodas reais (+, −, +, −), que numa montagem em X padrão não move o robô. A única montagem consistente com as três observações: **sinal elétrico da esquerda invertido e rodas FL/RL trocadas** (tipo de rolete s = +1, −1, +1, −1 em FL, RL, FR, RR, em vez do X padrão −1, +1, +1, −1). Nela: giro → frente pura; strafe → +y puro; frente → (−1)·vx + giro (ré com giro, o "estranho").
 
 Correção proposta (pendente, o robô ficou parado): trocar fisicamente as rodas FL e RL e gravar `SIGN 3` (+ `REBOOT`). Não corrigir só no software: as políticas são treinadas com o X padrão, e na montagem atual as rodas da esquerda quase não contribuem para o giro (lx ≈ ly). Conferência visual: os roletes da FL e da FR devem ser espelhados, não paralelos. Depois, validar devagar no chão: frente, strafe para a esquerda e giro.
+
+## 2026-12-16 21:45 — eval_lab parcial (19 de 26 níveis) e s21 na fila
+
+`runs/eval_lab.txt` (bb8, 2048 robôs, base 41), ainda rodando. Faltam rope, drag, side_load, weak_wheel, soap_rope, chaos e chaos_bad.
+
+| Nível | teacher | kf | s15 | s17 | s18a | s18b | s19 | s19r |
+|---|---|---|---|---|---|---|---|---|
+| nominal | 3.7 | 7.7 | 9.4 | 11.9 | 10.6 | **8.2** | 12.9 | 9.9 |
+| clean | 3.0 | 6.2 | 5.7 | 4.5 | **4.5** | 5.7 | 5.5 | 5.0 |
+| patch | 5.3 | **12.6** | 14.4 | 16.3 | 15.0 | 13.8 | 17.2 | 14.7 |
+| push | 3.7 | **7.8** | 9.5 | 11.7 | 10.3 | 8.2 | 13.0 | 9.6 |
+| tilt | 3.7 | **8.0** | 9.3 | 11.8 | 10.5 | 8.2 | 13.0 | 9.9 |
+| blind | 3.6 | 41.3 | **29.9** | 40.0 | 41.6 | 41.9 | 43.8 | 42.8 |
+| yaw_scale | 3.6 | 32.8 | **10.8** | 13.3 | 35.1 | 33.6 | 31.1 | 32.4 |
+| moving_obj | 3.6 | 35.4 | **21.1** | 24.2 | 24.5 | 32.9 | 26.7 | 27.9 |
+| low_slip_bad | 2.8 | 18.8 | 10.5 | **8.7** | 9.5 | 17.7 | 11.4 | 11.6 |
+| soap | 10.3 | **16.9** | 17.4 | 18.8 | 17.7 | 17.3 | 20.1 | 17.4 |
+| puddle | 27.3 | **46.1** | 49.3 | 49.1 | 47.9 | 47.4 | 49.4 | 47.3 |
+| bumps | 4.5 | **10.6** | 11.6 | 13.8 | 12.6 | 11.1 | 15.0 | 12.4 |
+| push_hard | 4.0 | **9.6** | 11.0 | 12.6 | 11.3 | **9.6** | 13.5 | 10.8 |
+
+(J; negrito = melhor entre kf e students; nenhuma queda. Outros níveis no arquivo: all_bad, switch, mid_slip, low_slip, patch_push, clean_patch seguem o mesmo padrão.)
+
+Observações (parciais):
+- **s19 (receita com as perturbações de laboratório no treino) piorou em tudo**, inclusive nos níveis de laboratório que treinou (soap 20.1, bumps 15.0, push_hard 13.5, todos piores que kf e s17). E **perdeu o ganho de odometria** do s17 sem nenhuma penalidade: yaw_scale 31.1 (s17 13.3), low_slip_bad 11.4 (8.7). Treinar sob perturbação física forte apagou a correção de odometria em 500 iterações (|e| de treino 14.9 cm vs 7.7 do s17).
+- s19r (res-l2 0.03) fica entre s19 e kf no nominal (9.9) e também sem ganho de odometria.
+- Nos níveis de laboratório até aqui, **nenhum student ganha do kf** (s18b empata em push_hard). O teacher ganha de todos com folga (soap 10.3 vs 16.9, bumps 4.5 vs 10.6): a informação privilegiada resolve, o histórico do student ainda não.
+- O student mais forte em odometria continua sendo o s15/s17 (blind, yaw_scale, moving_obj, low_slip_bad: 2–3x melhor que o kf).
+
+Mudança na fila: como a base do s20 (receita s19) perdeu os ganhos de odometria, a penalidade calma sozinha não deve trazê-los de volta. Acrescentado o **s21 = receita do s17 (sem perturbações de laboratório) + `--res-l2 1.0 --res-l2-calm`**, que mira o "empata com o kf no nominal e mantém os ganhos do s17". O tmux `s20` (ainda esperando o S19DONE, nada rodando) foi trocado pelo `s20b` (`run_s20b.sh`, log `s20b.log`): s20, s21 e um único eval_s20 com kf, s15, s17, s18b, s19, s19r, s20 e s21 → S20DONE. ETA: eval_lab ~23:30, s20 ~02:00, s21 ~04:30, eval ~10:00 de 2026-12-17.
