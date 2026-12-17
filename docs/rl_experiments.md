@@ -2660,3 +2660,17 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
 - Pendências desta sessão: posição real da câmera (x, y, z, inclinação) para a TF; cliente NatNet que congela no script de teste (o `natnet.py` sozinho continua recebendo); trena para desempatar a escala GICP × rodas × OptiTrack; reset da IMU por GPIO (travou o I2C); corrente da câmera na partida (profundidade não enumera ao religar a chave).
 - 20:35: mapa denso. `hwlab/mapping/dense_rec.py` grava a profundidade crua (640x480) + pose do `/icp/odom` a ~5 Hz durante um giro de 360° a 0,3 rad/s (153 quadros, 6,5 MB comprimido); `dense_merge.py` reprojeta offline (0,4–5 m), junta com voxel e exporta PLY Y-up colorido por altura. Giro: rodas +361,2°, IMU +358,4°, **GICP ~338° (perdeu 22,5°)**. Mapas: 1 quadro cru (157k pts), GICP 1 cm (3,2M), giro ideal pela IMU 1 cm (3,4M), GICP 5 mm (8,9M), em `~/holodex_mapas/` no notebook. A TF da câmera provisória borra os dois mapas de 360°; o de 1 quadro mostra o limite do sensor.
 - Religar a chave com <1 s desligado provavelmente causou a IMU travando o I2C e a profundidade da Astra não enumerando (capacitores não descarregam, sem power-on reset limpo). Esperando ~10 s, tudo subiu de primeira.
+
+## 2026-12-17 22:15 — OptiTrack corrigido, odometria × verdade
+- **Causa do OptiTrack "congelado":** Motive 1.10 em unicast para de mandar após ~5 s (305–321 quadros) sem keep-alive; o `natnet.py` só mandava se achasse que era unicast, e o padrão era multicast. Agora manda sempre que o servidor não declara multicast (commit desta sessão). 12 s: 740 quadros, sem parar.
+- Trechos de 30 cm a 0,2 m/s, GICP com TF da câmera provisória, OptiTrack sem nenhuma perda de rastreio:
+
+| Trecho | Rodas | OptiTrack | GICP | Yaw: IMU / OptiTrack / GICP |
+|---|---|---|---|---|
+| frente | 0,309 | 0,324 | 0,330 | +0,0 / +0,1 / −0,0° |
+| trás | 0,310 | 0,323 | 0,341 | +0,3 / +0,4 / +0,2° |
+| esquerda | 0,309 | 0,311 | 0,370 | +0,1 / +0,3 / −0,8° |
+| direita | 0,310 | 0,312 | 0,369 | +0,2 / −0,3 / +1,1° |
+
+  * Frente/trás: o robô anda ~4,5% a mais que as rodas dizem (raio efetivo ~6,27 cm, ou escala do OptiTrack); strafe bate com as rodas (+0,6%), o que com raio 6,27 cm seria ~4% de escorregamento lateral. Trena ainda necessária para separar.
+  * GICP: +2–6% na frente, **+19% no strafe** em relação ao OptiTrack, e ±1° de yaw no strafe. A IMU fica a <0,5° do OptiTrack.
