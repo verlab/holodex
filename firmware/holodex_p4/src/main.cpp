@@ -30,7 +30,7 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.2.2";
+static const char* FW_NAME = "holodex-p4 2.3.0";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -111,7 +111,7 @@ struct Config {
         if (!(ly_m > 0.01f && ly_m < 1.f)) ly_m = 0.195f;
         if (!(spr >= 200.f && spr <= 102400.f)) spr = 6400.f;
         if (max_hz < 100 || max_hz > 40000) max_hz = 12000;
-        if (max_acc < 100 || max_acc > 30000) max_acc = 6000;
+        if (max_acc < 100 || max_acc > 100000) max_acc = 6000;  // 2.3.0: 100k (sim ramp 50 rad/s^2 = 50.9k)
         if (!(max_vx > 0.f && max_vx < 2.f)) max_vx = 0.35f;
         if (!(max_vy > 0.f && max_vy < 2.f)) max_vy = 0.35f;
         if (!(max_w > 0.f && max_w < 10.f)) max_w = 1.5f;
@@ -380,8 +380,8 @@ static void handlePacket(char* msg) {
         const long acc = v ? strtol(v, nullptr, 10) : 0;
         if (enabled) {
             reply("NACK ACC %lld enabled (send DISABLE first)", (long long)t);
-        } else if (acc < 100 || acc > 30000) {
-            reply("NACK ACC %lld range 100..30000", (long long)t);
+        } else if (acc < 100 || acc > 100000) {
+            reply("NACK ACC %lld range 100..100000", (long long)t);
         } else {
             cfg.max_acc = (uint32_t)acc;
             for (auto* m : motors)
@@ -427,6 +427,46 @@ static void handlePacket(char* msg) {
             p.putUChar("sign", (uint8_t)mask);
             p.end();
             reply("ACK SIGN %lld mask=%ld (REBOOT to apply)", (long long)t, mask);
+        }
+    } else if (!strcasecmp(tok, "LIM")) {
+        // 2.3.0: LIM <max_hz> <max_acc> <max_vx> <max_vy> <max_w> -> NVS and RAM at once (no REBOOT); LIM RESET drops
+        // the NVS keys (defaults on the next REBOOT); bare LIM prints. Added to match the sim (25 rad/s, 50 rad/s^2).
+        const char* a[5];
+        for (auto& x : a) x = strtok(nullptr, " \t\r\n");
+        if (!a[0]) {
+            reply("LIM %lld max_hz=%lu max_acc=%lu max_vx=%.3f max_vy=%.3f max_w=%.3f", (long long)t,
+                  (unsigned long)cfg.max_hz, (unsigned long)cfg.max_acc, cfg.max_vx, cfg.max_vy, cfg.max_w);
+            return;
+        }
+        Preferences p;
+        if (enabled) {
+            reply("NACK LIM %lld enabled (send DISABLE first)", (long long)t);
+        } else if (!strcasecmp(a[0], "RESET")) {
+            if (!p.begin("holodex", false)) { reply("ERR LIM nvs open failed"); return; }
+            for (const char* k : {"max_hz", "max_acc", "max_vx", "max_vy", "max_w"}) p.remove(k);
+            p.end();
+            reply("ACK LIM %lld reset (REBOOT to apply defaults)", (long long)t);
+        } else if (!a[4]) {
+            reply("NACK LIM %lld usage: LIM max_hz max_acc max_vx max_vy max_w | LIM RESET", (long long)t);
+        } else {
+            const long hz = strtol(a[0], nullptr, 10), acc = strtol(a[1], nullptr, 10);
+            const float vx = strtof(a[2], nullptr), vy = strtof(a[3], nullptr), w = strtof(a[4], nullptr);
+            if (hz < 100 || hz > 40000 || acc < 100 || acc > 100000 || !(vx > 0.f && vx < 2.f) ||
+                !(vy > 0.f && vy < 2.f) || !(w > 0.f && w < 10.f)) {
+                reply("NACK LIM %lld range hz 100..40000 acc 100..100000 vx,vy 0..2 w 0..10", (long long)t);
+            } else if (!p.begin("holodex", false)) {
+                reply("ERR LIM nvs open failed");
+            } else {
+                p.putUInt("max_hz", (uint32_t)hz); p.putUInt("max_acc", (uint32_t)acc);
+                p.putFloat("max_vx", vx); p.putFloat("max_vy", vy); p.putFloat("max_w", w);
+                p.end();
+                cfg.max_hz = (uint32_t)hz; cfg.max_acc = (uint32_t)acc;
+                cfg.max_vx = vx; cfg.max_vy = vy; cfg.max_w = w;
+                for (auto* m : motors)
+                    if (m) m->setAcceleration(cfg.max_acc);
+                reply("ACK LIM %lld max_hz=%lu max_acc=%lu max_vx=%.3f max_vy=%.3f max_w=%.3f", (long long)t,
+                      (unsigned long)cfg.max_hz, (unsigned long)cfg.max_acc, cfg.max_vx, cfg.max_vy, cfg.max_w);
+            }
         }
     } else if (!strcasecmp(tok, "LEDSCAN")) {  // LEDSCAN [from] [to] [ms]: WS2812 white on each free GPIO in turn
         const char* a1 = strtok(nullptr, " \t\r\n");
