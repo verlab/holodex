@@ -2636,3 +2636,5 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
 - Strafe rápido `W 11.667,-11.667,-11.667,11.667` 2,5 s: ~1,78 m, sem link_stops; encaixes aguentaram.
 - IMU: `[IMU] ok=0` — mux responde (0x70, linhas ok), IMU não detectada.
 - `isPlugged()` ainda oscila em movimento → fw 2.2.2 (fonte commitada, **não compilada/gravada**: notealls fora do ar): perda de link só após 200 ms contínuos.
+- 15:00: fw 2.2.2 gravado (config preservada: sign=3, flip=5). Bancada sem motores, 60 s a 11884 Hz com strafe: link_stops=0, wd_trips=0. Astra Pro na Orange Pi: depth 16UC1 640x480, RGB 640x480 e PointCloud2 (307200 pts) verificados por `~/orb/scripts/test_camera.sh`.
+- Rodas: o usuário confirmou ao olho que os roletes estão montados espelhados ("O"). Isso também anula o giro (braço lx−ly ≈ 0,005 m), então a correção é mecânica: trocar rodas esquerda↔direita (FL↔FR, RL↔RR); SIGN 3 continua válido.
