@@ -30,7 +30,7 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.3.1";
+static const char* FW_NAME = "holodex-p4 2.3.2";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -228,6 +228,8 @@ static void applyHz(const float hz[4]) {
     wd_armed = nonzero;
 }
 
+static const uint32_t ENABLE_STAGGER_MS = 150;
+
 static void setEnabled(bool on) {
     if (!on) {
         stopAll(true, "disable");
@@ -235,6 +237,9 @@ static void setEnabled(bool on) {
     for (int i = 0; i < 4; ++i) {
         if (!motors[i]) continue;
         if (on) {
+            // 2.3.2: one driver at a time. All four coils energizing at once dropped the Astra off USB on every
+            // ENABLE (wheels in the air, 2026-12-17): the inrush sags/bounces the shared 5 V/ground.
+            if (i > 0) delay(ENABLE_STAGGER_MS);
             motors[i]->enableOutputs();
         } else {
             motors[i]->disableOutputs();
