@@ -30,7 +30,7 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.2.1";
+static const char* FW_NAME = "holodex-p4 2.2.2";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -134,6 +134,8 @@ static uint32_t wd_trips = 0;
 static uint32_t link_stops = 0;
 static char stop_reason[16] = "boot";
 static bool link_was_up = false;
+static int64_t link_down_since_us = -1;  // first loop where isPlugged() read false, -1 while up
+static const int64_t LINK_LOSS_US = 200000;  // 2.2.2: loss must persist this long
 static uint32_t last_cmd_ms = 0;  // any command, for the LED
 static bool any_cmd = false;
 
@@ -639,7 +641,12 @@ void loop() {
     // 2.2.1: host SOFs (usb_serial_jtag_is_connected), not (bool)Serial: with setTxTimeoutMs(0) HWCDC marks itself
     // disconnected whenever one write does not fit the TX ring, so (bool)Serial flickered while driving (link_stops=3
     // at 0.35 m/s, 2026-12-16). A hung host program is the 500 ms command watchdog's job.
-    const bool up = HWCDC::isPlugged();
+    // 2.2.2: isPlugged() itself still reads false for a few ms while driving (link_stops 2 at 0.70 m/s and 2 at
+    // 0.35 m/s strafe, 2026-12-17, with ttyACM never dropping on the Orange Pi), so loss must last LINK_LOSS_US.
+    const bool raw_up = HWCDC::isPlugged();
+    if (raw_up) link_down_since_us = -1;
+    else if (link_down_since_us < 0) link_down_since_us = t;
+    const bool up = raw_up || t - link_down_since_us < LINK_LOSS_US;
     if (!up && (wd_armed || anyRunning())) {
         stopAll(false, "link");
         ++link_stops;

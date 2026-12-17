@@ -2623,3 +2623,16 @@ Por que o s19 foi mal: o student é ajustado por PPO com o crítico do teacher10
 Fila na bb8 (tmux `s20c`, `run_s20c.sh`, log `s20c.log`; troca o `s20b`, que só esperava): s20, s21, **teacher11** (teacher10 it 1800 + 600 iterações com as perturbações de laboratório do s19 e `priv_wrench=1`, código `sim/genesis/rl_t11`), **eval_t11** (teacher11 vs kf nos 26 níveis, base 41, comparável ao teacher10 do eval_lab) e eval_s20 → S20DONE. ETA: eval_lab ~23:30, s20 ~02:00, s21 ~04:30, teacher11 ~06:30, eval_t11 ~08:00, eval_s20 ~14:00 de 2026-12-17.
 
 Próximo passo se o teacher11 for melhor no laboratório: students ajustados com o crítico do teacher11 (receita s21 e receita s19), para separar "o crítico não enxergava" de "o histórico do student não basta".
+
+## 2026-12-17 14:30 — robô: rodas FL/RL trocadas + SIGN 3, testes de chão em velocidade
+
+- Após a troca física das rodas FL↔RL: `SIGN 3` + REBOOT → `sign=3 ms=-1,-1,1,1` (fw 2.2.1, flip=5).
+- Frente `V 0.1 0 0` 2 s (2x): reto, 3472 passos/roda (~0,20 m).
+- Frente `V 0.35 0 0` 8 s: reto, ~2,83 m; acoplador aguentou.
+- Frente `W 9.67×4` (0,58 m/s na roda) 8,6 s: ~5,05 m; aguentou (ontem o acoplador quebrou nesse teste).
+- Frente `W 11.667×4` (0,70 m/s, ~max_hz 12000) 8 s: ~5,7 m de ~6,2 m previstos — 2 link_stops falsos (ttyACM nunca caiu na Orange Pi); parada em rampa.
+- Strafe `V 0 0.35 0` (+y): **robô foi para a direita** com o padrão de rodas FL−,RL+,FR+,RR− (correto para X). Comando −y foi para a esquerda (correto ao olho), mas com mais 2 link_stops falsos a 0,35 m/s.
+  → strafe com sinal trocado: roletes provavelmente montados em "O" em vez de "X". Correção pendente: `inv_vy` na NVS ou trocar rodas esquerda↔direita. Giro ainda não validado (deve confirmar o diagnóstico).
+- Strafe rápido `W 11.667,-11.667,-11.667,11.667` 2,5 s: ~1,78 m, sem link_stops; encaixes aguentaram.
+- IMU: `[IMU] ok=0` — mux responde (0x70, linhas ok), IMU não detectada.
+- `isPlugged()` ainda oscila em movimento → fw 2.2.2 (fonte commitada, **não compilada/gravada**: notealls fora do ar): perda de link só após 200 ms contínuos.
