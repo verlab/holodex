@@ -174,7 +174,10 @@ class NatNetClient:
     def _keepalive(self):
         while self.alive:
             time.sleep(1.0)
-            if self.info is not None and not self.info.get("multicast", self.multicast):   # NatNet 2.x does not say
+            # NatNet 2.x does not say whether it streams multicast or unicast. Keep-alives are harmless in multicast
+            # and required in unicast (Motive 1.10 stopped after ~5 s / 305 frames without them, 2026-12-17), so send
+            # them unless the server explicitly reports multicast.
+            if self.info is not None and not self.info.get("multicast", False):
                 try:
                     self._send(NAT_KEEPALIVE)
                 except OSError:
