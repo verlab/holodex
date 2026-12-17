@@ -30,7 +30,7 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.3.0";
+static const char* FW_NAME = "holodex-p4 2.3.1";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -601,6 +601,8 @@ void setup() {
 
     Serial.setTxTimeoutMs(0);  // never block the loop (and the watchdog) when nobody reads the port
     Serial.setRxBufferSize(1024);
+    // 2.3.1: 256 B default TX ring + timeout 0 dropped ~2/3 of the IMU stream and cut lines mid-token (2026-12-17)
+    Serial.setTxBufferSize(16384);
     Serial.begin(115200);
     delay(200);
     Serial.printf("\n=== %s ===\n", FW_NAME);
@@ -662,6 +664,7 @@ void loop() {
 
     char imu_buf[1400];
     for (int k = 0; k < 4 && imu::streaming; ++k) {
+        if (Serial.availableForWrite() < (int)sizeof(imu_buf) + 1) break;  // 2.3.1: whole lines only, rest waits in the queue
         const size_t n = imu::drain(imu_buf, sizeof(imu_buf));
         if (!n) break;
         Serial.write(reinterpret_cast<const uint8_t*>(imu_buf), n);
