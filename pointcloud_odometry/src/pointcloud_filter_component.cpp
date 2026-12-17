@@ -18,6 +18,7 @@ PointcloudFilterComponent::PointcloudFilterComponent(const rclcpp::NodeOptions& 
     stride_v_ = this->declare_parameter<int>("stride_v", 8);
     min_range_ = this->declare_parameter<double>("min_range", 0.4);
     max_range_ = this->declare_parameter<double>("max_range", 3.8);
+    depth_scale_ = this->declare_parameter<double>("depth_scale", 1.0);
     enable_dynamic_filter_ = this->declare_parameter<bool>("enable_dynamic_filter", false);
     mask_timeout_sec_ = this->declare_parameter<double>("mask_timeout_sec", 0.5);
 
@@ -157,6 +158,9 @@ void PointcloudFilterComponent::pointCloudCallback(const sensor_msgs::msg::Point
                     y *= 0.001f;
                     z *= 0.001f;
                 }
+                x *= static_cast<float>(depth_scale_);
+                y *= static_cast<float>(depth_scale_);
+                z *= static_cast<float>(depth_scale_);
 
                 // Range Pass-Through em metros
                 if (z < min_range_ || z > max_range_) continue;
@@ -189,6 +193,7 @@ void PointcloudFilterComponent::pointCloudCallback(const sensor_msgs::msg::Point
 
             if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
             if (z > 20.0f) { x *= 0.001f; y *= 0.001f; z *= 0.001f; }
+            x *= static_cast<float>(depth_scale_); y *= static_cast<float>(depth_scale_); z *= static_cast<float>(depth_scale_);
             if (z < min_range_ || z > max_range_) continue;
 
             point_buffer_.push_back(x);

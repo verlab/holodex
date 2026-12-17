@@ -37,6 +37,7 @@ private:
     int stride_v_;
     double min_range_;
     double max_range_;
+    double depth_scale_;  // multiplies x, y, z (Astra Pro reads ~4% long vs a ruler, 2026-12-17)
     bool enable_dynamic_filter_;
     double mask_timeout_sec_;
 
