@@ -42,7 +42,7 @@ class Bridge(Node):
         self.pub_odom = self.create_publisher(Odometry, "/odom/wheel", 20)
         self.create_subscription(Twist, "/holodex/cmd", self.on_cmd, 10)
         self.cmd, self.cmd_t, self.enabled, self.last_motion = (0.0, 0.0, 0.0), 0.0, False, 0.0
-        self.pos = None
+        self.pos, self.pos_t = None, 0.0
         self.x = self.y = self.th = 0.0
         self.acc = (0.0, 0.0, 9.81)
         self.n_imu = 0
@@ -102,13 +102,21 @@ class Bridge(Node):
                 self.n_imu += 1
 
     def on_pos(self, p):
+        now = time.time()
         if self.pos is not None:
-            dx, dy, dth = fk([b - a for a, b in zip(self.pos, p)])
+            delta = [b - a for a, b in zip(self.pos, p)]
+            # 2026-12-17: a STATUS read during a power glitch gave +0.67 m on a 0.5 m backward move. Steps cannot
+            # change faster than max_hz (12 kHz default, 40 kHz cap): drop such samples and re-anchor.
+            if max(abs(x) for x in delta) > 40000 * max(now - self.pos_t, 0.05) * 1.5:
+                self.get_logger().warn(f"step jump {delta} in {now - self.pos_t:.3f} s: ignored, re-anchoring")
+                self.pos, self.pos_t = p, now
+                return
+            dx, dy, dth = fk(delta)
             c, s = math.cos(self.th + dth / 2), math.sin(self.th + dth / 2)
             self.x += c * dx - s * dy
             self.y += s * dx + c * dy
             self.th += dth
-        self.pos = p
+        self.pos, self.pos_t = p, now
         o = Odometry()
         o.header.stamp, o.header.frame_id, o.child_frame_id = self.get_clock().now().to_msg(), "odom", "base_link"
         o.pose.pose.position.x, o.pose.pose.position.y = self.x, self.y
