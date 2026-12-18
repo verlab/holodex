@@ -3061,3 +3061,20 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
   (`sda20:LOW,scl21:LOW`). Câmera, P4 e IMU falharem juntas aponta para uma queda rápida dos 5 V. Saída do conversor sem essa carga:
   5,002 V (multímetro); bateria 23,34 V (57%).
 * A verificar: limite de corrente (CC) do XL4015, capacitor de 1900 µF, emendas e bornes dos 5 V. Um reinício da P4 desliga os motores (ENA alto no boot).
+
+### Alimentação: ENABLE e câmera, sem giro, com multímetro (14:00-14:10)
+
+* Só `ENABLE`/`DISABLE`: 5 vezes sem câmera e 5 com câmera, 0 reinícios da P4 e 0 quedas USB. Antes, 5 sem câmera e 1 com, também 0. (Uma
+  primeira tentativa foi descartada: o script lia mal as respostas e acusava reinícios inexistentes.)
+* Medidas do usuário (multímetro, valores estáveis):
+
+| ponto | tudo parado | motores ligados | + câmera | mínimo visto |
+|---|---|---|---|---|
+| bateria / entrada do conversor | 23,33 V | −0,07 V | −0,02 V a mais | 23,24 V |
+| entrada da Orange Pi (5 V) | 5,002 V | −0,005 a −0,01 V | **4,86 V (−0,14 V)** | 4,86 V |
+
+* O lado da bateria está bom: 23,24 V é muito acima do que o conversor precisa. A perda que importa está nos 5 V e vem com a câmera.
+* Quedas da câmera hoje: 2 ocasiões (13:44 e 13:55), as duas logo depois de ligá-la e com os motores desabilitados; outras partidas
+  da câmera passaram. O P4 reiniciou nas duas (às 13:44:13, `up_ms` = 215 ao abrir a porta).
+* Falta: com a câmera ligada, saída do conversor contra entrada da Orange Pi (separa cabo de conversor). O multímetro não mostra
+  transientes de milissegundos.
