@@ -3085,3 +3085,10 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
   abertura do nó do GICP (pico de CPU); a queda vem 0,4 a 1 s depois do início da transmissão. Câmera sozinha, desde 13:52: todas as partidas passaram.
   Antes das 13:35 o mesmo `gicp_up.sh` funcionava. Indica falta de corrente ou tensão no pico somado, não um componente só.
 * Próximo: carga de CPU sustentada, medindo saída do conversor e entrada da Orange Pi. Robô sem andar até lá.
+* 14:21: 8 núcleos a 100% por 30 s, sem câmera: sem falha (78 °C). Logo depois, câmera + GICP: falhou (5 quedas USB, P4 reiniciou). Pico visto
+  pelo usuário no monitor do conversor: 2,3 A, muito curto.
+* 14:25, ajuste de corrente levado perto do máximo pelo usuário: câmera + GICP 4 partidas seguidas sem falha, com a câmera a 30 Hz e o GICP processando.
+* **14:27:12: falhou de novo**, com o limite perto do máximo. A 1ª queda da câmera veio ~1 s **antes** de ela ser religada, no momento em que o
+  script a desligava; a P4 reiniciou em seguida. Então a hipótese do pico das duas partidas juntas não explica todas as falhas, e só aumentar o limite de corrente
+  não resolveu. Mais prováveis agora: mau contato nos 5 V/terra ou conversor instável em variações de carga. Não separados ainda.
+* O "no /icp/odom" das partidas boas era falso (daemon do ros2 quebrado); corrigido no `gicp_up.sh`.
