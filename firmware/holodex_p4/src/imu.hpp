@@ -205,6 +205,52 @@ static void scanMux() {
     muxSelect(-1);
 }
 
+// 2.3.4: bench only. An AS5600 plugged in the IMU's place (the board has one usable multiplexer channel) is streamed at
+// 200 Hz as 'E' samples: unwrapped ticks (4096 per turn), step position of RL and RR at the same instant (+ = rolls
+// forward), magnet status bits (32 = detected, 16 = too weak, 8 = too strong). Shows lost steps, which act_hz cannot.
+static long (*wheel_pos)(int) = nullptr;
+static volatile int enc_ch = -1;
+
+static bool readAs5600(int* angle, int* status) {
+    Wire.beginTransmission(0x36);
+    Wire.write((uint8_t)0x0B);                                        // STATUS, RAW ANGLE high, low
+    if (Wire.endTransmission(false) != 0) return false;
+    if (Wire.requestFrom((uint16_t)0x36, (size_t)3, true) != 3) return false;
+    *status = Wire.read() & 0x38;
+    const int hi = Wire.read(), lo = Wire.read();
+    *angle = (hi << 8 | lo) & 0x0FFF;
+    return true;
+}
+
+/** Streams the encoder until it stops answering for 100 ms. Returns false at once if there is none. */
+static bool runEncoder() {
+    int a, st, ch = 0;
+    for (; ch < 8; ++ch)
+        if (muxSelect(ch) && readAs5600(&a, &st)) break;
+    if (ch == 8) return false;
+    enc_ch = ch;
+    int last = a, bad = 0;
+    int32_t ticks = a;
+    TickType_t wake = xTaskGetTickCount();
+    while (bad < 20) {
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(5));
+        if (!readAs5600(&a, &st)) {
+            ++bad;
+            continue;
+        }
+        bad = 0;
+        int d = a - last;
+        if (d > 2048) d -= 4096;
+        if (d < -2048) d += 4096;
+        ticks += d;
+        last = a;
+        Sample s{esp_timer_get_time(), 'E', {(float)ticks, wheel_pos ? (float)wheel_pos(1) : 0.f, wheel_pos ? (float)wheel_pos(3) : 0.f, (float)st}};
+        if (streaming && xQueueSend(queue, &s, 0) != pdTRUE) n_drop = n_drop + 1;
+    }
+    enc_ch = -1;
+    return true;
+}
+
 static void task(void*) {
     Wire.setBufferSize(512);                                          // a whole packet (at most 384 bytes) per read
     Wire.begin(sda_pin, SCL_PIN, 400000);
@@ -219,7 +265,7 @@ static void task(void*) {
                 scanMux();
             } else strcpy(found, "bad-line");
             Wire.setClock(400000);
-            if (!usable || !find()) vTaskDelay(pdMS_TO_TICKS(2000));
+            if (!usable || (!find() && !runEncoder())) vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
         if (was_reset) {
@@ -249,6 +295,10 @@ static size_t drain(char* buf, size_t size) {
     size_t n = snprintf(buf, size, "IMUD");
     Sample s;
     for (int i = 0; i < PER_PACKET && xQueueReceive(queue, &s, 0) == pdTRUE; ++i) {
+        if (s.kind == 'E') {
+            n += snprintf(buf + n, size - n, " E,%lld,%.0f,%.0f,%.0f,%.0f", (long long)s.t_us, s.v[0], s.v[1], s.v[2], s.v[3]);
+            continue;
+        }
         n += snprintf(buf + n, size - n, " %c,%lld,%.4f,%.4f,%.4f", s.kind, (long long)s.t_us, s.v[0], s.v[1], s.v[2]);
         if (s.kind == 'Q') n += snprintf(buf + n, size - n, ",%.4f", s.v[3]);
     }

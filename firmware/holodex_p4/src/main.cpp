@@ -30,7 +30,7 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.3.3";
+static const char* FW_NAME = "holodex-p4 2.3.4";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -374,10 +374,10 @@ static void handlePacket(char* msg) {
         } else if (sub && !strcasecmp(sub, "OFF")) {
             imu::streaming = false;
         }
-        reply("IMU %lld ok=%d addr=0x%02X mux_ch=%d stream=%d gyro=%lu acc=%lu quat=%lu dropped=%lu resets=%lu i2c=%s lines=%s",
+        reply("IMU %lld ok=%d addr=0x%02X mux_ch=%d stream=%d gyro=%lu acc=%lu quat=%lu dropped=%lu resets=%lu i2c=%s lines=%s enc_ch=%d",
               (long long)t, imu::addr != 0, (int)imu::addr, (int)imu::mux_ch, (int)imu::streaming, (unsigned long)imu::n_gyro,
               (unsigned long)imu::n_acc, (unsigned long)imu::n_quat, (unsigned long)imu::n_drop,
-              (unsigned long)imu::n_reset, imu::found, imu::lines);
+              (unsigned long)imu::n_reset, imu::found, imu::lines, (int)imu::enc_ch);
     } else if (!strcasecmp(tok, "REBOOT")) {
         if (enabled) {
             reply("NACK REBOOT %lld enabled (send DISABLE first)", (long long)t);
@@ -648,6 +648,7 @@ void setup() {
     status_led::begin(led_clash ? -1 : cfg.led);
     status_led::show(status_led::RED);
     Serial.printf("[LED] gpio=%d%s\n", (int)cfg.led, led_clash ? " clashes with a motor/I2C pin: off" : "");
+    imu::wheel_pos = [](int i) -> long { return motors[i] ? cfg.ms[i] * (long)motors[i]->getCurrentPosition() : 0; };
     imu::begin();
     Serial.println("[MOT] motors DISABLED at boot (send ENABLE)");
 
