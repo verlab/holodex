@@ -305,6 +305,7 @@ def main():
         if truth_src:
             truth_src.close()
         p4.close()
+        os.sync()               # the Orange Pi commits to the card only every 10 min: the main switch lost a run (2026-12-18)
         print(f"[log] {run}")
     return rc
 

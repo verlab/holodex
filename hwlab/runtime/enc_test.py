@@ -207,6 +207,7 @@ def main():
             f.writelines(json.dumps(s) + "\n" for s in samples())
         with open(os.path.join(run, "result.json"), "w") as f:
             json.dump(res, f, indent=1)
+        os.sync()               # the Orange Pi commits to the card only every 10 min: the main switch lost a run (2026-12-18)
         print("[log]", run)
     return rc
 
