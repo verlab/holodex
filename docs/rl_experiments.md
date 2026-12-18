@@ -2946,3 +2946,22 @@ Firmware 2.3.4 (gravado; lê o AS5600 a 200 Hz no conector da IMU, junto com os 
   Erro próprio do encoder (ímã descentrado): 1,5° pico a pico, descontado. Relação encoder/pulsos: 0,9997.
 * Vale para a RL, sem carga, uma rodada. As outras três não foram medidas, e o chão (peso, atrito) continua por confirmar.
 * A IMU sai do conector neste teste e precisa voltar antes de rodar kf ou aluno.
+
+### Passos perdidos no chão (AS5600 na RL): 30000 passa, 60000 perde na arrancada
+
+`enc_test --floor 0.6`, malha aberta, 0,6 m para a frente e volta de ré, partida e freada de uma vez, 1 rodada.
+
+| ACC [passos/s²] | trecho | encoder − pulsos na parada [°] | passos perdidos |
+|---|---|---|---|
+| 30000 | ±0,15, ±0,35 e ±0,60 m/s (6 trechos) | pior 0,46 | 0 |
+| 60000 | ±0,15 m/s (2 trechos) | pior 0,27 | 0 |
+| 60000 | +0,35 m/s | −7,41 | **1 salto de 7,2° (4 passos inteiros)** |
+
+* Perda aos ~95 ms da partida, no fim da aceleração (~0,35 m/s). O atraso da roda cresceu de 0,8° a 3,5° ao longo da
+  rampa e então saltou: falta de torque, e não falha de comunicação. O teste parou ali; 60000 a 0,6 m/s não rodou.
+* O mesmo 60000 passou no ar: o teste sem carga não serve para escolher a aceleração.
+* Até medir 40000-51000 no chão, usar **30000**. Se 51000 (a rampa do simulador, 50 rad/s²) também perder, a rampa do
+  simulador e do runtime precisa baixar para o valor que o robô aguenta, ou a diferença entra como limitação no artigo.
+* Só a RL foi medida; as outras rodas podem perder antes.
+* A Orange Pi grava no cartão a cada 10 min (`commit=600`): cortar a chave apagou um `result.json`. `run.py` e `enc_test.py`
+  agora fazem `os.sync()` no fim.
