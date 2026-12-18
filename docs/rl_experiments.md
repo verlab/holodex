@@ -3187,3 +3187,37 @@ Três voltas a 0,25 m/s (duas na primeira rodada), para a esquerda, OptiTrack no
   `runs/real_replay/r.pt`): 3 voltas; IMU na hora / em pacotes; atraso 0-80 ms; pisos clean, nominal, low_slip; 80 robôs por condição.
 * Critério: a mesma condição tem de dar a cobra com a IMU atrasada, nenhuma cobra com ela na hora, e os erros do kf e da malha aberta. Depois, treinar
   com os atrasos medidos. Não há treino novo na fila.
+
+### Resultado (17:08): a cobra aparece no simulador com os dois atrasos juntos
+
+* **Correção do primeiro teste**: o ambiente reiniciava o robô aos 20 s (`episode_s`), no meio da 2ª volta; os números de 3 voltas de
+  `real_replay.txt` não valem. Corrigido em `real_replay.py` (`real_replay2.txt`, `real_replay2/r.pt`). `odom_stress` usa percursos de até 17 s: não afetado.
+* **Atraso de motor**: senoide de giro a 1,27 Hz no simulador, medida com a mesma função do robô (comando das rodas após a rampa → taxa de yaw):
+  33 / 73 / 93 / 113 ms com 1 / 3 / 4 / 5 passos; robô (183040) **87 ms** → **~3,7 passos, ~75 ms**. Inclui a latência do OptiTrack, não separada (o
+  yaw dele não aparece atrasado em relação ao giro da IMU, mas os dois podem ter atraso comum). Uma rodada só.
+  O atraso por correlação de `lag_real.py` (~100 ms) não serve para isto: no simulador dá ~90-110 ms já com 1 passo.
+* 80 robôs por condição, medianas, piso `clean`, 3 voltas. Oscilação = yaw rms entre 0,5 e 3 Hz:
+
+| s23, IMU em pacotes | oscilação | passos no limite de roda | caminho médio | canto | yaw máx. |
+|---|---|---|---|---|---|
+| **robô** (183040) | **2,2° a 1,2 Hz** | **89%** | 7,2 cm | 8,1 cm | 5,9° |
+| simulador, 3 passos (60 ms) | 0,1° | 8% | 2,7 | 4,7 | 1,1° |
+| simulador, 4 passos (80 ms) | 0,2° (p90 1,2°) | 11% (p90 53%) | 2,9 | 5,2 | 1,4° |
+| simulador, 5 passos (100 ms) | **2,1° a 1,2 Hz** | **86%** | 6,3 | 6,7 | 6,6° |
+| simulador, 6 passos (120 ms) | 2,4° a 1,1 Hz | 88% | 7,4 | 7,2 | 7,7° |
+
+| 1 volta | robô | simulador, 4 passos | simulador, 5 passos |
+|---|---|---|---|
+| s23, IMU na hora: oscilação / limite / médio / canto | 0,1° / 8,6% / 3,0 / 5,6 cm | 0,1° / 9,4% / 2,2 / 4,8 | 0,1° / 11,4% / 2,5 / 5,2 |
+| kf, IMU em pacotes: canto / máx. / limite | 5,1-5,4 / 8,5-8,9 cm / 10-12% | 5,3 / 9,0 / 12,6% | 5,6 / 9,1 / 14,0% |
+| malha aberta: médio / yaw no fim | 4,9-5,1 cm / 2,1-2,9° | 7,0 / 0,5° | 7,3 / 0,5° |
+
+* **Conclusão**: no simulador, a cobra exige os dois atrasos: some com a IMU na hora (até 120 ms de motor) e com o motor rápido (até 60 ms, IMU em pacotes).
+  No robô ela nasce de ~0,5° e cresce já na 1ª reta, antes do limite de roda: instabilidade por atraso; o limite parece consequência.
+* **Critério cumprido em parte**. Passam: s23 com e sem cobra, kf nos cantos. Não passam: (a) a transição no simulador fica entre 4 e 5 passos, um pouco acima
+  dos ~3,7 medidos (pode faltar o atraso interno da IMU e do transporte, não medido); (b) malha aberta erra mais e gira menos que o robô (o encaixe de roda
+  pode ter influído); (c) kf oscila 0,3-0,4° no robô e 0,0-0,1° no simulador.
+* **kf × s23 com os atrasos e a IMU na hora** (4 passos, 3 voltas, caminho médio): kf **1,8** × s23 2,8 cm em `clean`; 2,0 × 3,1 em `low_slip`. O kf é melhor
+  neste percurso sem perturbação. O s23 foi treinado sem atraso nenhum.
+* Próximo: treino com atraso de motor e de IMU sorteados por robô, rampa e limite de roda reais; o kf tem de ser reajustado com os mesmos atrasos para a
+  comparação ser justa. Aguarda aprovação.

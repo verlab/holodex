@@ -25,6 +25,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 DT, LAP, T0 = 0.02, 16.0, 1.0                  # [s] control step, one square, rest before the first side
+SNAKE_HZ, RAMP = 1.27, 30000 * 2 * math.pi / 6400   # yaw oscillation of s23 on the robot; ACC 30000 [rad/s^2]
 SIDES = ((0.25, 0.0, 0.0), (0.0, 0.25, 0.0), (-0.25, 0.0, 0.0), (0.0, -0.25, 0.0))
 
 
@@ -46,6 +47,19 @@ def metrics(err, yaw, lim, laps):
                 yaw_max=np.abs(y).max(0), yaw_end=y[-1], osc=np.sqrt(2 * Y[band].sum(0)) / len(y),
                 osc_hz=f[band][Y[band].argmax(0)], lim=100 * lim[i0:i1].mean(0), final=100 * err[-1],
                 over=100 * err[i1:i1 + round(0.5 / DT)].max(0))
+
+
+def yaw_link(sent, yaw):
+    """Lag [ms] and gain at SNAKE_HZ from the wheel command (FL FR RL RR, after the firmware ramp) to the true yaw rate."""
+    s, F = np.zeros(4), []
+    for w in sent:
+        s = s + np.clip(w - s, -RAMP * DT, RAMP * DT)
+        F.append(s)
+    c = np.array(F) @ np.array([-1.0, 1.0, -1.0, 1.0]) * 0.0625 / 4 / 0.385
+    t = np.arange(len(c)) * DT
+    k = np.hanning(len(c)) * np.exp(-2j * math.pi * SNAKE_HZ * t)
+    h = (np.gradient(np.unwrap(yaw), DT) * k).sum() / (c * k).sum()
+    return -np.angle(h) / (2 * math.pi * SNAKE_HZ) * 1e3, abs(h)
 
 
 COLS = ("mean", "corner", "side", "max", "over", "final", "yaw_max", "yaw_end", "osc", "osc_hz", "lim")
@@ -85,12 +99,12 @@ def sim(a):
     name, ck = a.student.split(":")
     trained = dict(ctl="", imu="none", d=0, lim=1e9, ramp=50.0)
     robot = lambda ctl, imu, d, lim=6.4: dict(ctl=ctl, imu=imu, d=d, lim=lim, ramp=30000 * 2 * math.pi / 6400)  # noqa: E731
-    cond = [robot("ik", "fresh", 1)]
+    cond = [robot("ik", "fresh", d) for d in (0, 1, 3, 4, 5)]
+    cond += [dict(robot("ik", "fresh", d), sine=3.0) for d in (0, 1, 3, 4, 5)]     # yaw sine: wheels -> yaw rate, as in lag_real.py
     for c in ("kf", name):
-        cond += [dict(trained, ctl=c)] + [robot(c, i, d) for i in ("fresh", "batch") for d in range(5)]
-        cond += [robot(c, i, 1, 1e9) for i in ("fresh", "batch")]
+        cond += [dict(trained, ctl=c)] + [robot(c, i, d) for i in ("fresh", "batch") for d in (0, 1, 2, 3, 4, 5, 6)]
     G = len(cond)
-    env = H.HolodexEnv(G * a.per, H.EnvCfg(dt=0.002, roller_rolling_friction=(5e-3,) * 2, pos_err_max=1e9,
+    env = H.HolodexEnv(G * a.per, H.EnvCfg(dt=0.002, episode_s=1e5, roller_rolling_friction=(5e-3,) * 2, pos_err_max=1e9,
                                          friction_surface=(0.4, 1.2), com_shift_x=(-0.03, 0.03), com_shift_y=(0.0, 0.0),
                                          payload_kg=(0.0, 0.0)), backend=a.backend, seed=0)
     n, dev = env.n, env.dev
@@ -106,6 +120,7 @@ def sim(a):
     who = col(lambda c: ctl.index(c["ctl"]), torch.long)
     batch, none = col(lambda c: c["imu"] == "batch", torch.bool), col(lambda c: c["imu"] == "none", torch.bool)
     d, lim, ramp = col(lambda c: c["d"], torch.long), col(lambda c: c["lim"])[:, None], col(lambda c: c["ramp"])[:, None]
+    sine = col(lambda c: c.get("sine", 0.0))[:, None] * torch.tensor([-1.0, 1.0, -1.0, 1.0], device=dev)
     H.MAX_DW = 1e9                                          # the ramp is applied here, after the wheel limit
     phys0 = {k: getattr(env.cfg, k) for v in LEVELS2.values() if len(v) > 2 for k in v[2] if k != "tilt"}
     legs = plan(a.laps, a.rest)
@@ -128,8 +143,8 @@ def sim(a):
         hist = imu(obs)[None].repeat(10, 1, 1)               # newest first
         phase = 0.112 * torch.rand(n, device=dev)
         tgt, fw, act = torch.zeros(n, 4, device=dev), torch.zeros(n, 4, device=dev), torch.zeros(n, 4, device=dev)
-        sent, pulses = torch.zeros(5, n, 4, device=dev), torch.zeros(3, n, 4, device=dev)
-        E, Y, L, P = [], [], [], []
+        sent, pulses = torch.zeros(9, n, 4, device=dev), torch.zeros(3, n, 4, device=dev)
+        E, Y, L, P, W = [], [], [], [], []
         p0, h0 = env.robot.get_pos()[:, :2].clone(), env.heading_ref.clone()
         c0, s0 = torch.cos(h0), torch.sin(h0)
         fell = torch.zeros(n, dtype=torch.bool, device=dev)
@@ -152,11 +167,12 @@ def sim(a):
             # --- run.py's target and wheel limit, then the firmware
             env.cmd[:] = cmd
             ikw = env.cmd @ env.IK.T
-            goal = (ikw + scale * act).clamp(-H.MAX_W, H.MAX_W)
+            goal = (ikw + scale * act + sine * math.sin(2 * math.pi * SNAKE_HZ * k * DT)).clamp(-H.MAX_W, H.MAX_W)
             tgt = tgt + (goal - tgt).clamp(-50.0 * DT, 50.0 * DT)
             peak = tgt.abs().amax(-1, keepdim=True)
             L.append((peak[:, 0] > 6.4).cpu())
             sent = torch.cat([(tgt * (lim / peak.clamp(min=1e-6)).clamp(max=1.0))[None], sent[:-1]])
+            W.append(sent[0].cpu())
             fw = fw + (sent[d, ar] - fw).clamp(-ramp * DT, ramp * DT)
             pulses = torch.cat([fw[None], pulses[:-1]])
             env.cfg.action_scale = 100.0                     # wheel speeds go in as they are: cmd IK + 100 * u = fw
@@ -165,7 +181,12 @@ def sim(a):
             fell |= info["fell"]
             hist = torch.cat([imu(obs)[None], hist[:-1]])
         E, Y, L = (torch.stack(x).numpy() for x in (E, Y, L))
-        res[lev] = dict(cond=cond, err=E, yaw=Y, lim=L, pos=torch.stack(P).numpy(), fell=fell.cpu().numpy())
+        res[lev] = dict(cond=cond, err=E, yaw=Y, lim=L, pos=torch.stack(P).numpy(), sent=torch.stack(W).numpy(), fell=fell.cpu().numpy())
+        for j, c in enumerate(cond):
+            if "sine" in c:
+                q = np.array([yaw_link(res[lev]["sent"][50:, i], Y[50:, i]) for i in range(j, n, G)])
+                print(f"LINK {lev} d {c['d']} wheels -> yaw rate at {SNAKE_HZ} Hz: lag {np.median(q[:, 0]):.0f} ms gain "
+                      f"{np.median(q[:, 1]):.2f}", flush=True)
         for laps in sorted({a.laps, 1}, reverse=True):
             M = metrics(E, Y, L, laps)
             for j, c in enumerate(cond):
@@ -184,7 +205,7 @@ if __name__ == "__main__":
     ap.add_argument("--real", default="", help="folder with the robot's runs: print their numbers and stop")
     ap.add_argument("--kf")
     ap.add_argument("--student", help="TAG:CKPT")
-    ap.add_argument("--levels", default="clean,low_slip,nominal")
+    ap.add_argument("--levels", default="clean,low_slip")
     ap.add_argument("--per", type=int, default=80, help="robots per condition")
     ap.add_argument("--laps", type=int, default=3)
     ap.add_argument("--rest", type=float, default=1.5)
