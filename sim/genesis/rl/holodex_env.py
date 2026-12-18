@@ -56,6 +56,15 @@ class EnvCfg:
     # loop latency (IMU -> Orange Pi -> serial -> ESP32), as a delay of the residual action in control steps, sampled
     # per episode. (0, 0) = none (what every policy so far was trained with). Unmeasured; the real stack is likely 1-4.
     act_delay: tuple = (0, 0)
+    # the robot's chain between controller and wheels, and the age of its sensors, as measured on the floor on 2026-12-18
+    # (real_replay.py reproduces the robot with it). Off by default: every policy up to s23 was trained without it.
+    robot_chain: bool = False
+    motor_delay: tuple = (2, 6)        # [control steps] from sending the wheel command to the motors, per episode (robot ~4)
+    imu_batch_p: float = 0.4           # share of episodes with the IMU in packets of 112 ms (fw 2.3.4)
+    imu_age: tuple = (0.005, 0.03)     # [s] age of the IMU in the others (fw 2.3.5: ~0.01)
+    wheel_lim: float = 6.4             # [rad/s] the 4 wheels scaled together (run.py --wheel-max)
+    fw_ramp: float = 29.45             # [rad/s^2] ACC 30000 of the firmware
+    cmd_wheel: float = 4.0             # [rad/s] commands that need more than this are scaled down: room to correct slip
     # --- domain randomization, sampled at every reset
     friction_surface: tuple = (0.3, 1.2)   # multiplies roller sliding AND rolling friction, same for the 4 wheels
     friction_wheel: tuple = (0.8, 1.2)     # extra per-wheel factor (worn / dirty rollers)
@@ -133,6 +142,13 @@ class EnvCfg:
     # weak wheel: one motor much weaker (loose coupling, bad driver current) -> it loses steps under load (in PRIV)
     weak_wheel_p: float = 0.0              # chance per episode
     weak_factor: tuple = (0.2, 0.5)        # multiplies that wheel's torque
+
+    def override(self, pairs):
+        """["tug_rate=0.1", "tug_f=5,30"]: any field from the command line; a comma makes a tuple."""
+        for k, v in (kv.split("=") for kv in pairs):
+            assert hasattr(self, k), f"EnvCfg has no {k}"
+            setattr(self, k, tuple(float(x) for x in v.split(",")) if "," in v else type(getattr(self, k))(float(v)))
+        return self
 
 
 def wrap(a):
@@ -212,6 +228,14 @@ class HolodexEnv:
         # with latency the teacher also gets the actions still in flight (+ the delay), appended after PRIV so older
         # teachers keep their slice; without latency the privileged vector is unchanged
         self.n_delay = int(cfg.act_delay[1])
+        if cfg.robot_chain:
+            assert cfg.act_delay[1] == 0 and cfg.motor_delay[1] <= 8, "use motor_delay (up to 8 steps) instead of act_delay"
+            self.m_k = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
+            self.sent, self.pulses = (torch.zeros(k, n_envs, 4, device=self.dev) for k in (9, 3))     # newest first
+            self.fw, self.imu_hist = z(4), torch.zeros(9, n_envs, 10, device=self.dev)      # older than imu_now
+            self.imu_now, self.imu_new = z(10), torch.ones(n_envs, dtype=torch.bool, device=self.dev)
+            self.imu_batch, self.imu_phase = torch.zeros(n_envs, dtype=torch.bool, device=self.dev), z(1)[:, 0]
+            self.imu_lag = z(1)[:, 0]
         self.num_privileged = HolodexEnv.num_privileged + (4 * DELAY_MAX + 1 if self.n_delay else 0) + \
             (4 if cfg.priv_wrench else 0)
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
@@ -246,7 +270,14 @@ class HolodexEnv:
             full = torch.randint(-1, 2, (k, 3), device=self.dev) * self._u((0.5, 1.0), k, 1)
             full = full * torch.tensor((c.cmd_vx, c.cmd_vy, c.cmd_wz), device=self.dev)
             cmd = torch.where(torch.rand(k, 1, device=self.dev) < c.cmd_full_prob, full, cmd)
-        return cmd * (torch.rand(k, 1, device=self.dev) >= c.cmd_zero_prob)
+        return self.fit_cmd(cmd * (torch.rand(k, 1, device=self.dev) >= c.cmd_zero_prob))
+
+    def fit_cmd(self, cmd):
+        """Commands the wheel limit allows (robot_chain), same direction; unchanged otherwise."""
+        if not self.cfg.robot_chain:
+            return cmd
+        peak = (cmd @ self.IK.T).abs().amax(-1, keepdim=True)
+        return cmd * (self.cfg.cmd_wheel / peak.clamp(min=1e-6)).clamp(max=1.0)
 
     def _sample_cmd(self, envs):
         self.cmd[envs] = self._new_cmd(len(envs))
@@ -326,6 +357,11 @@ class HolodexEnv:
         self.patch_mul[envs], self.patch_left[envs] = 1.0, 0     # friction itself was just set above
         self.act_buf[envs] = 0.0
         self.act_k[envs] = torch.randint(int(c.act_delay[0]), int(c.act_delay[1]) + 1, (k,), device=self.dev)
+        if c.robot_chain:
+            self.m_k[envs] = torch.randint(int(c.motor_delay[0]), int(c.motor_delay[1]) + 1, (k,), device=self.dev)
+            self.sent[:, envs], self.pulses[:, envs], self.fw[envs], self.imu_new[envs] = 0.0, 0.0, 0.0, True
+            self.imu_batch[envs] = torch.rand(k, device=self.dev) < c.imu_batch_p
+            self.imu_phase[envs], self.imu_lag[envs] = self._u((0.0, 0.112), k), self._u(c.imu_age, k)
         self.step_count[envs] = 0
         self._sample_cmd(envs)
 
@@ -344,10 +380,19 @@ class HolodexEnv:
         goal = (self.cmd @ self.IK.T + c.action_scale * applied).clamp(-MAX_W, MAX_W)
         dw = MAX_DW * c.ctrl_dt                                   # firmware acceleration ramp
         self.wheel_target += (goal - self.wheel_target).clamp(-dw, dw)
+        wheels = self.wheel_target
+        if c.robot_chain:
+            peak = wheels.abs().amax(-1, keepdim=True)
+            out = wheels * (c.wheel_lim / peak.clamp(min=1e-6)).clamp(max=1.0)
+            self.sent = torch.cat([out[None], self.sent[:-1]])
+            dw = c.fw_ramp * c.ctrl_dt
+            wheels = self.fw = self.fw + (self.sent[self.m_k, torch.arange(self.n, device=self.dev)] - self.fw).clamp(-dw, dw)
+            self.pulses = torch.cat([self.fw[None], self.pulses[:-1]])
+            self.imu_hist = torch.cat([self.imu_now[None], self.imu_hist[:-1]])
         w_now = self.robot.get_dofs_velocity(self.wheel_dofs).abs().clamp(max=MAX_W)
         tau = self.torque0 * (1 - (1 - c.torque_at_max_w) * w_now / MAX_W)
         self.robot.set_dofs_force_range(-tau, tau, self.wheel_dofs)
-        self.robot.control_dofs_velocity(self.wheel_target, self.wheel_dofs)
+        self.robot.control_dofs_velocity(wheels, self.wheel_dofs)
         for i in range(self.n_sub):
             if self.wrench is not None:                           # Genesis clears external forces after each step
                 self.solver.apply_links_external_wrench(self.wrench[0], self.wrench[1], [self.base.idx])
@@ -479,13 +524,19 @@ class HolodexEnv:
         gyro = self.gyro_k * w + self.gyro_b + c.gyro_noise * torch.randn_like(w)
         accel = accel + c.accel_noise * torch.randn_like(accel)
         wheel_vel = self.robot.get_dofs_velocity(self.wheel_dofs)
+        if c.robot_chain:                                       # the robot reads back the pulses, 3 steps after sending
+            wheel_vel = self.pulses[(2 - self.m_k).clamp(min=0), torch.arange(self.n, device=self.dev)]
         wheel_vel = wheel_vel + c.wheel_vel_noise * torch.randn_like(wheel_vel)
         yaw = self.yaw()
         heading_err = wrap(yaw - self.heading_ref)
         e = self.robot.get_pos()[:, :2] - self.pos_ref                 # position error in the body frame
         cy, sy = torch.cos(yaw), torch.sin(yaw)
         pos_err = torch.stack([cy * e[:, 0] + sy * e[:, 1], -sy * e[:, 0] + cy * e[:, 1]], -1)
-        yaw_obs = wrap(self.yaw_est - self.heading_ref)
+        yaw_est = self.yaw_est
+        if c.robot_chain:
+            m = self._late_imu(torch.cat([gyro, accel, gravity, yaw_est[:, None]], -1))
+            gyro, accel, gravity, yaw_est = m[:, :3], m[:, 3:6], m[:, 6:9], m[:, 9]
+        yaw_obs = wrap(yaw_est - self.heading_ref)
         obs = torch.cat([self.cmd, gyro, accel, gravity, wheel_vel, self.action, yaw_obs[:, None]], -1)
         # x100: O(1) for the network
         rolling = self.rolling * 100 if c.rolling_per_env else torch.full((self.n, 1), self.rolling * 100, device=self.dev)
@@ -503,6 +554,17 @@ class HolodexEnv:
             tz = self.tug_p[:, 0] * fb[:, 1] - self.tug_p[:, 1] * fb[:, 0]                   # lever x force, body
             priv = torch.cat([priv, fb / 20.0, tz[:, None] / 5.0, self.drag / 20.0], -1)
         return obs, priv
+
+    def _late_imu(self, now):
+        """The IMU sample the controller has (robot_chain): packets of 112 ms, or each sample at once."""
+        self.imu_now = now
+        self.imu_hist = torch.where(self.imu_new[None, :, None], now[None], self.imu_hist)       # new episode
+        self.imu_new = torch.zeros_like(self.imu_new)
+        dt = self.cfg.ctrl_dt
+        age = torch.where(self.imu_batch, torch.remainder(self.global_step * dt - self.imu_phase, 0.112) + 0.006, self.imu_lag) / dt
+        i, ar = age.long(), torch.arange(self.n, device=self.dev)
+        h = torch.cat([now[None], self.imu_hist])
+        return torch.lerp(h[i, ar], h[i + 1, ar], (age - i)[:, None])
 
     def _reward(self, priv):
         c, s = self.cfg, self.cfg.reward_scales

@@ -225,19 +225,23 @@ def main():
     ap.add_argument("--rolling", type=float, nargs=2, default=(1e-4, 7e-3))
     ap.add_argument("--seconds", type=float, default=10.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--init", default="", help="start the search from these gains instead of the defaults")
+    ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]", help="EnvCfg fields, e.g. robot_chain=1")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     from holodex_env import PRIV, EnvCfg, HolodexEnv
     from train_student import ODOM_PRESETS
-    env = HolodexEnv(a.n_envs, EnvCfg(dt=0.005, roller_rolling_friction=tuple(a.rolling), rolling_per_env=True,
+    cfg = EnvCfg(dt=0.005, roller_rolling_friction=tuple(a.rolling), rolling_per_env=True,
                                       pos_err_max=1e9, friction_surface=(0.4, 1.2), com_shift_x=(-0.03, 0.03),
-                                      com_shift_y=(0.0, 0.0), payload_kg=(0.0, 0.0), action_scale=W_ACT),
-                     backend=a.backend, seed=a.seed)
+                                      com_shift_y=(0.0, 0.0), payload_kg=(0.0, 0.0), action_scale=W_ACT)
+    env = HolodexEnv(a.n_envs, cfg.override(a.env), backend=a.backend, seed=a.seed)
     env.cmd_steps = 10 ** 9
     n, dev, ar = env.n, env.dev, torch.arange(env.n, device=env.dev)
     odom_kw = dict(ODOM_PRESETS["gicp_v2"], mix=True)
     spec = PARAMS["pid" if a.kind == "pid" else "strong"]
     mu = torch.tensor([math.log(v) for v, _ in spec.values()], device=dev)
+    if a.init:
+        mu = torch.load(a.init, map_location=dev)["k"].to(dev).flatten().log()
     sd0 = torch.tensor([s for _, s in spec.values()], device=dev)
     sd = sd0.clone()
     # commands per scenario and control step: every scenario runs at once, on different robots
@@ -248,7 +252,7 @@ def main():
         t0 = 0
         for j, (sec, c) in enumerate(legs):
             t1 = T if j == len(legs) - 1 else t0 + int(sec / env.cfg.ctrl_dt)
-            cmds[t0:t1, i] = torch.tensor(c, device=dev)
+            cmds[t0:t1, i] = env.fit_cmd(torch.tensor([c], device=dev))[0]
             t0 = t1
 
     def score(k, seed):

@@ -67,6 +67,7 @@ def main():
     ap.add_argument("--odom-mix-v", type=int, default=None, choices=(2, 3),
                     help="odometry quality draw (train_student.MIX/MIX3); 3 = real spin failures incl. silent GICP "
                          "divergence (2026-12-18). Default: as in --init")
+    ap.add_argument("--kf", default="", help="other gains for the Kalman controller under the student (classical.py)")
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
@@ -82,10 +83,7 @@ def main():
                  patch_rate=a.patch_rate, push_rate=a.push_rate, clean_prob=a.clean_prob,
                  roller_rolling_friction=tuple(a.rolling))
     cfg.reward_scales.update({k: float(v) for k, v in (kv.split("=") for kv in a.reward)})
-    for kv in a.env:
-        k, v = kv.split("=")
-        assert hasattr(cfg, k), f"EnvCfg has no {k}"
-        setattr(cfg, k, tuple(float(x) for x in v.split(",")) if "," in v else type(getattr(cfg, k))(float(v)))
+    cfg.override(a.env)
     tk = torch.load(a.teacher, map_location="cpu")
     cfg.priv_wrench = bool(tk.get("priv_wrench", False))     # the critic's inputs follow the teacher (teacher11: wrench)
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)
@@ -122,6 +120,9 @@ def main():
     if a.odom_mix_v is not None:
         assert ck["odom"].get("mix"), "--odom-mix-v needs a student trained with --odom-mix"
         ck["odom"] = dict(ck["odom"], mix_v=a.odom_mix_v)    # saved with the checkpoint (evaluations: mix=False)
+    if a.kf:
+        assert ck["odom"].get("kf"), "--kf needs a student with a Kalman controller"
+        ck["odom"] = dict(ck["odom"], kf=a.kf)
     meta = {k: v for k, v in ck.items() if k not in ("model", "opt", "ppo", "iter")}
 
     def save(path, it, full=True):

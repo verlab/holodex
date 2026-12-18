@@ -3221,3 +3221,38 @@ Três voltas a 0,25 m/s (duas na primeira rodada), para a esquerda, OptiTrack no
   neste percurso sem perturbação. O s23 foi treinado sem atraso nenhum.
 * Próximo: treino com atraso de motor e de IMU sorteados por robô, rampa e limite de roda reais; o kf tem de ser reajustado com os mesmos atrasos para a
   comparação ser justa. Aguarda aprovação.
+
+## 2026-12-18 21:00 — três sementes do s23 (eval_s23seeds) e treino com os atrasos do robô (s24, s25, kf2)
+
+### eval_s23seeds: a semente do treino muda pouco o s23 (simulador **sem** atrasos)
+
+J médio dos 12 níveis (cm + graus, menor é melhor): kf 16,9; s17 / s17b / s17c 14,8 / 13,4 / 14,3; **s23 / s23b / s23c 13,8 / 14,0 / 13,4**.
+Percurso do robô (`eval_s23seeds_lab`, 5 níveis): kf 15,5; s23 9,7 / 10,7 / 10,7; s17 11,4 / 10,8 / 10,4.
+
+| nível | kf | s23 | s23b | s23c |
+|---|---|---|---|---|
+| nominal | **7,9** | 10,4 | 10,0 | 9,9 |
+| patch | **13,1** | 15,2 | 15,0 | 15,0 |
+| push | **8,0** | 10,3 | 9,9 | 9,8 |
+| clean | 6,4 | 4,5 | 4,6 | **4,3** |
+| low_slip | 6,5 | 5,1 | 5,1 | **4,9** |
+| all_bad | 20,0 | 19,9 | 19,2 | **18,7** |
+| blind | 41,3 | 35,4 | 38,1 | **34,3** |
+| yaw_scale | 32,7 | 11,1 | 11,3 | **11,0** |
+| moving_obj | 35,5 | **20,7** | 21,7 | 21,5 |
+
+* A variação entre sementes (~0,6 em J) é menor que a diferença para o kf (~3), mas **a vantagem média vem quase toda de yaw_scale, moving_obj e blind**.
+  Em piso nominal, manchas e empurrões o kf ganha com as três sementes, sobretudo de lado (strafe nominal: 7,7 cm contra 16-18).
+* s23 e s17 são equivalentes na média. Só 3 sementes: nada de significância estatística.
+
+### Treino com os atrasos (fila da noite, bb8 tmux `night19`, log `night19.log`, termina com `NIGHT19DONE`)
+
+* `EnvCfg.robot_chain` (código `rl_v4`): atraso de motor 2-6 passos por robô (40-120 ms; robô ~75); IMU em pacotes de 112 ms em 40% dos episódios, no resto
+  5-30 ms; as 4 rodas limitadas a 6,4 rad/s; rampa 29,45 rad/s²; velocidade de roda lida dos pulsos. Comandos que pedem mais de 4 rad/s de roda são
+  reduzidos (o robô anda a 0,25 m/s = 4 rad/s), para sobrar margem de correção. O crítico **não** recebe os atrasos.
+* Verificação (quadrado, `clean`, 512 robôs): desligada, repete os valores antigos (kf 4,4, s23 2,6 cm); 5 passos + IMU em pacotes, o s23 volta a oscilar
+  (6,5 cm, 3,4° no fim); 4 passos + IMU na hora, 3,4 cm (kf 4,6). Aqui a odometria tem a deriva do `gicp_v2`; com a pose sem deriva do OptiTrack
+  (`real_replay`) a ordem se inverte (kf 1,8, s23 2,8): **o ganho do s23 no piso limpo depende de a odometria derivar**.
+* **kf2**: kf reajustado no ambiente com atrasos. **s24**: receita do s23 + atrasos, sobre o kf2. **s25**: igual, com `action_rate` −1,0 (contra movimento inútil).
+* Avaliações com os atrasos do robô e fw 2.3.5 (motor 3-5 passos, IMU 5-15 ms): `eval_n19_lab`, `eval_n19` (9 níveis), `replay_s24`, `replay_s25`.
+  Comparação principal: s24/s25 × **kf2** (não o kf antigo).

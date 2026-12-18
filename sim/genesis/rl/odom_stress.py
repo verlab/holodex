@@ -89,9 +89,10 @@ def run(a):
     from holodex_env import PRIV, EnvCfg, HolodexEnv
     from train_student import ODOM_PRESETS, Tilt
     pw = bool(a.teacher and torch.load(a.teacher, map_location="cpu").get("priv_wrench", False))   # teacher11
-    env = HolodexEnv(a.n_envs, EnvCfg(dt=0.002, roller_rolling_friction=(5e-3,) * 2, pos_err_max=1e9,
+    cfg = EnvCfg(dt=0.002, roller_rolling_friction=(5e-3,) * 2, pos_err_max=1e9,
                                       friction_surface=(0.4, 1.2), com_shift_x=(-0.03, 0.03), com_shift_y=(0.0, 0.0),
-                                      payload_kg=(0.0, 0.0), priv_wrench=pw), backend=a.backend, seed=0)
+                                      payload_kg=(0.0, 0.0), priv_wrench=pw)
+    env = HolodexEnv(a.n_envs, cfg.override(a.env), backend=a.backend, seed=0)
     n, ar = env.n, torch.arange(env.n, device=env.dev)
     g = pb.sample_gains(256, env.dev)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
@@ -109,7 +110,7 @@ def run(a):
             fell = torch.zeros(n, dtype=torch.bool, device=env.dev)
             esum, emax, k = torch.zeros(n, device=env.dev), torch.zeros(n, device=env.dev), 0
             for sec, cmd in legs:
-                env.cmd[:] = torch.tensor(cmd, device=env.dev)
+                env.cmd[:] = env.fit_cmd(torch.tensor([cmd], device=env.dev))
                 for _ in range(int(sec / env.cfg.ctrl_dt)):
                     with torch.no_grad():
                         obs, priv, _, _, info = env.step(act(obs, priv))
@@ -228,5 +229,6 @@ if __name__ == "__main__":
                     "lab_square,lab_spin: the real-robot course)")
     ap.add_argument("--levels", default="", help="comma-separated subset")
     ap.add_argument("--seed-base", type=int, default=3, help="--policies-only draws; use a new one for a final check")
+    ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]", help="EnvCfg fields, e.g. robot_chain=1")
     ap.add_argument("--out", required=True)
     run(ap.parse_args())
