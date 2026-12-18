@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Does the simulator behave like the robot? The floor course of 2026-12-18 (1 m squares at 0.25 m/s, OptiTrack in the
+GICP role) in the simulator, with the robot's real chain between controller and wheels, scored by the same function as
+the logs of the real runs (--real).
+
+What the plain environment leaves out and this adds (all per robot, so every condition shares one batch):
+  IMU age    fw 2.3.4 sent 24 samples at a time: a packet every 112 ms, held in between ("batch"); fw 2.3.5 sends each one
+             at once, ~10 ms old ("fresh"). Gyro, acceleration, gravity and the BNO yaw all age.
+  act delay  d control steps between the command being sent and the wheels following it
+  limits     run.py's --wheel-max (the 4 wheels scaled together) and then the firmware ramp, ACC 30000 = 29.5 rad/s^2
+  wheel_vel  the robot reads back the pulses of the firmware (3 steps after sending; later if d > 2), not the true wheel speed
+Condition "trained" = none of it: the environment every policy was trained in.
+
+  python sim/genesis/rl/real_replay.py --kf runs/classical/kf.pt --student s23:runs/s23/last.pt --out runs/real_replay/r.pt
+  python sim/genesis/rl/real_replay.py --real robot_data/2026-12-18_tarde/holodex_runs
+"""
+import argparse
+import glob
+import json
+import math
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+DT, LAP, T0 = 0.02, 16.0, 1.0                  # [s] control step, one square, rest before the first side
+SIDES = ((0.25, 0.0, 0.0), (0.0, 0.25, 0.0), (-0.25, 0.0, 0.0), (0.0, -0.25, 0.0))
+
+
+def plan(laps, rest):
+    return [(T0, (0.0, 0.0, 0.0))] + [(LAP / 4, c) for _ in range(laps) for c in SIDES] + [(rest, (0.0, 0.0, 0.0))]
+
+
+def metrics(err, yaw, lim, laps):
+    """err [m], yaw [rad], lim (bool): (T, n), one row per control step from the start of the run.
+    The yaw band 0.5-3 Hz is the snaking; it comes from the true yaw, so a stale gyro does not hide it."""
+    i0, i1 = round(T0 / DT), round((T0 + laps * LAP) / DT)
+    e, y = 100 * err[i0:i1], np.degrees(yaw[i0:i1])
+    t = np.arange(len(e)) * DT % (LAP / 4)
+    f = np.fft.rfftfreq(len(y), DT)
+    tr = np.linspace(0, 1, len(y))[:, None]
+    Y = np.abs(np.fft.rfft(y - (y[:1] + (y[-1:] - y[:1]) * tr), axis=0)) ** 2
+    band = (f >= 0.5) & (f <= 3.0)
+    return dict(mean=e.mean(0), corner=e[t < 0.6].mean(0), side=e[t >= 1.0].mean(0), max=e.max(0),
+                yaw_max=np.abs(y).max(0), yaw_end=y[-1], osc=np.sqrt(2 * Y[band].sum(0)) / len(y),
+                osc_hz=f[band][Y[band].argmax(0)], lim=100 * lim[i0:i1].mean(0), final=100 * err[-1],
+                over=100 * err[i1:i1 + round(0.5 / DT)].max(0))
+
+
+COLS = ("mean", "corner", "side", "max", "over", "final", "yaw_max", "yaw_end", "osc", "osc_hz", "lim")
+
+
+def real(root):
+    """One line per completed square run on the robot: all its laps, and its first lap alone."""
+    print("REAL " + " ".join(COLS))
+    for d in sorted(glob.glob(os.path.join(root, "*_sq*"))):
+        R = [json.loads(x) for x in open(os.path.join(d, "steps.jsonl"))]
+        cmd = np.array([r["cmd"] for r in R])
+        laps = round((np.abs(cmd).sum(1) > 0).sum() * DT / LAP)
+        if laps < 1 or "_dry" in d:
+            continue
+        ref = np.vstack([np.zeros((1, 2)), np.cumsum(cmd[:-1, :2] * DT, 0)])       # no turns in this course
+        T = np.array([[r["truth"][k] for k in ("x", "y", "yaw")] if r["truth"] and r["truth"]["valid"]
+                      else [np.nan] * 3 for r in R])
+        for c in range(3):
+            ok = ~np.isnan(T[:, c])
+            T[:, c] = np.interp(np.arange(len(T)), np.flatnonzero(ok), T[ok, c])
+        err, yaw = np.linalg.norm(T[:, :2] - ref, axis=1)[:, None], T[:, 2:]
+        lim = np.array([max(map(abs, r["wheel_target"])) > 6.4 for r in R])[:, None]
+        for n in sorted({laps, 1}, reverse=True):
+            m = metrics(err, yaw, lim, n)
+            print(f"REAL {os.path.basename(d)} laps {n}: " + " ".join(f"{k} {m[k][0]:.1f}" for k in COLS))
+
+
+def sim(a):
+    import torch
+    import classical
+    import holodex_env as H
+    from check_dt import load_policy
+    from odom_stress import LEVELS2
+    from train_student import ODOM_PRESETS
+    kw = {**ODOM_PRESETS["gicp_v2"], **dict.fromkeys(("drift_pos_m", "drift_yaw_m", "drift_yaw_rad", "degen_p", "reject_p",
+                                                      "lost_p", "lost_w_rate"), 0.0)}   # MocapOdom: rate, delay, noise only
+    name, ck = a.student.split(":")
+    trained = dict(ctl="", imu="none", d=0, lim=1e9, ramp=50.0)
+    robot = lambda ctl, imu, d, lim=6.4: dict(ctl=ctl, imu=imu, d=d, lim=lim, ramp=30000 * 2 * math.pi / 6400)  # noqa: E731
+    cond = [robot("ik", "fresh", 1)]
+    for c in ("kf", name):
+        cond += [dict(trained, ctl=c)] + [robot(c, i, d) for i in ("fresh", "batch") for d in range(5)]
+        cond += [robot(c, i, 1, 1e9) for i in ("fresh", "batch")]
+    G = len(cond)
+    env = H.HolodexEnv(G * a.per, H.EnvCfg(dt=0.002, roller_rolling_friction=(5e-3,) * 2, pos_err_max=1e9,
+                                         friction_surface=(0.4, 1.2), com_shift_x=(-0.03, 0.03), com_shift_y=(0.0, 0.0),
+                                         payload_kg=(0.0, 0.0)), backend=a.backend, seed=0)
+    n, dev = env.n, env.dev
+    ar = torch.arange(n, device=dev)
+    g = ar % G
+    ctl = ["ik", "kf", name]
+    acts = [load_policy("", env), classical.load(a.kf, env, kw)]
+    assert env.cfg.action_scale == 10.0
+    acts.append(load_policy(ck, env, kw))
+    scale = env.cfg.action_scale
+    assert scale == 10.0
+    col = lambda f, t=torch.float32: torch.tensor([f(c) for c in cond], device=dev, dtype=t)[g]  # noqa: E731
+    who = col(lambda c: ctl.index(c["ctl"]), torch.long)
+    batch, none = col(lambda c: c["imu"] == "batch", torch.bool), col(lambda c: c["imu"] == "none", torch.bool)
+    d, lim, ramp = col(lambda c: c["d"], torch.long), col(lambda c: c["lim"])[:, None], col(lambda c: c["ramp"])[:, None]
+    H.MAX_DW = 1e9                                          # the ramp is applied here, after the wheel limit
+    phys0 = {k: getattr(env.cfg, k) for v in LEVELS2.values() if len(v) > 2 for k in v[2] if k != "tilt"}
+    legs = plan(a.laps, a.rest)
+    cmds = torch.tensor([c for s, c in legs for _ in range(round(s / DT))], device=dev)
+    res = {}
+    print("SIM level ctl imu d limit | " + " ".join(COLS) + " (median [p10 p90] over robots)")
+    for lev in a.levels.split(","):
+        ph = LEVELS2[lev][2] if len(LEVELS2[lev]) > 2 else {}
+        for k, v in {**phys0, **ph}.items():
+            setattr(env.cfg, k, v)
+        env._resample_rolling()
+        torch.manual_seed(1000 * a.seed)
+        env.reset_idx(ar)
+        env.cmd_steps = 10 ** 9
+        for f in acts:
+            f.reset()
+        env.cmd[:] = cmds[0]
+        obs, priv = env.observe()
+        imu = lambda o: torch.cat([o[:, 3:12], env.yaw_est[:, None]], -1)  # noqa: E731
+        hist = imu(obs)[None].repeat(10, 1, 1)               # newest first
+        phase = 0.112 * torch.rand(n, device=dev)
+        tgt, fw, act = torch.zeros(n, 4, device=dev), torch.zeros(n, 4, device=dev), torch.zeros(n, 4, device=dev)
+        sent, pulses = torch.zeros(5, n, 4, device=dev), torch.zeros(3, n, 4, device=dev)
+        E, Y, L, P = [], [], [], []
+        p0, h0 = env.robot.get_pos()[:, :2].clone(), env.heading_ref.clone()
+        c0, s0 = torch.cos(h0), torch.sin(h0)
+        fell = torch.zeros(n, dtype=torch.bool, device=dev)
+        for k, cmd in enumerate(cmds):
+            e = priv[:, H.PRIV["pos_err"]].norm(dim=-1)
+            q = env.robot.get_pos()[:, :2] - p0
+            P.append(torch.stack([c0 * q[:, 0] + s0 * q[:, 1], -s0 * q[:, 0] + c0 * q[:, 1]], -1)[:8 * G].cpu())
+            E.append(e.cpu())
+            Y.append(priv[:, H.PRIV["heading_err"]][:, 0].cpu())
+            # --- what the controller on the robot sees
+            age = torch.where(batch, torch.remainder(k * DT - phase, 0.112) + 0.006, 0.010) * ~none / DT
+            i = age.long()
+            m = torch.lerp(hist[i, ar], hist[(i + 1).clamp(max=9), ar], (age - i)[:, None])
+            o = obs.clone()
+            o[:, 3:12], o[:, 20] = m[:, :9], H.wrap(m[:, 9] - env.heading_ref)
+            o[:, 12:16] = torch.where(none[:, None], obs[:, 12:16], pulses[(2 - d).clamp(min=0), ar])
+            o[:, 16:20] = act
+            with torch.no_grad():
+                act = torch.stack([f(o, priv) for f in acts], 1)[ar, who].clamp(-1.0, 1.0)
+            # --- run.py's target and wheel limit, then the firmware
+            env.cmd[:] = cmd
+            ikw = env.cmd @ env.IK.T
+            goal = (ikw + scale * act).clamp(-H.MAX_W, H.MAX_W)
+            tgt = tgt + (goal - tgt).clamp(-50.0 * DT, 50.0 * DT)
+            peak = tgt.abs().amax(-1, keepdim=True)
+            L.append((peak[:, 0] > 6.4).cpu())
+            sent = torch.cat([(tgt * (lim / peak.clamp(min=1e-6)).clamp(max=1.0))[None], sent[:-1]])
+            fw = fw + (sent[d, ar] - fw).clamp(-ramp * DT, ramp * DT)
+            pulses = torch.cat([fw[None], pulses[:-1]])
+            env.cfg.action_scale = 100.0                     # wheel speeds go in as they are: cmd IK + 100 * u = fw
+            obs, priv, _, _, info = env.step((fw - ikw) / 100.0)
+            env.cfg.action_scale = scale
+            fell |= info["fell"]
+            hist = torch.cat([imu(obs)[None], hist[:-1]])
+        E, Y, L = (torch.stack(x).numpy() for x in (E, Y, L))
+        res[lev] = dict(cond=cond, err=E, yaw=Y, lim=L, pos=torch.stack(P).numpy(), fell=fell.cpu().numpy())
+        for laps in sorted({a.laps, 1}, reverse=True):
+            M = metrics(E, Y, L, laps)
+            for j, c in enumerate(cond):
+                sl = slice(j, None, G)
+                q = {x: np.percentile(M[x][sl], (50, 10, 90)) for x in COLS}
+                print(f"SIM {lev} {c['ctl']} imu {c['imu']} d {c['d']} lim {'on' if c['lim'] < 100 else 'off'} laps {laps} | "
+                      + " ".join(f"{x} {q[x][0]:.1f} [{q[x][1]:.1f} {q[x][2]:.1f}]" for x in COLS)
+                      + f" fell {int(res[lev]['fell'][sl].sum())}", flush=True)
+        os.makedirs(os.path.dirname(a.out), exist_ok=True)
+        torch.save(res, a.out)
+    print("REALREPLAYDONE", flush=True)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--real", default="", help="folder with the robot's runs: print their numbers and stop")
+    ap.add_argument("--kf")
+    ap.add_argument("--student", help="TAG:CKPT")
+    ap.add_argument("--levels", default="clean,low_slip,nominal")
+    ap.add_argument("--per", type=int, default=80, help="robots per condition")
+    ap.add_argument("--laps", type=int, default=3)
+    ap.add_argument("--rest", type=float, default=1.5)
+    ap.add_argument("--seed", type=int, default=51)
+    ap.add_argument("--backend", default="cuda")
+    ap.add_argument("--out")
+    args = ap.parse_args()
+    real(args.real) if args.real else sim(args)

@@ -3174,3 +3174,16 @@ Três voltas a 0,25 m/s (duas na primeira rodada), para a esquerda, OptiTrack no
 
 **Validação do simulador a fazer com estes dados**: (a) malha aberta no mesmo percurso; (b) passagem dos cantos do kf; (c) s23 com a idade de IMU medida
 (um pacote de 24 amostras a cada 112 ms) e sem ela: o simulador prevê a oscilação de 1,2 Hz? Com ACC 30000 e roda até 6,4 rad/s.
+
+## 2026-12-18 16:00 — o simulador bate com o robô? (em andamento)
+
+* **O que o ambiente de treino não tinha**: idade da IMU (zero), rampa de 50 rad/s² (robô: 29,5), limite de roda de 6,4 rad/s, velocidade de roda
+  lida dos pulsos. `sim/genesis/rl/real_replay.py` repete o quadrado de 1 m com essa cadeia e mede as rodadas reais com a mesma função (`--real`).
+* Teste curto (piso `clean`, 1 volta, 4 robôs por condição, atraso de motor 0-40 ms): **a IMU atrasada sozinha não reproduz a cobra do s23**
+  (oscilação de yaw 0,0-0,1° rms na banda 0,5-3 Hz; no robô, 2,2° a 1,2 Hz em 3 voltas). kf logo após os cantos: 3,0-4,3 cm no simulador, 5,1-5,4 no robô.
+* **Atraso roda → corpo no robô** (`hwlab/runtime/lag_real.py`): ~100 ms em vx e vy em malha aberta e no kf (r 0,94-0,98), ganho 1,00-1,03 para a frente e
+  0,96-0,98 de lado; 120-140 ms no s23. Inclui a latência do OptiTrack e ~1 passo de controle, ainda não separados.
+* Hipótese: a cobra vem da soma dos dois atrasos (IMU + atuação). Rodando no bb8 (tmux `val1`, log `val1.log`, saída `runs/real_replay.txt` e
+  `runs/real_replay/r.pt`): 3 voltas; IMU na hora / em pacotes; atraso 0-80 ms; pisos clean, nominal, low_slip; 80 robôs por condição.
+* Critério: a mesma condição tem de dar a cobra com a IMU atrasada, nenhuma cobra com ela na hora, e os erros do kf e da malha aberta. Depois, treinar
+  com os atrasos medidos. Não há treino novo na fila.
