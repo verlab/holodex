@@ -3102,3 +3102,14 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
 * `hwlab/runtime/sources.py` (`PlanarFit`): pose pelos marcadores crus, só no plano. No trecho de 1 m gravado: yaw parado varia 1,5°
   (Motive: 13,2°), deslocamento 1006 mm, giro −0,73° (IMU −0,52°). O padrão de marcadores fica em `rb_ref.json`; se os marcadores
   mudarem, o `run.py` recusa a calibração antiga.
+
+### Causa confirmada: queda de tensão (brownout) na P4, mesmo sem câmera (14:38)
+
+* Câmera no notebook: 90 s de vídeo colorido (2705 quadros) e 15 ciclos liga/desliga, 0 erros de USB. Profundidade e projetor não testados lá.
+* Robô **sem câmera**, parado, motores desabilitados, s23 calculando: aos 69 s a P4 reiniciou. Serial: `rst:0x3 (SW_SYS_RESET)`, PC salvo do núcleo 0 =
+  `rtc_brownout_isr_handler` (addr2line no ELF do 2.3.4, mesmo md5 do gravado). É o detector de tensão baixa do chip, não travamento
+  do firmware. A Orange Pi não caiu.
+* Então nem a câmera nem os motores são necessários para a falha: os 5 V (ou os 3,3 V da placa da P4) falham por instantes também com carga baixa, o que
+  aponta para mau contato ou conversor com defeito. Ainda não separados.
+* No mesmo teste, o OptiTrack pelos marcadores crus ficou ótimo: yaw com 0,010° de desvio e 0,07° de variação total; posição 0,02 mm.
+  Laço do s23 sem câmera: late 10,6 / 13,2 ms.
