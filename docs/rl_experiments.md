@@ -3051,3 +3051,8 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
   pode ter sido ao religar a chave. Causa desconhecida. A temperatura logo após voltar era de 44 °C (limites em 70, 90 e 110 °C).
 * Suspeitas, não medidas: bateria baixa, aquecimento do XL4015, mau contato nos 5 V.
 * Monitor no desktop (`~/holodex_runs_pi_log/`): log do kernel, temperaturas, carga e dispositivos USB a cada 1 s, para a próxima vez.
+* O usuário: a P4 ficou ligada durante a queda; a Orange Pi só voltou depois de desligar e ligar a chave; dissipador do XL4015 quente,
+  mas suportável ao dedo. Então os 5 V não sumiram de todo, e foi a Orange Pi que desligou.
+* Nova tentativa às 13:44, robô parado e motores desabilitados: ao ligar a câmera, as duas partes dela caíram e voltaram várias vezes
+  na USB (`USB disconnect`, erros −71), até o GICP parar. Temperatura máxima de 53 °C; a Orange Pi não desligou. O hub e a P4 não caíram.
+  Hipótese: 5 V fraco ou mau contato na entrada da Orange Pi ou no cabo da câmera (os cabos foram mexidos hoje). Falta medir.
