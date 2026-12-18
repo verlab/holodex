@@ -3137,3 +3137,25 @@ Robô no conversor, **câmera desconectada**, cálculo na Orange Pi. Odometria =
 | s23 | 0,9 cm / 1,1° | 1,3 / 4,2 | 1,4° | 6,03 | **1,16** | 0 períodos perdidos, ctl máx. 22,8 ms |
 
 * Com uma rodada de cada não há diferença a afirmar. O s23 mexe mais as rodas parado (2,3 vezes o kf). 0 reinícios da P4.
+
+### Quadrados de 1 m no chão: s23 oscila; IMU chegava atrasada (15:21-15:34)
+
+Três voltas a 0,25 m/s (duas na primeira rodada), para a esquerda, OptiTrack no papel do GICP, ACC 30000, roda até 6,4 rad/s, **fw 2.3.4**.
+
+| rodada | voltas | erro final | caminho, médio / máx. [cm] | yaw máx. | passos no limite de roda |
+|---|---|---|---|---|---|
+| malha aberta 182144 | 2 | 5,1 cm / 5,1° | 4,1 / 7,2 | 5,6° | 0 |
+| malha aberta 182351 | 3 | 7,3 cm / 8,4° | 3,9 / 8,8 | 8,7° | 0 |
+| kf 182546 | 3 | 1,2 cm / 0,5° | 2,0 / 8,6 | 1,3° | 287 de 2525 |
+| kf 182834 | 3 | 0,9 cm / 0,6° | 2,1 / 8,9 | 2,1° | 306 de 2525 |
+| s23 183040 | 3 | 3,2 cm / 8,2° | **6,9 / 17,5** | **10,4°** | **2175 de 2525** |
+
+* Malha aberta: giro constante para a esquerda, ~2,5-3° por volta. kf: o erro se concentra nos 0,6 s após cada canto (5,8 cm, contra 1,0 cm no resto do
+  lado); passa ~4 cm do ponto final e volta. Na 2ª rodada, vaivém de 3,9° parado no fim.
+* s23: oscilação de yaw a ~1,2 Hz o percurso todo (giro rms 17 °/s; kf 4-5 °/s). **Pior que o kf nesta condição.**
+* **Idade da IMU**: o fw juntava 24 amostras por pacote (herança do Wi-Fi): um pacote a cada 112 ms, giro com 62 ms de idade na mediana e 107 ms no p90,
+  mesmo valor de antes em 82% dos passos. Vale para todas as rodadas em malha fechada até aqui, kf e s23; a malha aberta não usa a IMU.
+* **fw 2.3.5** (gravado 15:33) envia cada amostra na hora: pacote a cada 6 ms, idade 10 / 15 ms (mediana / p90; não inclui o tempo mínimo de transporte),
+  laço do s23 com 10,5 / 11,7 ms, 0 períodos perdidos (parado, motores desligados).
+* Hipóteses para a oscilação, **não comprovadas**: (1) atraso da IMU; (2) limite de 6,4 rad/s, que não existia no treino e pode ser causa ou consequência.
+  Teste: s23 no mesmo percurso com o 2.3.5. Se melhorar, kf e s23 são repetidos com o 2.3.5 e estas rodadas não entram na comparação do artigo.

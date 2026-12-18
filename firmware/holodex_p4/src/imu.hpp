@@ -287,11 +287,13 @@ static void begin() {
     xTaskCreatePinnedToCore(task, "imu", 8192, nullptr, 0, nullptr, 0);  // lowest priority: the driver may busy-wait
 }
 
-static const int PER_PACKET = 24;  // 200 samples/s -> ~8 packets/s; <= 24 * 47 + 4 bytes
+static const int PER_PACKET = 24;  // at most; <= 24 * 47 + 4 bytes
 
-/** Up to PER_PACKET queued samples as one text line, "IMUD k,t_us,x,y,z[,w] ...". Returns the length, 0 if there are too few to send. */
+/** Up to PER_PACKET queued samples as one text line, "IMUD k,t_us,x,y,z[,w] ...". Returns the length, 0 if there are none.
+ * 2.3.5: sent as soon as there is one. Waiting for 24 (a leftover of the Wi-Fi link) gave the host a gyro and yaw up to ~110 ms
+ * old, and the heading loop oscillated at 1.2 Hz on the floor (s23, 2026-12-18). */
 static size_t drain(char* buf, size_t size) {
-    if (!queue || uxQueueMessagesWaiting(queue) < PER_PACKET) return 0;
+    if (!queue || !uxQueueMessagesWaiting(queue)) return 0;
     size_t n = snprintf(buf, size, "IMUD");
     Sample s;
     for (int i = 0; i < PER_PACKET && xQueueReceive(queue, &s, 0) == pdTRUE; ++i) {
