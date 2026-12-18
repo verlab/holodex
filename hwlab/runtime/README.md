@@ -67,6 +67,9 @@ NVS). Placa P4 medida em 2026-12-16, um motor por vez: `SIGN 0`, `FLIP 5` (conec
 * Limites do plano: 0.25 m/s, 0.8 rad/s. `--wheel-max 6.4` (rad/s, = 0,4 m/s): nenhuma roda passa disso, já com as
   correções; as quatro são reduzidas juntas. A 0,6 m/s o robô vibra nas juntas da cerâmica do laboratório (2026-12-18).
 
+Gravação completa: `--record` (com `--odom gicp`) salva em `<rodada>/bag` todos os quadros de profundidade (30 Hz), a IMU, as rodas
+e a saída do GICP, para refazer a odometria depois com outros parâmetros. ~1,1 GB por minuto; recusa com menos de 5 GB livres.
+
 ## Logs (`~/holodex_runs/<data>_<controlador>[_tag][_dry]/`)
 
 * `meta.json`: argumentos, plano, md5 dos modelos, `CFG` e `STATUS` da P4, origem do OptiTrack, versão do torch;

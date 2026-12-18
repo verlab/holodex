@@ -20,7 +20,9 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import signal
+import subprocess
 import sys
 import time
 
@@ -68,6 +70,55 @@ def plan_cmd(plan, t):
     return None
 
 
+BAG_TOPICS = ("/camera/depth/image_raw", "/camera/depth/camera_info", "/imu/data", "/odom/wheel", "/icp/odom", "/tf", "/tf_static")
+
+
+class Bag:
+    """ros2 bag of everything the GICP sees (every depth frame, ~1.1 GB/min), in <run>/bag: to redo the odometry offline
+    with other parameters. On the cores the loop does not use. The OptiTrack is in natnet.bin, the rest in steps.jsonl."""
+
+    def __init__(self, run, min_free_gb=5):
+        if shutil.disk_usage(run).free < min_free_gb * 1e9:
+            raise RuntimeError(f"less than {min_free_gb} GB free: no room to record")
+        self.log_path, self.dir = os.path.join(run, "bag.log"), os.path.join(run, "bag")
+        with open(self.log_path, "w") as f:
+            self.p = subprocess.Popen(["taskset", "-c", "0-5", "ros2", "bag", "record", "-o", self.dir, *BAG_TOPICS],
+                                      stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def ready(self, timeout=15.0):
+        """True once it is subscribed to the depth, the IMU and the odometry"""
+        t_end = time.time() + timeout
+        while time.time() < t_end and self.p.poll() is None:
+            with open(self.log_path) as f:
+                s = f.read()
+            if all(f"Subscribed to topic '{t}'" in s for t in ("/camera/depth/image_raw", "/imu/data", "/icp/odom")):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def close(self):
+        if self.p.poll() is None:
+            os.killpg(self.p.pid, signal.SIGINT)
+            try:
+                self.p.wait(20)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.p.pid, signal.SIGTERM)
+                print("[bag] did not close by itself: check it")
+        meta = os.path.join(self.dir, "metadata.yaml")
+        if not os.path.exists(meta):
+            return print("[bag] NOT RECORDED, see", self.log_path)
+        with open(meta) as f:
+            L = [x.strip() for x in f]
+        n, name = {}, None
+        for x in L:                                  # only the per-topic block: name, then its message_count
+            if x.startswith("name: "):
+                name = x[6:]
+            elif x.startswith("message_count: ") and name:
+                n[name], name = int(x[15:]), None
+        size = sum(os.path.getsize(os.path.join(self.dir, x)) for x in os.listdir(self.dir))
+        print(f"[bag] {size / 1e9:.2f} GB, depth {n.get(BAG_TOPICS[0], 0)} frames, imu {n.get('/imu/data', 0)}, icp {n.get('/icp/odom', 0)}")
+
+
 def md5(path):
     with open(path, "rb") as f:
         return hashlib.md5(f.read()).hexdigest()
@@ -96,6 +147,7 @@ def main():
     ap.add_argument("--mocap", default="150.164.212.163")
     ap.add_argument("--rb-id", type=int, default=1)
     ap.add_argument("--rb-yaw-deg", type=float, default=0.0, help="rigid body yaw offset (body x = mocap yaw - this)")
+    ap.add_argument("--record", action="store_true", help="needs --odom gicp: record every depth frame and the IMU (ros2 bag)")
     ap.add_argument("--calib", default="", help="calib_mocap.py's json: sets --rb-yaw-deg and the pivot offset")
     ap.add_argument("--multicast", default="")
     ap.add_argument("--up", default="y")
@@ -118,6 +170,8 @@ def main():
     a = ap.parse_args()
     if a.no_imu and not a.dry_run:
         ap.error("--no-imu only with --dry-run")
+    if a.record and a.odom != "gicp":
+        ap.error("--record needs --odom gicp")
     plan = parse_plan(a.plan)
     cal, rb_offset = None, (0.0, 0.0)
     if a.calib:
@@ -166,7 +220,7 @@ def main():
                 torch=torch.__version__)
     p4 = sources.P4(a.port, os.path.join(run, "link.csv"), a.dry_run)
     imu_frame = sources.ImuFrame(a.imu_axes)
-    odom = truth_src = None
+    odom = truth_src = bag = None
     stop = dict(flag=False)
     signal.signal(signal.SIGINT, lambda *_: stop.update(flag=True))
     log = open(os.path.join(run, "steps.jsonl"), "w")
@@ -193,6 +247,10 @@ def main():
         elif a.odom == "gicp":
             odom = sources.GicpOdom(imu_frame=imu_frame)
             p4.imu_listeners.append(odom.on_imu)           # the GICP node's /imu/data (its yaw guess)
+            if a.record:
+                bag = Bag(run)
+                if not bag.ready():
+                    raise Abort(f"the recorder did not start: see {bag.log_path}")
             t_w = time.time()
             while time.time() - t_w < 1.0:                 # wheel odometry flowing before the node is asked for a pose
                 odom.feed_wheels(time.time(), [0.0] * 4)
@@ -335,6 +393,8 @@ def main():
         if truth_src:
             truth_src.close()
         p4.close()
+        if bag:
+            bag.close()
         os.sync()               # the Orange Pi commits to the card only every 10 min: the main switch lost a run (2026-12-18)
         print(f"[log] {run}")
     return rc
