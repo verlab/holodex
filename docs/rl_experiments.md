@@ -3002,8 +3002,10 @@ máximo com ~1,8° de atraso; acima disso ele cai e a roda tende a pular.
   (simulador em repouso: 0,08 m/s, 1,5 mm, 0,09°). Nuvem com ~1480 pontos, só de um lado.
 * 0,45 m à frente a 0,15 m/s, malha aberta, ACC 30000, 1 rodada: OptiTrack 454,5 mm, desvio lateral máx. 2,2 mm, yaw +0,11°.
   Raio efetivo ~0,0628 m.
-* **GICP no mesmo trecho: erro final de −22 mm à frente, +79 mm de lado e −2,1° de yaw**, com 157 de 161 leituras marcadas como
-  válidas. A IMU não acusa giro (−0,10°). Um controlador que siga esse GICP sairia ~8 cm do caminho em 0,45 m.
+* **GICP no mesmo trecho: medida INVÁLIDA, não usar.** Uma pessoa passou na frente da câmera durante a rodada (não tinha sido avisada
+  de que o GICP estava gravando). Valores registrados só para referência: −22 mm à frente, +79 mm de lado, −2,1° de yaw, com
+  157 de 161 leituras marcadas como válidas. Repetir com a cena livre. OptiTrack e IMU não são afetados. Não se sabe se
+  a medida parada de 20 s acima também teve alguém na cena: repetir junto.
 * `hwlab/runtime/calib_mocap.py`: de um trecho reto e um giro no lugar tira o ângulo entre o corpo rígido e a frente do robô, a
   posição do corpo em relação ao centro de rotação, a marca de partida no piso e a escala contra a trena; `run.py --calib` usa o
   arquivo e diz a que distância da marca cada rodada começa. Conferido com dados sintéticos. Refazer se o corpo for recriado.
