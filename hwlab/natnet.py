@@ -77,9 +77,11 @@ def parse_frame(data, version):
         off += 4
     bodies = []
     for _ in range(n):
+        marks = []
         rid, x, y, z, qx, qy, qz, qw = struct.unpack_from("<i7f", data, off); off += 32
         if 0 < major < 3:  # per-body markers moved to the model description in 3.0
             m, = struct.unpack_from("<i", data, off); off += 4
+            marks = [struct.unpack_from("<3f", data, off + 12 * k) for k in range(m)]
             off += 12 * m
             if major >= 2:
                 off += 8 * m  # ids + sizes
@@ -89,7 +91,7 @@ def parse_frame(data, version):
         if (major == 2 and minor >= 6) or major > 2 or major == 0:
             params, = struct.unpack_from("<h", data, off); off += 2
             valid = bool(params & 0x01)
-        bodies.append(dict(id=rid, pos=(x, y, z), quat=(qx, qy, qz, qw), err=err, valid=valid))
+        bodies.append(dict(id=rid, pos=(x, y, z), quat=(qx, qy, qz, qw), err=err, valid=valid, markers=marks))
     return frame, bodies
 
 
@@ -121,7 +123,7 @@ def to_planar(pos, quat, up="y"):
 class NatNetClient:
     """Background receiver. latest(rb_id) -> newest sample dict or None; on_frame(sample) callback optional.
 
-    sample = dict(t=host time, frame, id, x, y, z, yaw, quat, pos, err, valid)
+    sample = dict(t=host time, frame, id, x, y, z, yaw, quat, pos, err, valid, markers)   # markers: NatNet 2.x only
     """
 
     def __init__(self, server, local="0.0.0.0", multicast=MULTICAST_DEFAULT, cmd_port=CMD_PORT,
@@ -215,7 +217,8 @@ class NatNetClient:
                 for b in bodies:
                     x, y, z, yaw = to_planar(b["pos"], b["quat"], self.up)
                     s = dict(t=t, frame=frame, id=b["id"], x=x, y=y, z=z, yaw=yaw, quat=b["quat"],
-                             pos=b["pos"], err=b["err"], valid=b["valid"])
+                             pos=b["pos"], err=b["err"], valid=b["valid"],
+                             markers=b["markers"])
                     with self.lock:
                         self.last[b["id"]] = s
                     if self.on_frame:

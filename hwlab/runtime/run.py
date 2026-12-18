@@ -271,8 +271,13 @@ def main():
             meta["natnet"] = truth_src.info
             truth_src.start()
             meta["truth_origin"] = truth_src.origin
+            meta["rb_ref"] = truth_src.fit.ref
+        elif a.odom == "optitrack":
+            meta["rb_ref"] = odom.fit.ref
         if cal:
             meta["calib"] = cal
+            if cal.get("rb_ref") != (meta.get("rb_ref") or {}).get("made"):
+                raise Abort("the calibration is for another marker pattern: repeat calib_mocap.py")
             x, y, h = (truth_src or odom).origin
             mx, my, mh = cal["mark"]
             dx, dy = x - mx, y - my

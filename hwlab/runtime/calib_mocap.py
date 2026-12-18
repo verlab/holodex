@@ -90,7 +90,8 @@ def main():
           f"rb_yaw_deg {math.degrees(off):+.2f}")
     if d < 0.3 or abs(dyaw) > math.radians(2):
         raise SystemExit("NOT saved: the forward run must go at least 0.3 m and turn less than 2 deg")
-    cal = dict(made=time.strftime("%Y-%m-%d %H:%M:%S"), rb_id=meta["args"]["rb_id"], rb_yaw_deg=math.degrees(off),
+    cal = dict(made=time.strftime("%Y-%m-%d %H:%M:%S"), rb_id=meta["args"]["rb_id"],
+               rb_ref=(meta.get("rb_ref") or {}).get("made"), rb_yaw_deg=math.degrees(off),
                rb_offset=[0.0, 0.0], offset_measured=False, fwd=os.path.basename(os.path.normpath(a.fwd)), fwd_mm=1e3 * d)
     if a.spin:
         ms, Q = load(a.spin)

@@ -3092,3 +3092,13 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
   script a desligava; a P4 reiniciou em seguida. Então a hipótese do pico das duas partidas juntas não explica todas as falhas, e só aumentar o limite de corrente
   não resolveu. Mais prováveis agora: mau contato nos 5 V/terra ou conversor instável em variações de carga. Não separados ainda.
 * O "no /icp/odom" das partidas boas era falso (daemon do ros2 quebrado); corrigido no `gicp_up.sh`.
+
+### A câmera é a principal suspeita da falha de alimentação (14:31); OptiTrack sem o yaw do Motive
+
+* 14:31: ao ligar a câmera (só profundidade, `use_uvc_camera:=false`), as partes dela voltaram a cair na USB e a Orange Pi desligou ou travou: sumiu da rede, com
+  50 °C no último registro. Depois da queda das 14:27 a parte colorida ficou ~230 s sem enumerar, sem ninguém usando a câmera.
+* Resumo: toda falha registrada envolve a câmera, e é a parte colorida que cai primeiro. Não falharam: CPU a 100% por 30 s, `ENABLE` e giro no ar. Próximo teste: câmera no
+  notebook, robô sem câmera.
+* `hwlab/runtime/sources.py` (`PlanarFit`): pose pelos marcadores crus, só no plano. No trecho de 1 m gravado: yaw parado varia 1,5°
+  (Motive: 13,2°), deslocamento 1006 mm, giro −0,73° (IMU −0,52°). O padrão de marcadores fica em `rb_ref.json`; se os marcadores
+  mudarem, o `run.py` recusa a calibração antiga.

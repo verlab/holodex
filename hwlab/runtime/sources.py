@@ -4,6 +4,7 @@ Odometry sources all give readings in the START frame (the robot's pose when the
 yaw 0), body twist, and the host time the reading was TAKEN (not delivered), so the engine compares it with the
 references of that instant. That is what the simulator's delayed Odom does (delay = age in control steps).
 """
+import json
 import math
 import os
 import random
@@ -158,6 +159,65 @@ class NoOdom:
 GICP_V2_NOISE = dict(noise=0.08, pose_noise=0.0015, yaw_noise=0.0015, speed_pos_noise=0.008, speed_yaw_noise=0.003)
 
 
+REF_PATH = os.path.expanduser("~/holodex_runs/rb_ref.json")
+
+
+class PlanarFit:
+    """Pose on the floor from the rigid body's own markers: least-squares rotation + translation in the floor plane against a
+    stored pattern. Motive solves 3 more angles and, with 4 markers in a 10 cm arc, its yaw jumped by 13 deg with the robot
+    still (2026-12-18). The pattern is kept in rb_ref.json, so the yaw means the same in every run; it is made again (and
+    calib_mocap.py must be repeated) when the markers change."""
+    TOL = 0.006                                     # [m] marker distances of the same rigid body
+
+    def __init__(self, rb_id, up="y", path=REF_PATH):
+        self.rb_id, self.up, self.path, self.ref = rb_id, up, path, None
+
+    def plane(self, m):
+        return [(p[0], p[1]) if self.up == "z" else (p[0], -p[2]) for p in m]
+
+    @staticmethod
+    def dists(q):
+        return [math.hypot(a[0] - b[0], a[1] - b[1]) for i, a in enumerate(q) for b in q[i + 1:]]
+
+    def load(self, samples):
+        """samples: marker lists at rest. Uses the stored pattern if it is this rigid body, else stores a new one."""
+        n = max((len(m) for m in samples), default=0)
+        S = [self.plane(m) for m in samples if len(m) == n]
+        if n < 3 or len(S) < 5:
+            return False
+        med = lambda v: sorted(v)[len(v) // 2]  # noqa: E731
+        q = [(med([s[i][0] for s in S]), med([s[i][1] for s in S])) for i in range(n)]
+        try:
+            with open(self.path) as f:
+                r = json.load(f)
+        except (OSError, ValueError):
+            r = None
+        if r and r["rb_id"] == self.rb_id and len(r["pts"]) == n \
+                and max(abs(a - b) for a, b in zip(self.dists(r["pts"]), self.dists(q))) < self.TOL:
+            self.ref = r
+            return True
+        cx, cy = sum(p[0] for p in q) / n, sum(p[1] for p in q) / n
+        self.ref = dict(rb_id=self.rb_id, made=time.strftime("%Y-%m-%d %H:%M:%S"), pts=[(x - cx, y - cy) for x, y in q])
+        with open(self.path, "w") as f:
+            json.dump(self.ref, f)
+        print(f"[mocap] new marker pattern stored in {self.path}: run calib_mocap.py again")
+        return True
+
+    def __call__(self, markers):
+        """-> x, y (centroid), yaw, rms [m]; None if it is not the whole pattern"""
+        A = self.ref["pts"]
+        if len(markers) != len(A):
+            return None
+        B, n = self.plane(markers), len(A)
+        bx, by = sum(p[0] for p in B) / n, sum(p[1] for p in B) / n
+        c = sum(a[0] * (b[0] - bx) + a[1] * (b[1] - by) for a, b in zip(A, B))
+        s = sum(a[0] * (b[1] - by) - a[1] * (b[0] - bx) for a, b in zip(A, B))
+        h = math.atan2(s, c)
+        c, s = math.cos(h), math.sin(h)
+        rms = math.sqrt(sum((c * a[0] - s * a[1] - b[0] + bx) ** 2 + (s * a[0] + c * a[1] - b[1] + by) ** 2 for a, b in zip(A, B)) / n)
+        return bx, by, h, rms
+
+
 class MocapOdom:
     """OptiTrack rigid body as the odometry. Degraded on request towards what the camera gives: rate (hz),
     extra delivery delay (delay_ms) and the gicp_v2 white noise. Drift, losses and jumps are not added."""
@@ -168,6 +228,7 @@ class MocapOdom:
         sys.path.insert(0, os.path.join(HERE, ".."))
         from natnet import NatNetClient
         self.rb_id, self.off = rb_id, math.radians(rb_yaw_deg)
+        self.fit = PlanarFit(rb_id, up)                  # used once start() has the marker pattern
         self.rb_offset = rb_offset                       # pivot seen from the robot's centre, robot axes (calib_mocap.py)
         self.hz, self.delay, self.noise = hz, delay_ms / 1e3, noise
         self.rng = random.Random(seed)
@@ -179,12 +240,27 @@ class MocapOdom:
         s = self.mc.latest(self.rb_id)
         if s is None:
             return None
-        yaw, (ox, oy) = s["yaw"] - self.off, self.rb_offset
+        x, y, yaw, valid = s["x"], s["y"], s["yaw"], bool(s["valid"])
+        if self.fit.ref:
+            p = self.fit(s["markers"])
+            if p is None or p[3] > 0.01:
+                valid = False
+            else:
+                x, y, yaw = p[:3]
+        yaw, (ox, oy) = yaw - self.off, self.rb_offset
         c, si = math.cos(yaw), math.sin(yaw)
-        return dict(t=s["t"], x=s["x"] - c * ox + si * oy, y=s["y"] - si * ox - c * oy, yaw=yaw, valid=bool(s["valid"]), frame=s["frame"])
+        return dict(t=s["t"], x=x - c * ox + si * oy, y=y - si * ox - c * oy, yaw=yaw, valid=valid, frame=s["frame"])
 
     def start(self, window=0.3):
         """Start frame = mean pose over `window` s at rest."""
+        M, last, t_end = [], None, time.time() + 0.5        # the marker pattern first (NatNet 2.x sends it)
+        while time.time() < t_end:
+            s = self.mc.latest(self.rb_id)
+            if s and s["valid"] and s["frame"] != last:
+                M.append(s.get("markers") or [])
+                last = s["frame"]
+            time.sleep(0.005)
+        self.fit.load(M)
         xs, ys, cs, ss, n, t_end = 0.0, 0.0, 0.0, 0.0, 0, time.time() + window
         while time.time() < t_end:
             s = self.raw()
