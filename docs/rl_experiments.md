@@ -2965,3 +2965,22 @@ Firmware 2.3.4 (gravado; lê o AS5600 a 200 Hz no conector da IMU, junto com os 
 * Só a RL foi medida; as outras rodas podem perder antes.
 * A Orange Pi grava no cartão a cada 10 min (`commit=600`): cortar a chave apagou um `result.json`. `run.py` e `enc_test.py`
   agora fazem `os.sync()` no fim.
+
+### Passos perdidos no chão: 40000, 45000 e 51000 passam, mas 51000 sem folga
+
+Mesmo teste (AS5600 na RL, ida e volta de 0,6 m a 0,15, 0,35 e 0,60 m/s), 1 rodada por aceleração. Atraso = quanto a roda
+fica atrás dos pulsos (na freada, à frente), já sem o atraso de leitura de 3,1 ms. O torque de um motor de passo de 1,8° é
+máximo com ~1,8° de atraso; acima disso ele cai e a roda tende a pular.
+
+| ACC [passos/s²] | rampa [rad/s²] | passos perdidos | pior atraso [°] |
+|---|---|---|---|
+| 30000 | 29,5 | 0 em 6 trechos | 1,15 |
+| 40000 | 39,3 | 0 em 6 trechos | 1,32 |
+| 45000 | 44,2 | 0 em 6 trechos | 1,76 |
+| 51000 | 50,1 | 0 em 6 trechos | 1,86 |
+| 60000 | 58,9 | 1 salto no 3º trecho | pulou |
+
+* 51000, a rampa do simulador, é fisicamente possível no robô em linha reta, mas já no torque máximo: bateria mais baixa,
+  carga maior, strafe, piso diferente ou outra roda mais fraca podem bastar para perder passo. Não testado.
+* Nas rodadas de hoje: **30000**. Candidato a subir depois: 40000, após repetir com strafe e giro.
+* Para os próximos treinos: rampa do simulador em 30-40 rad/s² (ou sorteada nessa faixa), em vez de 50.
