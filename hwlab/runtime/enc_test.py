@@ -8,7 +8,11 @@ P4 generated. WHEELS IN THE AIR, operator at the switch. No IMU needed, no contr
 2. For each acceleration, all four wheels in the spin pattern: for each speed, 4 abrupt reversals +v/-v (the firmware
    alone makes the ramp: worse than run.py, which never asks a reversal in one step), then rest. At rest, encoder -
    pulses must be ~0; a stepper that slips lands 7.2 deg away (4 full steps) or a multiple.
-Stops before the next acceleration if any rest is off by more than 3.6 deg."""
+Stops before the next acceleration if any rest is off by more than 3.6 deg.
+
+ON THE FLOOR, open loop, straight ahead and back to the start (which wheel and its own error come from a run in the air):
+  python -m hwlab.runtime.enc_test --floor 0.6 --from ~/holodex_runs/<air run>_enctest --acc 30000 60000
+Every leg starts and stops abruptly at --acc; the run ends at the first leg that loses steps."""
 import argparse
 import bisect
 import json
@@ -22,6 +26,7 @@ import time
 DEG_T, DEG_P = 360 / 4096, 360 / 6400               # per encoder tick, per pulse
 SPIN = (-1, -1, 1, 1)                               # firmware order FL, RL, FR, RR
 SLIP = 7.2
+R_WHEEL = 0.0625                                    # [m] effective radius (OptiTrack)
 
 
 def lut_of(S, w, sign, bins=36):
@@ -51,14 +56,43 @@ def window(S, t0, t1):
     return S[bisect.bisect_left(k, t0):bisect.bisect_right(k, t1)]
 
 
+def floor_run(a, air, ask, hold, rest, res):
+    w, sign, lut = ("RL", "RR").index(air["wheel"]), air["sign"], air["lut"]
+    res.update(wheel=air["wheel"], sign=sign, lut=lut)
+    for acc in a.acc:
+        ask("DISABLE")
+        ask(f"ACC {acc}")
+        ask("ENABLE")
+        _, q = rest()
+        e0, p0 = statistics.mean(err(s, w, sign, lut) for s in q), q[-1][2 + w]
+        for v in a.floor_v:
+            for d in (1, -1):
+                hold([d * v / R_WHEEL] * 4, a.floor / v)
+                _, q = rest()
+                e, x = statistics.mean(err(s, w, sign, lut) for s in q) - e0, (q[-1][2 + w] - p0) * DEG_P / 57.2958 * R_WHEEL
+                res["rests"].append(dict(acc=acc, v=d * v, err_deg=round(e, 2), slips=round(e / SLIP), wheel_x=round(x, 3)))
+                print(f"ACC {acc} v {d * v:+.2f} m/s: wheel at {x:+.2f} m, encoder - pulses {e:+.2f} deg -> "
+                      f"{round(e / SLIP):+d} slips of 7.2 deg")
+                if abs(e) > SLIP / 2:
+                    raise RuntimeError(f"LOST STEPS at ACC {acc}, {d * v:+.2f} m/s: stopped here")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--acc", type=int, nargs="+", default=[30000, 40000, 51000, 60000])
     ap.add_argument("--speeds", type=float, nargs="+", default=[2.5, 6.0, 11.7], help="[rad/s]")
+    ap.add_argument("--floor", type=float, default=0.0, help="[m] length of each leg; 0 = wheels in the air")
+    ap.add_argument("--floor-v", type=float, nargs="+", default=[0.15, 0.35, 0.6], help="[m/s]")
+    ap.add_argument("--from", dest="src", default="", help="--floor: folder of the run in the air (result.json)")
     ap.add_argument("--port", default="/dev/holodex-p4")
     ap.add_argument("--out", default=os.path.expanduser("~/holodex_runs"))
     ap.add_argument("--yes", action="store_true")
     a = ap.parse_args()
+    if a.floor and not a.src:
+        ap.error("--floor needs --from")
+    if not 0 <= a.floor <= 1.0 or max(a.floor_v) > 0.7:
+        ap.error("--floor up to 1 m, --floor-v up to 0.7 m/s")
+    air = json.load(open(os.path.join(os.path.expanduser(a.src), "result.json"))) if a.floor else None
     from hwlab.runtime import sources
     run = os.path.join(a.out, time.strftime("%Y%m%d_%H%M%S") + "_enctest")
     os.makedirs(run)
@@ -114,11 +148,15 @@ def main():
         print("magnet:", "ok" if st == 32 else f"PROBLEM status {st} (32 detected, 16 too weak, 8 too strong)")
         if not st & 32:
             raise RuntimeError("the AS5600 sees no magnet")
-        if not a.yes and input("ENABLE motors, wheels in the air, operator at the switch? [y/N] ").strip().lower() != "y":
+        if not a.yes and input(
+                f"ENABLE motors, {'robot ON THE FLOOR' if a.floor else 'wheels in the air'}, operator at the switch? [y/N] ").strip().lower() != "y":
             raise RuntimeError("operator said no")
         ask(f"ACC {a.acc[0]}")
         enabled = True
         ask("ENABLE")
+        if a.floor:
+            floor_run(a, air, ask, hold, rest, res)
+            return rc
         turn, best = {}, None
         for w, m in ((0, 1), (1, 3)):                      # RL = M1, RR = M3
             t0, _ = rest()
