@@ -17,7 +17,8 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import client as fw  # noqa: E402  (Link: serial/UDP text protocol, IMU stream parsing)
 
 HZ_PER_RAD_S = 6400 / (2 * math.pi)            # firmware spr / 2 pi
-FW_MAX_ACC = 51000                             # [step Hz/s] = 50 rad/s^2, the simulated firmware ramp (fw >= 2.3.0 takes up to 100k)
+FW_MAX_ACC = 30000                             # [step Hz/s] = 29.5 rad/s^2: the highest tested on the floor (2026-12-15, old board).
+SIM_ACC = 51000                                # = 50 rad/s^2, the simulated firmware ramp (fw >= 2.3.0 takes up to 100k); untested
 # Firmware motor i <- (sim wheel index, sign). Sim wheels: FL, FR, RL, RR, + = rolls forward. Firmware: M0=FL, M1=RL,
 # M2=FR, M3=RR. holodex-p4 >= 2.2.0 speaks the rolling-forward sense on the wire (W, cmd_hz/act_hz/pos); the
 # electrical sign of each motor is the firmware's NVS "sign" mask (SIGN). Measured on the P4 robot 2026-12-16.

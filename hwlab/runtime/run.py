@@ -67,6 +67,8 @@ def main():
     ap.add_argument("--port", default="/dev/holodex-p4")
     ap.add_argument("--plan", required=True)
     ap.add_argument("--dry-run", action="store_true", help="never send ENABLE/W/ACC; wheel speeds = the ramped target")
+    ap.add_argument("--fw-acc", type=int, default=sources.FW_MAX_ACC,
+                    help="firmware ramp [step Hz/s]: 30000 = 29.5 rad/s^2 (tested), 51000 = the sim's 50 rad/s^2 (untested)")
     ap.add_argument("--odom", choices=("none", "optitrack", "gicp"), default="optitrack")
     ap.add_argument("--mocap", default="150.164.212.163")
     ap.add_argument("--rb-id", type=int, default=1)
@@ -161,7 +163,7 @@ def main():
             if not a.yes and input(f"ENABLE motors and run {total:.1f} s of '{a.plan}' with {a.controller}? "
                                    "Operator at the switch? [y/N] ").strip().lower() != "y":
                 raise Abort("operator said no")
-            r = p4.request(f"ACC {sources.FW_MAX_ACC}")
+            r = p4.request(f"ACC {a.fw_acc}")
             if r is None or not r.startswith("ACK"):
                 raise Abort(f"ACC refused: {r}")
             if p4.request("ENABLE") is None:
