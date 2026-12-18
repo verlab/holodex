@@ -3056,3 +3056,8 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
 * Nova tentativa às 13:44, robô parado e motores desabilitados: ao ligar a câmera, as duas partes dela caíram e voltaram várias vezes
   na USB (`USB disconnect`, erros −71), até o GICP parar. Temperatura máxima de 53 °C; a Orange Pi não desligou. O hub e a P4 não caíram.
   Hipótese: 5 V fraco ou mau contato na entrada da Orange Pi ou no cabo da câmera (os cabos foram mexidos hoje). Falta medir.
+* 13:52, só a câmera, 3 ciclos de 25 s: 0 quedas. 13:55, ao ligar câmera e GICP para o teste de carga (motores desabilitados): câmera
+  caiu 4 vezes na USB, **a P4 reiniciou ~2 s depois de a câmera começar a transmitir** (up_ms volta a zero, `stop=boot`) e a IMU travou o I2C
+  (`sda20:LOW,scl21:LOW`). Câmera, P4 e IMU falharem juntas aponta para uma queda rápida dos 5 V. Saída do conversor sem essa carga:
+  5,002 V (multímetro); bateria 23,34 V (57%).
+* A verificar: limite de corrente (CC) do XL4015, capacitor de 1900 µF, emendas e bornes dos 5 V. Um reinício da P4 desliga os motores (ENA alto no boot).
