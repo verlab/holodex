@@ -2693,3 +2693,19 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
 - 23:30: `pointcloud_filter_component` ganhou `depth_scale` (multiplica x, y, z; padrão 1.0). Config `pointcloud_odometry/config/params_fino.yaml`: stride 4 (era 8), depth_scale 0.96, voxel do submapa 0,08 m (era 0,15), keyframe 0,10 m, max_corr_dist 0,20 m. Parado: ICP 3,7–3,9 ms (folga grande a 30 Hz). Ainda não avaliado em movimento.
 - 23:50, rodas no ar: **a Astra cai no ENABLE** (o operador viu o projetor apagar no instante do ENABLE, antes de girar; 2 desconexões USB no 1º ENABLE, câmera morta no resto). fw **2.3.2**: ENABLE escalonado (150 ms entre drivers). Depois: 5 ENABLE/DISABLE sem queda; trechos no ar frente 0,2/0,35, strafe 0,35 sem queda, mas caiu no giro a 1,0 rad/s (4º ENABLE do teste, roda a ~6,5 kHz). Mitiga, não resolve: corrente de partida dos drivers derruba o 5 V/terra compartilhado. Correção de hardware necessária (capacitor na entrada dos drivers e do XL4015, fiação em estrela da bateria, alimentação separada para Pi+câmera, ferrite no USB).
 - 00:20 (18/12): capacitor de 1900 µF na saída de 5 V do XL4015 (um primeiro, ligado por engano no lado da bateria, estourou; Orange Pi reiniciou, P4/IMU/câmera checados ok depois). Com o capacitor + fw 2.3.2: 5 ENABLE/DISABLE e 7 trechos com rodas no ar (frente 0,2/0,35, strafe 0,35, trás 0,35, giro 1,0/±1,5 rad/s, cada um com seu ENABLE): **0 quedas USB, profundidade 29,6–29,8 fps em todos**. Antes caía no 1º ENABLE. Falta confirmar no chão (carga real).
+
+## 2026-12-18 00:40 — percurso gravado no OptiTrack (quadrado de 1 m à esquerda + giro)
+- 5 V mínimo medido pelo operador: **4,933 V** durante a aceleração dos motores (com 1900 µF). Nenhuma queda USB da câmera no percurso inteiro.
+- Gravação `~/load_test/runs/quadrado_20261218a` (rosbag 1,3 GB, 73 s: profundidade crua 30 Hz + camera_info, `/imu/data`, `/odom/wheel`, `/icp/odom`, TF, comandos) + `_mocap.csv` (OptiTrack 60 Hz, `hwlab/mapping/mocap_log.py`) + `_legs.jsonl`. GICP ao vivo com `params_fino.yaml`:
+
+| Trecho | Rodas | GICP | OptiTrack | Yaw rodas / GICP / IMU / OptiTrack |
+|---|---|---|---|---|
+| frente 1 m | 0,927 | 1,001 | 0,966 | 0 / +0,5 / +1,9 / +1,0° |
+| esquerda 1 m | 1,016 | 1,037 | 1,039 | 0 / −0,5 / +1,9 / +0,1° |
+| trás 1 m | 1,007 | **0,571** | 1,053 (153 amostras inválidas) | 0 / +0,4 / −0,6 / (inválido) |
+| direita 1 m | 1,007 | 1,117 (recupera o trás) | 1,018 | 0 / +1,0 / +0,7 / +0,2° |
+| giro 360° 0,5 rad/s | 363,3° | 357,8° | 363,0° | IMU 357,5° |
+
+  * Frente e esquerda: GICP a +3,6% e −0,2% do OptiTrack (antes +8 a +19%). No trás o GICP rejeitou quadros e foi para dead-reckoning (38 TRACKING_LOST no log; um "salto cinemático" descartado) e o OptiTrack perdeu o corpo rígido por ~2,5 s. Os portões de rejeição do GICP são o próximo ajuste, offline, com esta gravação.
+  * O 1º trecho andou menos (0,927/0,966): o ENABLE escalonado bloqueia ~450 ms no início.
+  * IMU: 357,5° numa volta de 363° (−1,5%); o gyro z subestima ou a ponte perde amostras (~79 Hz de 100).
