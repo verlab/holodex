@@ -3029,3 +3029,25 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
 * `run.py --record` grava todos os quadros de profundidade e a IMU de cada rodada (zstd, sem perdas). Teste de 22,6 s parado: 671
   quadros, 30 MB, no cartão em 4 s; late do laço 6,3 / 16,0 ms (mediana / p99, só IK). Sem compressão eram 400 MB e mais de 1 min
   até chegar ao cartão.
+
+### 1 m à frente com gravação; ângulo do OptiTrack instável (13:34)
+
+`20261218_163445_ik_calfwd`: 0,15 m/s, malha aberta, GICP reiniciado antes (`params_lab`), ninguém na frente, tudo gravado.
+
+* **O yaw do corpo rígido do Motive é ruim com estes marcadores.** Quatro marcadores num arco de ~10 cm: com o robô parado em
+  (−0,18; −2,31) m, o yaw saltou entre 124°, 128° e 135° (desvio 2,57°) com os marcadores quase parados. Em outro ponto da sala (trecho de 0,45 m) ficou
+  estável (0,013°). O primeiro resumo deste trecho (giro de −6,8°, 10 cm de lado) vinha desse erro: descartar.
+* Yaw recalculado só no plano a partir dos marcadores crus (`natnet.bin`): desvio de 0,25° parado, giro no trecho de −0,57°, contra
+  −0,52° da IMU. Frente do robô − corpo rígido: 0,9° de diferença entre os dois trechos, então a calibração de 33,4° vale ±1°.
+* Trecho: 1006 mm andados para 1000 pedidos. Falta a trena.
+* **GICP contra o OptiTrack corrigido, 1 m: +8 mm à frente, +37 mm para a esquerda, −0,84° de yaw** no fim, 262 leituras comparadas. O erro
+  lateral cresce ao longo do trecho (+12, +31, +37 mm). 1 rodada.
+* Pendente: marcadores mais afastados entre si, corpo rígido recriado, e refazer `calib_mocap`.
+
+### A Orange Pi desligou sozinha (~13:35)
+
+* Logo depois do trecho de 1 m, motores já desabilitados, câmera e GICP ligados, durante uma cópia pela rede. Rodada intacta no cartão.
+* Sem log do sistema: `/var/log` fica em zram e só vai para o cartão num desligamento normal. A P4 também reiniciou, mas isso
+  pode ter sido ao religar a chave. Causa desconhecida. A temperatura logo após voltar era de 44 °C (limites em 70, 90 e 110 °C).
+* Suspeitas, não medidas: bateria baixa, aquecimento do XL4015, mau contato nos 5 V.
+* Monitor no desktop (`~/holodex_runs_pi_log/`): log do kernel, temperaturas, carga e dispositivos USB a cada 1 s, para a próxima vez.
