@@ -2908,7 +2908,23 @@ as ações saturam nos dois: no ar a IMU não vê o giro e o erro de direção n
   2. a aceleração era proporcional à mudança do **último comando**: com alvo constante numa roda e variável em outra, a
      primeira caía para `max_acc / 20` = 1500.
 * Firmware 2.3.3: `W` usa sempre `max_acc` (o runtime já faz a rampa); alvo abaixo de 50 Hz (0,05 rad/s) vale zero; `V`
-  mantém a aceleração sincronizada. Compilado, **ainda não gravado nem testado**.
+  mantém a aceleração sincronizada. Gravado na P4 às 14:58 e testado no ar (abaixo).
 * Chão sem profundidade: o infravermelho mostra os pontos do projetor no piso, mas a câmera devolve profundidade quase
   nula ali. Hipótese (não testada): câmera baixa vê o piso de raspão e o padrão se deforma demais para o casamento. O
   filtro do GICP não remove o chão. Cena da 1ª medida de ruído: 3,4-5,4 m, com corte em 3,8 m, por isso poucos pontos.
+
+### Rodas no ar com o 2.3.3, aceleração de 30000 a 60000 passos/s²
+
+Mesmo percurso de 11 s, `--odom none`, câmera e GICP ligados, operador na chave. Atraso = |alvo − `act_hz`| por roda.
+
+| rodada | ACC [passos/s²] | atraso médio por roda [rad/s] | máx. [rad/s] | períodos perdidos | late mediana / p99 [ms] |
+|---|---|---|---|---|---|
+| s23 | 30000 | 0,30-0,33 | 4,08 | 0 | 14,5 / 21,9 |
+| kf | 40000 | 0,17-0,22 | 4,21 | 0 | 8,0 / 11,8 |
+| kf | 51000 | 0,15-0,17 | 3,61 | 0 | 8,1 / 11,8 |
+| kf | 60000 | 0,15-0,18 | 3,61 | 0 | 7,7 / 11,5 |
+
+* A falha da dianteira esquerda não se repetiu: no s23 ela segue o alvo como as outras.
+* 60000 não melhora sobre 51000: a rampa do runtime já limita o alvo a 50 rad/s² (~51000). Candidato para o chão: 51000.
+* `act_hz` são os pulsos **gerados**, não o giro medido: passo perdido não aparece aqui. Sem carga, passar no ar não garante o
+  chão. Encoder AS5600 só entraria no lugar da IMU (um canal utilizável no mux da placa): adiado.
