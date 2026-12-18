@@ -82,7 +82,10 @@ class Bag:
             raise RuntimeError(f"less than {min_free_gb} GB free: no room to record")
         self.log_path, self.dir = os.path.join(run, "bag.log"), os.path.join(run, "bag")
         with open(self.log_path, "w") as f:
-            self.p = subprocess.Popen(["taskset", "-c", "0-5", "ros2", "bag", "record", "-o", self.dir, *BAG_TOPICS],
+            self.p = subprocess.Popen(["taskset", "-c", "0-5", "ros2", "bag", "record", "-o", self.dir,
+                                       # each message compressed before the card (slow); queue 0 = never drop a frame
+                                       "--compression-mode", "message", "--compression-format", "zstd",
+                                       "--compression-queue-size", "0", "--compression-threads", "2", *BAG_TOPICS],
                                       stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
 
     def ready(self, timeout=15.0):
@@ -395,7 +398,9 @@ def main():
         p4.close()
         if bag:
             bag.close()
+        t_sync = time.time()
         os.sync()               # the Orange Pi commits to the card only every 10 min: the main switch lost a run (2026-12-18)
+        print(f"[sync] on the card after {time.time() - t_sync:.1f} s: the robot can be switched off")
         print(f"[log] {run}")
     return rc
 
