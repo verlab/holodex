@@ -4,6 +4,18 @@ Registro de cada treino, avaliação e observação, com os números e as conclu
 Código em `sim/genesis/rl/`; checkpoints e logs ficam em `runs/` (gitignored, cópias no PC e na bb8).
 Entradas novas vão no fim de cada seção; nada é apagado: conclusões que mudaram ficam riscadas ou com nota.
 
+> **Argumento do artigo (decisão de 2026-12-18, não esquecer):** além de "o aluno se adapta melhor que PID+Kalman", o
+> artigo defende a **generalização simulador → real sem ajuste no robô**: os controladores (aluno e Kalman) são
+> treinados/ajustados só no Genesis e funcionam no HoloDex real. Regras para o argumento valer:
+> * nada de ajuste fino da política no robô; usar medidas reais para **calibrar os modelos de ruído do simulador**
+>   (GICP, IMU, raio, escorregamento) é identificação de sistema e é permitido, mas cada calibração é declarada;
+> * o **mesmo percurso** no simulador e no real, com as mesmas métricas (erro final de posição e de direção, verdade do
+>   OptiTrack), e uma tabela simulador × real por controlador (IK sem correção, Kalman, aluno). O resultado-chave é a
+>   ordem se manter nos dois;
+> * declarar as diferenças conhecidas: rampa do firmware (29,5 rad/s² no real por padrão, 50 no sim), limite de
+>   velocidade da roda (11,8 vs 25 rad/s), falhas do GICP (divergência silenciosa no giro, `gicp_v3`), deriva da IMU;
+> * o runtime do robô (`hwlab/runtime`) monta exatamente a entrada do simulador, importando `sim/genesis/rl`.
+
 ## Como medir
 
 * `check_dt.py --dt 0.002 [--policy ckpt]`: 1024 robôs com física sorteada (atrito, CoM, carga, torque; atrito de
@@ -2741,3 +2753,15 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
   `MIX3`: 10% dos robô-passos em divergência silenciosa num percurso misto; `MIX` (v2) continua com 0%. Os testes antigos (`gicp`, `gicp_v2`, ideal, cadência) passam iguais.
 - Calibração provisória (2 giros). Ao reproduzir as gravações (`quadrado_20261218a/b`): medir quantos quadros divergentes saíram como válidos e o |ω| em que começou, e ajustar `silent_p`/`silent_miss`/limiar.
 - Por que importa para o artigo: o BNO086 mediu 356° enquanto o GICP marcava 45°; a discordância é observável. Um aluno com memória (`--mem`) pode aprender a desconfiar do GICP; o Kalman com covariância fixa confia nele. Próximo: avaliar kf × alunos atuais com `gicp_v3` num cenário de giros (sem treinar), depois treinar com `--odom-mix-v 3`.
+
+## 2026-12-18 — argumento do artigo: generalização simulador → real
+- Decisão: o artigo defende que o sistema treinado só no simulador generaliza para o robô real (regras no bloco do
+  topo deste arquivo). Primeiros passos: amanhã (18/12) o Kalman e um aluno rodam no robô o mesmo quadrado de 1 m +
+  giro de 360° gravado ontem, com odometria do OptiTrack degradada para parecer o GICP; o mesmo percurso entra na
+  fila do bb8 no simulador para a tabela simulador × real. Depois: GICP real no laço e as perturbações do laboratório.
+- Firmware antigo (`legacy/main`): aceleração padrão 6000 passos/s² (5,9 rad/s²), máximo aceito 30000 (29,5 rad/s²);
+  o firmware original usava 10000. O simulador usa 50 rad/s² (≈51000). O runtime fica em 30000 (o maior já testado no
+  chão, 2026-12-15) e aceita `--fw-acc 51000` (nunca testado). Diferença declarada no artigo; é igual para aluno e
+  Kalman, então não favorece nenhum dos dois.
+- Raio: o simulador usa 0,0625 m; o raio efetivo medido no OptiTrack (2026-12-18) é ~0,0626 m. O erro de ~4% das
+  rodas é só do firmware (0,06 m); o runtime da política manda velocidade por roda e não depende dele.
