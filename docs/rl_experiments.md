@@ -3121,3 +3121,19 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
 * Antes, com o conversor, as partidas de câmera + GICP falhavam de forma intermitente (13:44, 13:55, 14:18, 14:21, 14:27, 14:31), e a P4 caiu até sem câmera. O problema está no conversor
   XL4015 ou na fiação de 5 V dele; qual dos dois, não foi separado.
 * Nessa carga extrema o laço do s23 não coube: late 17,3 / 32,7 ms, 2865 de 9000 passos acima de 20 ms, 16 períodos perdidos, CPU a 71 °C.
+
+### Primeira vez do Kalman e do s23 em malha fechada no chão (15:12-15:16)
+
+Robô no conversor, **câmera desconectada**, cálculo na Orange Pi. Odometria = **OptiTrack fazendo o papel do GICP** (20 Hz, +80 ms, ruído do
+`gicp_v2`), decisão do usuário por causa da falha de alimentação; declarar no artigo. ACC 30000, roda até 6,4 rad/s.
+
+* Calibração (`calib_mocap.py`): 1 m à frente = 1002,7 mm, yaw +0,23° (IMU +0,34°), lateral até 5,4 mm; uma volta para a direita = −363,6° no OptiTrack,
+  −360,6° na IMU (0,8% de diferença); corpo rígido 27,7 cm atrás do centro de rotação, ajuste com 1,8 mm rms. Trena não usada.
+* Trecho de 0,5 m a 0,25 m/s, 1 rodada de cada:
+
+| controlador | erro final | caminho, médio / máx. [cm] | yaw máx. | roda máx. [rad/s] | rodas com comando zero, rms [rad/s] | late / ctl máx. |
+|---|---|---|---|---|---|---|
+| kf | 0,6 cm / 0,0° | 1,1 / 4,7 | 1,1° | 5,28 | 0,50 | 0 períodos perdidos |
+| s23 | 0,9 cm / 1,1° | 1,3 / 4,2 | 1,4° | 6,03 | **1,16** | 0 períodos perdidos, ctl máx. 22,8 ms |
+
+* Com uma rodada de cada não há diferença a afirmar. O s23 mexe mais as rodas parado (2,3 vezes o kf). 0 reinícios da P4.
