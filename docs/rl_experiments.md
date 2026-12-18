@@ -2765,3 +2765,9 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
   Kalman, então não favorece nenhum dos dois.
 - Raio: o simulador usa 0,0625 m; o raio efetivo medido no OptiTrack (2026-12-18) é ~0,0626 m. O erro de ~4% das
   rodas é só do firmware (0,06 m); o runtime da política manda velocidade por roda e não depende dele.
+- GICP real no laço da política (decisão do operador: não usar o OptiTrack degradado como se fosse GICP): `sources.GicpOdom`
+  lê `/icp/odom` e publica `/imu/data` e `/odom/wheel` (o runtime é dono da serial, sem `p4_bridge`);
+  `hwlab/runtime/gicp_up.sh` sobe câmera + TFs + GICP; `run.py --odom gicp --truth optitrack` usa o OptiTrack só como
+  verdade. Conferido localmente com ROS falso (origem, troca de referencial, rodas, IMU); falta rodar na Orange Pi.
+- Aceleração: o operador lembra de ter usado ~60k passos/s² no firmware antigo, ajustado à mão e sem commit; no git
+  o legacy é 6000 (e o código do legacy limitava o valor a 30000 em `stepper.cpp`).

@@ -43,13 +43,14 @@ NVS). Placa P4 medida em 2026-12-16, um motor por vez: `SIGN 0`, `FLIP 5` (conec
   branco do `gicp_v2` (sem deriva, perdas ou saltos). `--mocap-noise none --mocap-delay-ms 0 --mocap-hz 50` = ideal.
   `--rb-yaw-deg` = desvio do corpo rígido (−176.6 no corpo de 2026-12-15).
 * `none`: sem odometria externa (válido = 0 sempre), o nível `blind` do simulador.
-* `gicp`: **ainda não ligado** (a câmera chega em 2026-12-16). O que falta, em `sources.GicpOdom`:
-  * ler pose (x, y, yaw) e twist do `~/pointcloud_odometry` (small_gicp VGICP sobre a Astra), em ~20 Hz;
-  * o **instante de captura** do quadro de profundidade no relógio da Orange Pi (não o de entrega): é ele que dá o
-    atraso `d`;
-  * válido = 0 quando o rastreamento se perde; pose no referencial do início (zerar no `start()`);
-  * a pose da câmera (`camera_link`, 0.233 m à frente) levada para o `base_link` antes de sair;
-  * conferir que o `gicp_sim.py --v2` (de onde vem o preset `gicp_v2`) usa a mesma configuração (voxel 0.08 m, SE(2)).
+* `gicp` (2026-12-18, ainda não rodado no robô): o small_gicp sobre a Astra (`pointcloud_odometry`, `params_fino.yaml`).
+  Subir antes: `bash hwlab/runtime/gicp_up.sh` (tmux `gicp`: câmera, TFs medidos, nó do GICP; **sem** `p4_bridge`).
+  O runtime é dono da serial da P4, então faz o papel da ponte: publica `/imu/data` (cada amostra do giroscópio,
+  `imu_link`) e `/odom/wheel` (rodas integradas a 50 Hz, raio efetivo 0,0625 m) e lê `/icp/odom`. A leitura usa o
+  instante do quadro de profundidade (relógio da Orange Pi) para o atraso; válido = 0 quando a covariância da pose é a
+  de perda (quadro rejeitado ou TRACKING_LOST). Precisa do rclpy: `source /opt/ros/humble/setup.bash` antes do
+  `python -m hwlab.runtime.run`. `--truth optitrack` mantém o OptiTrack só como verdade (log e limite de 1,5 m).
+  Com o GICP, a perda pode durar alguns segundos: `--odom-lost-s` maior (ex. 8) se o OptiTrack estiver vigiando.
 
 ## Segurança
 

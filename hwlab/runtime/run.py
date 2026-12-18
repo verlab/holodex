@@ -8,6 +8,10 @@
   python -m hwlab.runtime.run --controller kf --odom optitrack --mocap 150.164.212.163 --rb-id 1 --rb-yaw-deg -176.6 \\
       --plan "4:0,0.25,0;2:0,0,0"
 
+  # on the floor with the real GICP in the loop (camera + GICP node up: hwlab/runtime/gicp_up.sh), OptiTrack as truth
+  python -m hwlab.runtime.run --controller student --ckpt ~/holodex_models/runs/s17/last.pt --odom gicp \\
+      --truth optitrack --rb-id 1 --rb-yaw-deg <measured> --plan "4:0.25,0,0;2:0,0,0"
+
 Plan: "seconds:vx,vy,wz;..." [m/s, rad/s], body frame, run in order, then zero.
 Logs (--out/<time>_<controller>/): meta.json, steps.jsonl (one line per control step), link.csv (every P4 message).
 """
@@ -70,6 +74,8 @@ def main():
     ap.add_argument("--fw-acc", type=int, default=sources.FW_MAX_ACC,
                     help="firmware ramp [step Hz/s]: 30000 = 29.5 rad/s^2 (tested), 51000 = the sim's 50 rad/s^2 (untested)")
     ap.add_argument("--odom", choices=("none", "optitrack", "gicp"), default="optitrack")
+    ap.add_argument("--truth", choices=("none", "optitrack"), default="none",
+                    help="OptiTrack as ground truth only (log + bounds) when --odom is not optitrack")
     ap.add_argument("--mocap", default="150.164.212.163")
     ap.add_argument("--rb-id", type=int, default=1)
     ap.add_argument("--rb-yaw-deg", type=float, default=0.0, help="rigid body yaw offset (body x = mocap yaw - this)")
@@ -122,7 +128,7 @@ def main():
                 torch=torch.__version__)
     p4 = sources.P4(a.port, os.path.join(run, "link.csv"), a.dry_run)
     imu_frame = sources.ImuFrame(a.imu_axes)
-    odom = None
+    odom = truth_src = None
     stop = dict(flag=False)
     signal.signal(signal.SIGINT, lambda *_: stop.update(flag=True))
     log = open(os.path.join(run, "steps.jsonl"), "w")
@@ -147,11 +153,24 @@ def main():
                                      raw_path=os.path.join(run, "natnet.bin"))
             meta["natnet"] = odom.info
         elif a.odom == "gicp":
-            odom = sources.GicpOdom()
+            odom = sources.GicpOdom(imu_frame=imu_frame)
+            p4.imu_listeners.append(odom.on_imu)           # the GICP node's /imu/data (its yaw guess)
+            t_w = time.time()
+            while time.time() - t_w < 1.0:                 # wheel odometry flowing before the node is asked for a pose
+                odom.feed_wheels(time.time(), [0.0] * 4)
+                time.sleep(0.02)
         else:
             odom = sources.NoOdom()
         odom.start()
         meta["origin"] = getattr(odom, "origin", None)
+        truth_src = None
+        if a.truth == "optitrack" and a.odom != "optitrack":     # ground truth only: logging and the bounds check
+            ver = tuple(int(v) for v in a.natnet_version.split(".")) if a.natnet_version else None
+            truth_src = sources.MocapOdom(a.mocap, a.rb_id, a.rb_yaw_deg, multicast=a.multicast, up=a.up,
+                                          version=ver, raw_path=os.path.join(run, "natnet.bin"))
+            meta["natnet"] = truth_src.info
+            truth_src.start()
+            meta["truth_origin"] = truth_src.origin
         rest = lambda: {"G": (time.time(), [0.0, 0.0, 0.0]), "A": (time.time(), [0.0, 0.0, 9.81]),  # noqa: E731
                         "Q": (time.time(), [0.0, 0.0, 0.0, 1.0])}
         imu_now = rest if a.no_imu else p4.imu_latest
@@ -215,7 +234,9 @@ def main():
                 raise Abort(f"odometry silent for {odom.age(now):.1f} s")
             if lost_since and now - lost_since > a.odom_lost_s:
                 raise Abort("odometry invalid (rigid body lost?)")
-            truth = odom.truth() if hasattr(odom, "truth") else None
+            if hasattr(odom, "feed_wheels"):
+                odom.feed_wheels(now, wheel)
+            truth = truth_src.truth() if truth_src else (odom.truth() if hasattr(odom, "truth") else None)
             if truth and math.hypot(truth["x"], truth["y"]) > a.bounds:
                 raise Abort(f"out of bounds: ({truth['x']:+.2f}, {truth['y']:+.2f}) m from the start")
             # --- control
@@ -250,6 +271,8 @@ def main():
         log.close()
         if odom:
             odom.close()
+        if truth_src:
+            truth_src.close()
         p4.close()
         print(f"[log] {run}")
     return rc

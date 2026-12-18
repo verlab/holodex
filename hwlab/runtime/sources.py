@@ -61,6 +61,7 @@ class P4:
         self.imu = {}                                   # kind -> (host time, values)
         self.status, self.status_t, self.status_seq = None, 0.0, None
         self.last_reply_t = time.time()
+        self.imu_listeners = []                         # fn(host_t, samples), called from the receive thread
 
     def _guard(self, cmd):
         if self.dry and cmd.split()[0].upper() in MOTION_CMDS:
@@ -84,6 +85,8 @@ class P4:
         with self.lock:
             for kind, _esp_us, v in samples:
                 self.imu[kind] = (t, v)
+        for fn in self.imu_listeners:
+            fn(t, samples)
 
     def imu_latest(self):
         with self.lock:
@@ -245,10 +248,137 @@ class MocapOdom:
 
 
 class GicpOdom:
-    """small_gicp scan matching on the Astra depth (~/pointcloud_odometry on the Orange Pi). NOT WIRED YET: the camera
-    arrives 2026-12-16. What it must provide (see README): pose (x, y, yaw) in the start frame + body twist + the
-    capture timestamp of the depth frame on the host clock, ~20 Hz, valid = 0 when tracking is lost."""
+    """small_gicp scan matching on the Astra depth (pointcloud_odometry, ROS 2 on the Orange Pi), as the controllers'
+    odometry. The runtime owns the P4 serial, so this source also plays the p4_bridge's role for the GICP node:
+    it publishes /imu/data (every BNO086 gyro sample, frame imu_link) and /odom/wheel (wheel odometry integrated at
+    50 Hz, the initial guess). It reads /icp/odom (nav_msgs/Odometry, odom -> base_link, the camera extrinsic already
+    applied through TF): pose, body twist (computeBodyTwist) and the DEPTH FRAME stamp (host clock), which gives the
+    delay. valid = 0 when the node marks the measurement invalid (pose covariance = lost_variance, 1e3: frame
+    rejected or TRACKING_LOST). The start frame is the mean pose over `window` s at rest, as MocapOdom.
+    Needs rclpy (source /opt/ros/humble/setup.bash before running) and the camera + GICP node up (gicp_up.sh)."""
     name = "gicp"
+    LOST_COV = 1e2                                  # pose covariance[0] above this = invalid (node uses 1e3)
+    R_EFF, L = 0.0625, 0.385                        # effective wheel radius (OptiTrack 2026-12-18 ~0.0626; sim 0.0625)
 
-    def __init__(self, *a, **k):
-        raise NotImplementedError("GICP source not wired yet (camera arrives 2026-12-16): use --odom optitrack or none")
+    def __init__(self, odom_topic="/icp/odom", imu_topic="/imu/data", wheel_topic="/odom/wheel", imu_frame=None):
+        import rclpy
+        from nav_msgs.msg import Odometry
+        from rclpy.executors import SingleThreadedExecutor
+        from sensor_msgs.msg import Imu
+        self._Imu, self._Odometry, self.rclpy = Imu, Odometry, rclpy
+        if not rclpy.ok():
+            rclpy.init()
+        self.node = rclpy.create_node("holodex_runtime")
+        self.pub_imu = self.node.create_publisher(Imu, imu_topic, 50)
+        self.pub_wheel = self.node.create_publisher(Odometry, wheel_topic, 20)
+        self.node.create_subscription(Odometry, odom_topic, self._on_odom, 20)
+        self.imu_frame = imu_frame or (lambda v: list(v))
+        self.lock = threading.Lock()
+        self.msgs, self.last_rx, self.last_acc = [], None, (0.0, 0.0, 9.81)
+        self.wx = self.wy = self.wth = 0.0
+        self.wt = None
+        self.origin, self.last_t, self.n_valid, self.n_invalid = None, None, 0, 0
+        self.ex = SingleThreadedExecutor()
+        self.ex.add_node(self.node)
+        self.th = threading.Thread(target=self.ex.spin, daemon=True)
+        self.th.start()
+
+    # -- inputs the GICP node needs (called from the P4 receive thread and from the control loop)
+    def on_imu(self, t, samples):
+        for kind, _esp_us, v in samples:
+            if kind == "A":
+                self.last_acc = tuple(self.imu_frame(v))
+            elif kind == "G":
+                g = self.imu_frame(v)
+                m = self._Imu()
+                m.header.stamp = self._stamp(t)
+                m.header.frame_id = "imu_link"
+                m.angular_velocity.x, m.angular_velocity.y, m.angular_velocity.z = g
+                m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z = self.last_acc
+                m.orientation_covariance[0] = -1.0
+                self.pub_imu.publish(m)
+
+    def feed_wheels(self, t, wheel_vel):
+        """wheel_vel: sim order FL, FR, RL, RR [rad/s], + = rolls forward."""
+        fl, fr, rl, rr = (self.R_EFF * w for w in wheel_vel)
+        vx, vy, wz = (fl + fr + rl + rr) / 4, (-fl + fr + rl - rr) / 4, (-fl + fr - rl + rr) / (4 * self.L)
+        if self.wt is not None:
+            dt = min(max(t - self.wt, 0.0), 0.1)
+            th = self.wth + 0.5 * wz * dt
+            self.wx += (math.cos(th) * vx - math.sin(th) * vy) * dt
+            self.wy += (math.sin(th) * vx + math.cos(th) * vy) * dt
+            self.wth += wz * dt
+        self.wt = t
+        o = self._Odometry()
+        o.header.stamp, o.header.frame_id, o.child_frame_id = self._stamp(t), "odom", "base_link"
+        o.pose.pose.position.x, o.pose.pose.position.y = self.wx, self.wy
+        o.pose.pose.orientation.z, o.pose.pose.orientation.w = math.sin(self.wth / 2), math.cos(self.wth / 2)
+        o.twist.twist.linear.x, o.twist.twist.linear.y, o.twist.twist.angular.z = vx, vy, wz
+        self.pub_wheel.publish(o)
+
+    def _stamp(self, t):
+        from builtin_interfaces.msg import Time
+        sec = int(t)
+        return Time(sec=sec, nanosec=int((t - sec) * 1e9))
+
+    # -- GICP output
+    def _on_odom(self, m):
+        t = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
+        q = m.pose.pose.orientation
+        r = dict(t=t, x=m.pose.pose.position.x, y=m.pose.pose.position.y, yaw=quat_yaw((q.x, q.y, q.z, q.w)),
+                 vx=m.twist.twist.linear.x, vy=m.twist.twist.linear.y, wz=m.twist.twist.angular.z,
+                 valid=m.pose.covariance[0] < self.LOST_COV)
+        with self.lock:
+            self.msgs.append(r)
+            self.last_rx = time.time()
+
+    def start(self, window=0.5, timeout=5.0):
+        """Start frame = mean of the valid poses over `window` s at rest (needs the node publishing)."""
+        t_end = time.time() + timeout
+        while time.time() < t_end and (self.last_rx is None or time.time() - self.last_rx > 0.3):
+            time.sleep(0.02)
+        if self.last_rx is None:
+            raise RuntimeError("GICP: nothing on /icp/odom (camera + pointcloud_odometry up? gicp_up.sh)")
+        with self.lock:
+            self.msgs = []
+        time.sleep(window)
+        with self.lock:
+            ok, self.msgs = [r for r in self.msgs if r["valid"]], []
+        if not ok:
+            raise RuntimeError("GICP: no valid pose at rest (TRACKING_LOST?)")
+        n = len(ok)
+        self.origin = (sum(r["x"] for r in ok) / n, sum(r["y"] for r in ok) / n,
+                       math.atan2(sum(math.sin(r["yaw"]) for r in ok), sum(math.cos(r["yaw"]) for r in ok)))
+
+    def _local(self, r):
+        x0, y0, h0 = self.origin
+        c, si = math.cos(h0), math.sin(h0)
+        dx, dy = r["x"] - x0, r["y"] - y0
+        return c * dx + si * dy, -si * dx + c * dy, math.remainder(r["yaw"] - h0, 2 * math.pi)
+
+    def poll(self, now):
+        with self.lock:
+            msgs, self.msgs = self.msgs, []
+        out = []
+        for r in msgs:
+            if r["valid"]:
+                x, y, yaw = self._local(r)
+                out.append(dict(r, x=x, y=y, yaw=yaw))
+                self.n_valid += 1
+            else:
+                out.append(dict(t=r["t"], x=0.0, y=0.0, yaw=0.0, vx=0.0, vy=0.0, wz=0.0, valid=False))
+                self.n_invalid += 1
+        if out:
+            self.last_t = out[-1]["t"]
+        return out
+
+    def age(self, now):
+        return float("inf") if self.last_rx is None else now - self.last_rx
+
+    def close(self):
+        try:
+            self.ex.shutdown()
+            self.node.destroy_node()
+            self.rclpy.shutdown()
+        except Exception:
+            pass
