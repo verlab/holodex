@@ -2928,3 +2928,21 @@ Mesmo percurso de 11 s, `--odom none`, câmera e GICP ligados, operador na chave
 * 60000 não melhora sobre 51000: a rampa do runtime já limita o alvo a 50 rad/s² (~51000). Candidato para o chão: 51000.
 * `act_hz` são os pulsos **gerados**, não o giro medido: passo perdido não aparece aqui. Sem carga, passar no ar não garante o
   chão. Encoder AS5600 só entraria no lugar da IMU (um canal utilizável no mux da placa): adiado.
+
+### Passos perdidos medidos com encoder (AS5600 na RL), rodas no ar
+
+Firmware 2.3.4 (gravado; lê o AS5600 a 200 Hz no conector da IMU, junto com os pulsos de RL e RR) e
+`hwlab/runtime/enc_test.py`. As quatro rodas no padrão de giro, 4 inversões secas de +v para −v por velocidade (2,5, 6 e
+11,7 rad/s), a rampa feita só pela P4. Passo perdido = salto de 7,2° (4 passos inteiros) ou múltiplo.
+
+| ACC [passos/s²] | encoder − pulsos nas 3 paradas, pior [°] | desvio máx. em movimento, sem o atraso de leitura [°] | passos perdidos |
+|---|---|---|---|
+| 30000 | 0,32 | 0,86 | 0 |
+| 40000 | 0,19 | 0,70 | 0 |
+| 51000 | 0,08 | 0,66 | 0 |
+| 60000 | 0,04 | 0,60 | 0 |
+
+* O desvio em movimento descarta perdas que se cancelassem entre um sentido e o outro. Atraso de leitura ajustado: 3,0-3,5 ms.
+  Erro próprio do encoder (ímã descentrado): 1,5° pico a pico, descontado. Relação encoder/pulsos: 0,9997.
+* Vale para a RL, sem carga, uma rodada. As outras três não foram medidas, e o chão (peso, atrito) continua por confirmar.
+* A IMU sai do conector neste teste e precisa voltar antes de rodar kf ou aluno.
