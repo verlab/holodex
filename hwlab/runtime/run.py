@@ -80,6 +80,7 @@ def main():
     ap.add_argument("--ckpt", default="", help="student checkpoint (finetune_student.py last.pt)")
     ap.add_argument("--torch-net", action="store_true", help="run the student network in torch (default: onnxruntime)")
     ap.add_argument("--cpu", type=int, default=7, help="pin the loop to this core (6, 7 = A76 on the Orange Pi 4 Pro); -1 = no")
+    ap.add_argument("--aux-cpu", type=int, default=6, help="core of the helper threads (serial, ROS, NatNet); -1 = same as --cpu")
     ap.add_argument("--kf", default=os.path.expanduser("~/holodex_models/runs/classical/kf.pt"))
     ap.add_argument("--port", default="/dev/holodex-p4")
     ap.add_argument("--plan", required=True)
@@ -121,8 +122,9 @@ def main():
                  f"would abort the run. If the floor is free, pass --bounds {reach + 0.4:.1f}")
 
     torch.set_num_threads(1)
-    if a.cpu >= 0:
-        os.sched_setaffinity(0, {a.cpu})
+    if a.cpu >= 0:          # helper threads (P4 serial, rclpy, NatNet) inherit this; the loop itself moves to --cpu below
+        os.sched_setaffinity(0, {a.aux_cpu} if a.aux_cpu >= 0 else {a.cpu})
+    sys.setswitchinterval(5e-4)                    # a helper thread may hold the GIL 0.5 ms, not the default 5 ms
 
     def make_ctl():
         if a.controller == "student":
@@ -211,6 +213,8 @@ def main():
             enabled = True
 
         eng.reset(plan[0][1])
+        if a.cpu >= 0:
+            os.sched_setaffinity(0, {a.cpu})       # this thread only: every helper thread already exists, on --aux-cpu
         t_k = time.monotonic()
         host0 = time.time()
         k, overruns = 0, 0

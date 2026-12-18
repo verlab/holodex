@@ -76,6 +76,47 @@ def _kf_filter(kf_path):
     return f
 
 
+_TRACED = {}                                     # kf.pt path -> compiled filter step (shared by every controller)
+
+
+class FastFilter:
+    """classical.Strong for one robot, compiled: its own __call__ + feats run through torch.jit.trace with the state as
+    inputs and outputs. Same arithmetic, but no Python (and no GIL) between its ~300 small operations, which compete
+    with the serial and ROS threads on the Orange Pi. The first step runs in Python (it creates the history)."""
+
+    def __init__(self, kf_path, jit=True):
+        self.filt, self.key, self.jit = _kf_filter(kf_path), kf_path, jit
+        self.filt.online = int(self.filt.online)         # the tracer has no Tensor * bool
+        self.names = [*self.filt.start, "hist", "last", "fresh"]
+        self.state = None
+
+    def _python(self, obs, held, delay):
+        self.filt.odom.delay = delay
+        a = self.filt(obs, None, held)
+        return a, self.filt.feats(a)
+
+    def _pure(self, obs, held, delay, *state):
+        for n, v in zip(self.names, state):
+            setattr(self.filt, n, v.clone())             # clone: the filter writes in place
+        a, f = self._python(obs, held, delay)
+        return (a, f, *(getattr(self.filt, n).clone() for n in self.names))
+
+    def __call__(self, obs, held, delay):
+        """-> action (1, 4), features (1, 16)"""
+        delay = torch.full((1,), int(delay), dtype=torch.long)
+        if self.state is None or not self.jit:
+            out = self._python(obs, held, delay)
+            self.state = [getattr(self.filt, n).clone() for n in self.names]
+            return out
+        if self.key not in _TRACED:
+            import warnings
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")          # len(obs) = 1 becomes a constant: meant
+                _TRACED[self.key] = torch.jit.trace(self._pure, (obs, held, delay, *self.state), check_trace=False)
+        a, f, *self.state = _TRACED[self.key](obs, held, delay, *self.state)
+        return a, f
+
+
 class RealOdom:
     """The memory and Kalman-feature tail of train_student.Odom (mem=True, kf=...), fed with a real message instead
     of the simulated one. Line for line the same arithmetic; replay_check.py compares it with the simulator's."""
@@ -98,10 +139,9 @@ class RealOdom:
         if not self.kf:
             return out
         if self.filt is None:
-            self.filt = _kf_filter(self.kf)
-        self.filt.odom.delay = int(delay)
-        self.filt.restart(done)
-        return torch.cat([out, self.filt.feats(self.filt(obs, None, held))], -1)
+            self.filt = FastFilter(self.kf)
+        assert not done.any(), "one run = one filter: make a new controller instead of restarting"
+        return torch.cat([out, self.filt(obs, held, delay)[1]], -1)
 
 
 class KFController:
@@ -109,11 +149,10 @@ class KFController:
     action_scale = W_ACT
 
     def __init__(self, kf_path):
-        self.filt = _kf_filter(kf_path)
+        self.filt = FastFilter(kf_path)
 
     def __call__(self, obs, held, delay):
-        self.filt.odom.delay = int(delay)
-        a = self.filt(obs, None, held)
+        a = self.filt(obs, held, delay)[0]
         return dict(action=a, kf_action=a)
 
 

@@ -2869,3 +2869,27 @@ Para o robô:
   (o canto do quadrado fica a 1,41 m e o limite padrão de 1,5 m abortaria rodadas normais).
 - s23 no runtime contra gravação do simulador (`record_sim.py` + `replay_check.py --onnx`, 4 robôs × 600 passos, `gicp_v2`, no PC): ação do
   aluno difere no máximo 3.0e-6, entradas 4.1e-6, kf 7e-7, referências e obs 0. Falta medir o tempo por passo do s23 na Orange Pi.
+
+## 2026-12-18 (tarde): tempo do laço do s23 com o GICP real na Orange Pi
+
+Primeira vez que câmera, GICP e aluno rodam juntos (`--odom gicp --dry-run`, comando zero, motores sem comando, robô
+**suspenso** e ~7° inclinado). O laço tem 20 ms por passo; `late` = atraso total do passo, do início do período ao fim.
+
+| configuração (s23) | ctl mediana / p99 [ms] | late mediana / p99 [ms] | passos com late > 20 ms | períodos perdidos |
+|---|---|---|---|---|
+| laço e threads no núcleo 7, GICP em qualquer núcleo (15 s) | 16,1 / 29,4 | 25,3 / 36,4 | não contado | não contado |
+| núcleos separados (laço 7, threads 6, câmera e GICP 0-5; 20 s) | 16,7 / 33,6 | 28,9 / 44,7 | 780 de 1000 | 55 |
+| + câmera só com profundidade (sem cor e IR) | 15,5 / 30,4 | 20,6 / 32,3 | 546 de 1000 | 0 |
+| + filtro de Kalman compilado (`torch.jit.trace`) | 12,7 / 19,6 | 14,5 / 22,0 | 38 de 1000 | 0 |
+
+Kalman sozinho na última configuração: late 8,9 / 14,9 ms, nenhum passo acima de 20 ms.
+
+* Só a conta do s23 (`replay_check`, sem threads): 10,3 ms sem câmera e GICP, 13,2 ms com eles, já em outro núcleo
+  (a hipótese é disputa de memória, não medida diretamente). Com a câmera só em profundidade 12,0; com o filtro compilado 9,7.
+* O filtro compilado é o próprio `classical.Strong`, traçado, sem porte. Paridade com o simulador na Orange Pi igual à
+  de antes: ação do aluno 5,4e-6, Kalman 2,0e-6, entradas 7,3e-6.
+* Atraso real da leitura do GICP: 2 passos (40 ms) de mediana, contra 4 passos (80 ms) no `gicp_v2`.
+* Ruído do GICP com o robô parado: desvio de 0,24 a 0,78 m/s na velocidade lateral e de 6 a 22 mm na posição lateral,
+  conforme a rodada (simulador em repouso: 0,08 m/s e 1,5 mm). **Não conclusivo**: robô suspenso e inclinado, câmera
+  vendo poucos pontos (~1150, quase todos a 2,7-3,8 m). A velocidade é a diferença de pose entre dois quadros a 30 Hz,
+  então amplifica o tremor da pose. Repetir no chão antes de confiar no s23 com este GICP.
