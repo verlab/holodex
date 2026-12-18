@@ -50,7 +50,8 @@ NVS). Placa P4 medida em 2026-12-16, um motor por vez: `SIGN 0`, `FLIP 5` (conec
   instante do quadro de profundidade (relógio da Orange Pi) para o atraso; válido = 0 quando a covariância da pose é a
   de perda (quadro rejeitado ou TRACKING_LOST). Precisa do rclpy: `source /opt/ros/humble/setup.bash` antes do
   `python -m hwlab.runtime.run`. `--truth optitrack` mantém o OptiTrack só como verdade (log e limite de 1,5 m).
-  Com o GICP, a perda pode durar alguns segundos: `--odom-lost-s` maior (ex. 8) se o OptiTrack estiver vigiando.
+  Com o GICP a perda pode durar alguns segundos: com `--odom gicp --truth optitrack` o limite de odometria calada ou
+  inválida passa a 8 s por padrão (3 s nos outros casos; `--odom-lost-s` muda).
 
 ## Segurança
 

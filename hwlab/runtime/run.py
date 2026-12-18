@@ -88,7 +88,9 @@ def main():
     ap.add_argument("--imu-axes", default="x,y,z", help="robot axes from BNO086 axes, e.g. '-y,x,z'")
     ap.add_argument("--no-imu", action="store_true", help="bench only (needs --dry-run): IMU at rest, level")
     ap.add_argument("--bounds", type=float, default=1.5, help="[m] abort beyond this distance from the start (mocap)")
-    ap.add_argument("--odom-lost-s", type=float, default=3.0, help="abort when the odometry is silent this long")
+    ap.add_argument("--odom-lost-s", type=float, default=None,
+                    help="abort when the odometry is silent/invalid this long (default 3 s; 8 s with --odom gicp "
+                         "--truth optitrack: the GICP can stay lost for seconds on a spin and OptiTrack guards the bounds)")
     ap.add_argument("--imu-lost-s", type=float, default=0.2)
     ap.add_argument("--p4-lost-s", type=float, default=0.3)
     ap.add_argument("--tilt-max", type=float, default=0.3, help="[rad] abort on tilt (gravity from the BNO)")
@@ -110,6 +112,8 @@ def main():
             return core.StudentController(os.path.expanduser(a.ckpt), a.kf, onnx=not a.torch_net)
         return core.KFController(a.kf)
 
+    if a.odom_lost_s is None:
+        a.odom_lost_s = 8.0 if (a.odom == "gicp" and a.truth == "optitrack") else 3.0
     if a.controller == "student" and not a.ckpt:
         ap.error("--ckpt is required with --controller student")
     warm = core.Engine(make_ctl())                 # first calls are slow (allocations): not inside the real run

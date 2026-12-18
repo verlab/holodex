@@ -2771,3 +2771,19 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
   verdade. Conferido localmente com ROS falso (origem, troca de referencial, rodas, IMU); falta rodar na Orange Pi.
 - Aceleração: o operador lembra de ter usado ~60k passos/s² no firmware antigo, ajustado à mão e sem commit; no git
   o legacy é 6000 (e o código do legacy limitava o valor a 30000 em `stepper.cpp`).
+- Motores (operador): NEMA 23 que puxam até ~30 W cada, ~140 W no máximo com as 4 rodas; ele lembra de ter subido a
+  aceleração à mão para ~40–50k passos/s² em alguns testes antigos sem problema. Reforça que 51000 (a rampa do
+  simulador) é viável; testar primeiro com as rodas no ar.
+- Runtime: com `--odom gicp --truth optitrack`, abortar por odometria inválida só após 8 s (3 s nos outros casos).
+
+## 2026-12-17 22:50 — fila da noite no bb8 (tmux `night18`, `run_night18.sh`, código `rl_v3b` = 10eb6fc)
+- Rodando antes: `eval_spin` (kf, s15, s17, s20, s21 em nominal, `spin_fail`, `spin_silent`; tmux `spin`).
+- Depois, em ordem:
+  1. `eval_lab`: o percurso do robô real no simulador (`--scen lab_square,lab_spin`: lados de 1 m a 0,25 m/s e uma volta
+     a 0,5 rad/s) para kf, s15, s17, s20, s21 em nominal, clean, low_slip, yaw_scale, spin_fail, spin_silent. É o lado
+     simulado da tabela simulador × real.
+  2. `s22` = receita do s21 (residual, `--res-l2 1.0 --res-l2-calm`) + `--odom-mix-v 3` (divergência silenciosa do GICP).
+  3. `s23` = receita do s17 + `--odom-mix-v 3`.
+  4. `eval_s22` (kf, s17, s21, s22, s23; 12 níveis com spin_fail/spin_silent) e `eval_s22_lab` (percurso do robô).
+- Smoke (256 robôs): checkpoint grava `mix_v=3`; avaliação com `--scen` roda. No smoke de `spin_fail`, o kf errou só
+  2,3° de direção no `lab_spin` — o Kalman parece se apoiar na IMU no giro; conferir na avaliação completa.
