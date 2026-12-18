@@ -209,8 +209,14 @@ def main():
             if r is None or not r.startswith("ACK"):
                 raise Abort(f"ACC refused: {r}")
             if p4.request("ENABLE") is None:
+                enabled = True                             # unknown state: the cleanup must still send STOP + DISABLE
                 raise Abort("ENABLE not acknowledged")
             enabled = True
+            t_en = time.time()                             # ENABLE holds the P4 ~0.45 s without IMU samples: wait for new ones
+            while not a.no_imu and min(p4.imu_latest()[c][0] for c in "GQ") < t_en:
+                if stop["flag"] or time.time() - t_en > 2.0:
+                    raise Abort("Ctrl-C" if stop["flag"] else "no IMU samples after ENABLE")
+                time.sleep(0.005)
 
         eng.reset(plan[0][1])
         if a.cpu >= 0:

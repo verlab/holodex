@@ -30,7 +30,7 @@
 #ifndef WHEEL_RADIUS_M
 #define WHEEL_RADIUS_M 0.06f  // new 12 cm wheels (legacy NVS r_m=0.05 is ignored on purpose)
 #endif
-static const char* FW_NAME = "holodex-p4 2.3.2";
+static const char* FW_NAME = "holodex-p4 2.3.3";
 
 // ---------------------------------------------------------------------------
 // Hardware: Holodex v4 board (schematic 2026-12-15). Motor connector pins 1/2/3 = STEP/DIR/ENA
@@ -182,11 +182,17 @@ static bool limitHz(float hz[4]) {
     return true;
 }
 
+// 2.3.3: below this a target counts as 0. A 1 Hz target queues a 1 s pulse and the wheel ignores every later command
+// until it ends (s23 in the air, 2026-12-18: front left held at 1 Hz for ~1 s). 50 Hz = 20 ms = 0.05 rad/s.
+static const float MIN_HZ = 50.f;
+
 /**
- * Apply signed step rates. Accelerations are proportional to each wheel's speed
+ * Apply signed step rates. sync=false (W, streamed at 50 Hz by a host that already ramps): every wheel gets max_acc.
+ * 2.3.3: with sync, a wheel still far from a target that stopped changing fell to max_acc / 20 as soon as another
+ * wheel's target moved (same run: front left at 2 of 12 rad/s after 1.5 s). sync=true (V): accelerations are proportional to each wheel's speed
  * change so all wheels reach their targets together (legacy behaviour).
  */
-static void applyHz(const float hz[4]) {
+static void applyHz(const float hz[4], bool sync) {
     float delta[4];
     float max_delta = 0.f;
     for (int i = 0; i < 4; ++i) {
@@ -206,10 +212,10 @@ static void applyHz(const float hz[4]) {
     for (int i = 0; i < 4; ++i) {
         FastAccelStepper* m = motors[i];
         float h = hz[i];
-        if (fabsf(h) < 1.f) h = 0.f;
+        if (fabsf(h) < MIN_HZ) h = 0.f;
         target_hz[i] = h;
         if (!m) continue;
-        uint32_t acc = (uint32_t)((float)cfg.max_acc * delta[i] / max_delta);
+        uint32_t acc = sync ? (uint32_t)((float)cfg.max_acc * delta[i] / max_delta) : cfg.max_acc;
         if (acc < cfg.max_acc / 20) acc = cfg.max_acc / 20;  // tiny-delta wheels still settle quickly
         if (acc < 100) acc = 100;
         m->setAcceleration(acc);
@@ -291,14 +297,14 @@ static bool parseFloats(int n, float* out) {
     return true;
 }
 
-static void handleMotion(const char* name, const float hz_in[4], bool clamped, int64_t t) {
+static void handleMotion(const char* name, const float hz_in[4], bool clamped, int64_t t, bool sync) {
     if (!enabled) {
         reply("NACK %s %lld disabled", name, (long long)t);
         return;
     }
     float hz[4] = {hz_in[0], hz_in[1], hz_in[2], hz_in[3]};
     last_motion_us = t;
-    applyHz(hz);
+    applyHz(hz, sync);
     reply("ACK %s %lld %.0f %.0f %.0f %.0f%s", name, (long long)t, target_hz[0], target_hz[1],
           target_hz[2], target_hz[3], clamped ? " clamped" : "");
 }
@@ -326,7 +332,7 @@ static void handlePacket(char* msg) {
         }
         float hz[4];
         const bool c = twistToHz(v[0], v[1], v[2], hz);
-        handleMotion("V", hz, c, t);
+        handleMotion("V", hz, c, t, true);
     } else if (!strcasecmp(tok, "W")) {
         float w[4];
         if (!parseFloats(4, w)) {
@@ -336,7 +342,7 @@ static void handlePacket(char* msg) {
         float hz[4];
         for (int i = 0; i < 4; ++i) hz[i] = w[i] * cfg.hzPerRadS();
         const bool c = limitHz(hz);
-        handleMotion("W", hz, c, t);
+        handleMotion("W", hz, c, t, false);
     } else if (!strcasecmp(tok, "STOP")) {
         stopAll(true, "cmd");
         reply("ACK STOP %lld", (long long)t);

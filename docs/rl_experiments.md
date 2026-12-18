@@ -2893,3 +2893,22 @@ Kalman sozinho na última configuração: late 8,9 / 14,9 ms, nenhum passo acima
   conforme a rodada (simulador em repouso: 0,08 m/s e 1,5 mm). **Não conclusivo**: robô suspenso e inclinado, câmera
   vendo poucos pontos (~1150, quase todos a 2,7-3,8 m). A velocidade é a diferença de pose entre dois quadros a 30 Hz,
   então amplifica o tremor da pose. Repetir no chão antes de confiar no s23 com este GICP.
+
+## 2026-12-18 (tarde): primeiras rodas no ar pelo runtime (kf e s23) e dois defeitos da rampa na P4
+
+Robô suspenso, sem odometria (`--odom none`), ACC 30000, 11 s: frente 0,15 m/s, lado 0,15 m/s, giro 0,3 rad/s, com paradas.
+Os dois rodaram até o fim, sem período perdido (late mediana/p99: kf 5,4/6,9 ms; s23 10,0/12,0 ms, com o GICP desligado). No giro
+as ações saturam nos dois: no ar a IMU não vê o giro e o erro de direção não fecha (esperado).
+
+* `ENABLE` segura a P4 por 0,45 s sem amostras da IMU: a 1ª tentativa abortou por "IMU silent". O `run.py` agora espera
+  amostras novas depois do `ENABLE`; o limite de 0,2 s no laço não mudou.
+* Na rodada do s23, a dianteira esquerda ficou em 1 passo/s por ~1 s e depois acelerou a só 1500 passos/s² (2 de 12 rad/s
+  após 1,5 s), com o alvo aceito pela P4. Causas no firmware 2.3.2, as duas batem com os números do log:
+  1. alvo de 1 Hz agenda um pulso de 1 s, e a roda ignora os comandos até ele acabar;
+  2. a aceleração era proporcional à mudança do **último comando**: com alvo constante numa roda e variável em outra, a
+     primeira caía para `max_acc / 20` = 1500.
+* Firmware 2.3.3: `W` usa sempre `max_acc` (o runtime já faz a rampa); alvo abaixo de 50 Hz (0,05 rad/s) vale zero; `V`
+  mantém a aceleração sincronizada. Compilado, **ainda não gravado nem testado**.
+* Chão sem profundidade: o infravermelho mostra os pontos do projetor no piso, mas a câmera devolve profundidade quase
+  nula ali. Hipótese (não testada): câmera baixa vê o piso de raspão e o padrão se deforma demais para o casamento. O
+  filtro do GICP não remove o chão. Cena da 1ª medida de ruído: 3,4-5,4 m, com corte em 3,8 m, por isso poucos pontos.
