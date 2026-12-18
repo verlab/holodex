@@ -3021,6 +3021,11 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
 | 6,5 m / 4 | 8406 | 36,4 | 451 de 451 | 11 | 5,0 / 16,9 | 0,21 |
 | **6,5 m / 8** (`params_lab`) | 2145 | 7,8 | 590 de 592 | 2 | **5,5 / 8,9** | **0,16** |
 
+* **A melhora não se repetiu por inteiro:** outra rodada igual com `params_lab`, agora gravando (`--record`), deu 8,5 / 18,3 mm, 0,28°
+  e 583 de 587 válidas. Com uma rodada por configuração não dá para dizer que 6,5 m reduz o ruído; as leituras inválidas foram
+  menos nas duas (2 e 4, contra 21). Decidir refazendo o GICP fora do robô sobre as mesmas gravações.
 * `gicp_up.sh` passa a usar `params_lab.yaml`. Ainda pior que o simulador em repouso (1,5 mm e 0,09°). Velocidade lateral: 0,36 m/s de desvio.
 * Antes de reiniciar o GICP (mapa interno de quando uma pessoa passou na frente), com 3,8 m: 43 mm e 1,07°. Reiniciar o GICP se alguém passar.
-* `run.py --record` grava todos os quadros de profundidade e a IMU de cada rodada, para ajustar o GICP fora do robô.
+* `run.py --record` grava todos os quadros de profundidade e a IMU de cada rodada (zstd, sem perdas). Teste de 22,6 s parado: 671
+  quadros, 30 MB, no cartão em 4 s; late do laço 6,3 / 16,0 ms (mediana / p99, só IK). Sem compressão eram 400 MB e mais de 1 min
+  até chegar ao cartão.
