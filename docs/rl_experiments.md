@@ -2843,3 +2843,10 @@ Para o robô:
 - **O piso do laboratório parece melhor que o simulador.** Malha aberta: strafe real escorregou ~2,5% e o giro <0,5% (OptiTrack × rodas);
   o ik do `clean` perde ~10% no strafe e 10° na volta, e o nominal ~59% no strafe. As velocidades diferem (0,25–0,3 m/s) e o firmware da rodada
   real usava outra rampa, então falta a rodada de IK com o runtime para confirmar.
+
+## 2026-12-18 — erro ao longo do percurso e fila do dia no bb8 (tmux `day18`)
+- `odom_stress.py` (924d86c) imprime também linhas `PATH`: média/máximo do erro de posição durante o percurso. `J` e `RES` não mudaram.
+- Teste curto (256 robôs, ~64 por controlador, `clean`, `lab_square`), final | média / máximo em cm: ik 2.5 | 5.2 / 10.5; kf 6.9 | 4.8 / 10.0;
+  s23 3.0 | 2.5 / 5.7; teacher 1.4 | 2.0 / 5.5. Confirma que o erro final favorecia a malha aberta: no percurso o ik não é melhor que o kf.
+- Fila (`run_day18.sh`, código `rl_v3c`, log `day18.log`, termina com `DAY18DONE`): `eval_path_lab` (kf, s15, s17, s21, s23), s23 com as
+  sementes 2 e 3, `eval_s23seeds` (12 níveis, 3 sementes de s17 e de s23) e `eval_s23seeds_lab`.
