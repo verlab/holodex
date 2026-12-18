@@ -3078,3 +3078,10 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
   da câmera passaram. O P4 reiniciou nas duas (às 13:44:13, `up_ms` = 215 ao abrir a porta).
 * Falta: com a câmera ligada, saída do conversor contra entrada da Orange Pi (separa cabo de conversor). O multímetro não mostra
   transientes de milissegundos.
+* Robô levantado: 5 `ENABLE` com câmera e giro a 3, 6,4 e −6,4 rad/s sem e com câmera: 0 falhas.
+* 14:17, usuário girou o ajuste de corrente (CC) do conversor no sentido horário (suspeita de que alguém tinha esbarrado nele). 14:18, teste
+  de carga parado, motores desabilitados: **falhou de novo** (câmera caiu na USB, a P4 caiu da USB e reiniciou; a Orange Pi não).
+* **Padrão das 3 falhas registradas (13:44, 13:55, 14:18):** todas com `gicp_up.sh`, quando o início da transmissão da câmera coincide com a
+  abertura do nó do GICP (pico de CPU); a queda vem 0,4 a 1 s depois do início da transmissão. Câmera sozinha, desde 13:52: todas as partidas passaram.
+  Antes das 13:35 o mesmo `gicp_up.sh` funcionava. Indica falta de corrente ou tensão no pico somado, não um componente só.
+* Próximo: carga de CPU sustentada, medindo saída do conversor e entrada da Orange Pi. Robô sem andar até lá.
