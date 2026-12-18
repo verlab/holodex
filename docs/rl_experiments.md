@@ -2984,3 +2984,13 @@ máximo com ~1,8° de atraso; acima disso ele cai e a roda tende a pular.
   carga maior, strafe, piso diferente ou outra roda mais fraca podem bastar para perder passo. Não testado.
 * Nas rodadas de hoje: **30000**. Candidato a subir depois: 40000, após repetir com strafe e giro.
 * Para os próximos treinos: rampa do simulador em 30-40 rad/s² (ou sorteada nessa faixa), em vez de 50.
+
+### Limite de velocidade no chão (13:15)
+
+* Observação do usuário: nas juntas entre as cerâmicas o robô vibrou muito, só na velocidade mais alta (0,6 m/s). Rodas
+  inspecionadas depois, sem dano. Uma junta no instante da arrancada pode ter contribuído para o salto a 60000 (que foi a
+  0,35 m/s); o encoder não separa as duas causas. A 0,6 m/s não houve salto de 30000 a 51000.
+* Runtime: percurso até 0,25 m/s e 0,8 rad/s (antes 0,35 e 1,5) e `--wheel-max 6.4` rad/s (0,4 m/s por roda, com as
+  correções; antes o teto era o da P4, 11,8). `enc_test --floor`: até 0,4 m/s.
+* Diferença para o simulador: lá as rodas vão até 25 rad/s. O `run.py` informa em quantos passos o corte agiu; se for
+  frequente, o teto entra também na avaliação do simulador.

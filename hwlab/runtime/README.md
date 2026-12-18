@@ -64,7 +64,8 @@ NVS). Placa P4 medida em 2026-12-16, um motor por vez: `SIGN 0`, `FLIP 5` (conec
   cada 20 ms (o watchdog da P4 para tudo em 500 ms sem comando).
 * Aborta (STOP + DISABLE): Ctrl-C, IMU sem dados por 0.2 s, P4 sem resposta por 0.3 s, odometria calada ou inválida
   por 3 s, inclinação > 0.3 rad, robô a mais de 1.5 m do início (OptiTrack, sem degradação).
-* Limites do plano: 0.35 m/s, 1.5 rad/s.
+* Limites do plano: 0.25 m/s, 0.8 rad/s. `--wheel-max 6.4` (rad/s, = 0,4 m/s): nenhuma roda passa disso, já com as
+  correções; as quatro são reduzidas juntas. A 0,6 m/s o robô vibra nas juntas da cerâmica do laboratório (2026-12-18).
 
 ## Logs (`~/holodex_runs/<data>_<controlador>[_tag][_dry]/`)
 

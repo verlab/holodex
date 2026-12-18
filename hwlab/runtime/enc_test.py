@@ -82,7 +82,7 @@ def main():
     ap.add_argument("--acc", type=int, nargs="+", default=[30000, 40000, 51000, 60000])
     ap.add_argument("--speeds", type=float, nargs="+", default=[2.5, 6.0, 11.7], help="[rad/s]")
     ap.add_argument("--floor", type=float, default=0.0, help="[m] length of each leg; 0 = wheels in the air")
-    ap.add_argument("--floor-v", type=float, nargs="+", default=[0.15, 0.35, 0.6], help="[m/s]")
+    ap.add_argument("--floor-v", type=float, nargs="+", default=[0.15, 0.35], help="[m/s]")
     ap.add_argument("--from", dest="src", default="", help="--floor: folder of the run in the air (result.json)")
     ap.add_argument("--port", default="/dev/holodex-p4")
     ap.add_argument("--out", default=os.path.expanduser("~/holodex_runs"))
@@ -90,8 +90,8 @@ def main():
     a = ap.parse_args()
     if a.floor and not a.src:
         ap.error("--floor needs --from")
-    if not 0 <= a.floor <= 1.0 or max(a.floor_v) > 0.7:
-        ap.error("--floor up to 1 m, --floor-v up to 0.7 m/s")
+    if not 0 <= a.floor <= 1.0 or max(a.floor_v) > 0.4:
+        ap.error("--floor up to 1 m, --floor-v up to 0.4 m/s")
     air = json.load(open(os.path.join(os.path.expanduser(a.src), "result.json"))) if a.floor else None
     from hwlab.runtime import sources
     run = os.path.join(a.out, time.strftime("%Y%m%d_%H%M%S") + "_enctest")

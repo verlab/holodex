@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
 from hwlab.runtime import core, sources  # noqa: E402
 
-MAX_V, MAX_WZ = 0.35, 1.5
+MAX_V, MAX_WZ = 0.25, 0.8                       # conservative (2026-12-18): tile joints shake the robot when fast
 
 
 def plan_reach(plan):
@@ -87,6 +87,9 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="never send ENABLE/W/ACC; wheel speeds = the ramped target")
     ap.add_argument("--fw-acc", type=int, default=sources.FW_MAX_ACC,
                     help="firmware ramp [step Hz/s]: 30000 = 29.5 rad/s^2 (tested), 51000 = the sim's 50 rad/s^2 (untested)")
+    ap.add_argument("--wheel-max", type=float, default=6.4,
+                    help="[rad/s] no wheel is sent faster than this, corrections included (all four scaled together, as the "
+                         "firmware does): 6.4 = 0.4 m/s. Above ~0.4 m/s the robot shakes on the lab's tile joints")
     ap.add_argument("--odom", choices=("none", "optitrack", "gicp"), default="optitrack")
     ap.add_argument("--truth", choices=("none", "optitrack"), default="none",
                     help="OptiTrack as ground truth only (log + bounds) when --odom is not optitrack")
@@ -121,6 +124,8 @@ def main():
         ap.error(f"the plan goes {reach:.2f} m from the start and --bounds is {a.bounds} m: a normal tracking error "
                  f"would abort the run. If the floor is free, pass --bounds {reach + 0.4:.1f}")
 
+    if not 0 < a.wheel_max <= 11.8:
+        ap.error("--wheel-max: 0 to 11.8 rad/s")
     torch.set_num_threads(1)
     if a.cpu >= 0:          # helper threads (P4 serial, rclpy, NatNet) inherit this; the loop itself moves to --cpu below
         os.sched_setaffinity(0, {a.aux_cpu} if a.aux_cpu >= 0 else {a.cpu})
@@ -223,7 +228,7 @@ def main():
             os.sched_setaffinity(0, {a.cpu})       # this thread only: every helper thread already exists, on --aux-cpu
         t_k = time.monotonic()
         host0 = time.time()
-        k, overruns = 0, 0
+        k, overruns, n_lim = 0, 0, 0
         lost_since = None
         while True:
             if k:
@@ -275,6 +280,10 @@ def main():
             out = eng.step(sens, cmd)
             t_ctl = time.perf_counter() - t0
             w_fw = sources.wheels_to_fw(out["wheel_target"][0].tolist())
+            peak = max(abs(w) for w in w_fw)
+            if peak > a.wheel_max:
+                w_fw = [w * a.wheel_max / peak for w in w_fw]
+                n_lim += 1
             if not a.dry_run:
                 p4.send("W " + " ".join(f"{v:.4f}" for v in w_fw))
             row = dict(k=k, t=now - host0, cmd=list(cmd), obs=out["obs"][0].tolist(), msg=out["msg"][0].tolist(),
@@ -290,6 +299,8 @@ def main():
                 print(f"[{k * core.CTRL_DT:5.1f}s] cmd {cmd} a {[round(v, 2) for v in row['action']]} "
                       f"msg valid {row['msg'][6]:.0f} ctl {row['ctl_ms']:.1f} ms")
             k += 1
+        if n_lim:
+            print(f"[limit] --wheel-max {a.wheel_max} rad/s held the wheels back in {n_lim} of {k} steps")
     except (Abort, RuntimeError) as e:          # RuntimeError: a source could not start (no frames, dry guard)
         print(f"[abort] {e}")
         rc = 2
