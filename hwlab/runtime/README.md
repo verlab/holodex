@@ -76,6 +76,7 @@ e a saída do GICP, para refazer a odometria depois com outros parâmetros. ~1,1
 * `steps.jsonl`: uma linha por passo: `t`, `cmd`, `obs` (21), `msg` (7), `delay`, `action`, `raw_action`,
   `kf_action` (a ação do Kalman que o aluno corrige), `wheel_target`, `w_fw` (o `W` enviado), `act_hz` da P4,
   tempo de controle `ctl_ms`, atraso do laço `late_ms`, pose verdadeira (`truth`);
+* `imu.csv`: toda amostra da BNO086 (giro G ~100 Hz, aceleração A ~64 Hz, quaternion Q ~50 Hz), com o relógio da P4 (desde 2026-12-18 15:20);
 * `link.csv`: toda mensagem trocada com a P4; `natnet.bin`: os pacotes brutos do OptiTrack.
 
 ## Uso

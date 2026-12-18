@@ -227,6 +227,13 @@ def main():
     stop = dict(flag=False)
     signal.signal(signal.SIGINT, lambda *_: stop.update(flag=True))
     log = open(os.path.join(run, "steps.jsonl"), "w")
+    imu_log = open(os.path.join(run, "imu.csv"), "w")      # every BNO086 sample as it came (steps.jsonl keeps 50 Hz)
+    imu_log.write("host_t,kind,esp_us,x,y,z,w\n")
+
+    def log_imu(t, samples):
+        if not imu_log.closed:
+            imu_log.writelines(f"{t:.6f},{k},{us}," + ",".join(f"{x:.4f}" for x in v) + "\n" for k, us, v in samples)
+    p4.imu_listeners.append(log_imu)
     enabled, rc = False, 0
     try:
         meta["cfg"] = p4.request("CFG")
@@ -401,6 +408,7 @@ def main():
         if truth_src:
             truth_src.close()
         p4.close()
+        imu_log.close()
         if bag:
             bag.close()
         t_sync = time.time()
