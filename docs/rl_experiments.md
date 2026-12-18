@@ -3113,3 +3113,11 @@ por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra 
   aponta para mau contato ou conversor com defeito. Ainda não separados.
 * No mesmo teste, o OptiTrack pelos marcadores crus ficou ótimo: yaw com 0,010° de desvio e 0,07° de variação total; posição 0,02 mm.
   Laço do s23 sem câmera: late 10,6 / 13,2 ms.
+
+### Com fonte de 65 W na Orange Pi, no lugar do conversor: nenhuma queda (14:43-14:50)
+
+* Motores sem energia. Câmera + GICP reiniciado 4 vezes; mais 5 ciclos liga/desliga da câmera com o sensor de cor (o caso que mais caía); e 180 s
+  com s23, GICP, gravação e cópias contínuas pela rede: **0 quedas USB, 0 reinícios da P4**, 5399 quadros gravados, GICP 5298 de 5298 válidas.
+* Antes, com o conversor, as partidas de câmera + GICP falhavam de forma intermitente (13:44, 13:55, 14:18, 14:21, 14:27, 14:31), e a P4 caiu até sem câmera. O problema está no conversor
+  XL4015 ou na fiação de 5 V dele; qual dos dois, não foi separado.
+* Nessa carga extrema o laço do s23 não coube: late 17,3 / 32,7 ms, 2865 de 9000 passos acima de 20 ms, 16 períodos perdidos, CPU a 71 °C.
