@@ -2723,3 +2723,21 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
   * GICP: bom em 3 de 4 trechos (−3,6% a +2,2%), mas **divergiu** no strafe à direita e no giro desta rodada (144 TRACKING_LOST). Não é confiável ainda; ajustar portões/recuperação offline com as duas gravações.
   * IMU: −1,3% a −1,5% de escala no giro nas duas rodadas, e ±2–3° de deriva nos trechos retos (a ponte entrega ~79 Hz de 100: investigar).
   * **Observação do operador:** na rodada `b` uma pessoa que devia ficar parada andou na cena num dos trechos finais. Provável causa (ao menos parcial) da divergência do GICP no strafe à direita/giro: objeto dinâmico grande no campo de visão. Ao ajustar offline, tratar `b` (fim) como caso com objeto dinâmico, não como falha pura dos portões.
+
+## 2026-12-18 — modelo de falha do GICP no giro (`gicp_v3`, `--odom-mix-v 3`)
+- Motivo: no real (quadrado + giro de 360° a 0,5 rad/s, 2 rodadas no OptiTrack) o GICP perdeu o rastreio em 1 de 2 giros, e a falha **nem sempre foi sinalizada**: a rodada `b` terminou com 44° de erro de yaw após o giro e 0,9 m / 20° no strafe. O modelo anterior (`gicp_v2`) só perdia por rotação acima de 0,7 rad/s, sempre marcava a perda (válido = 0) e o salto de relocalização era de ~10–30°.
+- `Odom` (`train_student.py`) ganhou a **divergência silenciosa**: uma fração `silent_p` das perdas não é reportada (válido continua 1); enquanto dura, o casamento perde `silent_miss` da rotação (também na velocidade angular medida) e soma `silent_pos` da distância numa direção errada fixa; ao terminar **não há salto de correção**, o erro fica. Uma divergência silenciosa só termina pelo retorno da direção depois de ter se afastado > 90° (senão, em giros lentos, "voltava" logo após `lost_min_s`), ou pelo teto `lost_max_s`.
+- Preset `gicp_v3` = `gicp_v2` + perda por rotação a partir de 0,3 rad/s (~0,1 por rad), `silent_p` 0,5, `silent_miss` 0,4, `silent_pos` 0,4, `lost_max_s` 4 s, cauda de salto maior (p 0,2, ×4).
+- `MIX3` (`--odom-mix-v 3`, gravado no checkpoint; ausente = 2, checkpoints antigos inalterados): `lost_w_thresh` 0,7→0,25 rad/s conforme a qualidade, `lost_w_rate` 0–0,3, `silent_p` 0–0,7, `silent_miss` 0,2–0,8, `silent_pos` 0–0,8, saltos até 0,35 m / 0,25 rad (σ, antes da cauda).
+- Teste (`test_odom.py`, bb8, 4096 robôs, uma volta a 0,5 rad/s + 5 s parado):
+
+| | `gicp_v2` | `gicp_v3` | real (2 rodadas) |
+|---|---|---|---|
+| perdeu no giro | 10% (só a taxa de translação) | 53% | 1 de 2 |
+| silenciosa | — | 30% (57% das perdas) | ≥1 (rodada `b`) |
+| erro de yaw mediano após divergência silenciosa | — | 45° | 44° |
+| erro > 20° quando a perda foi sinalizada | — | 4% | — |
+
+  `MIX3`: 10% dos robô-passos em divergência silenciosa num percurso misto; `MIX` (v2) continua com 0%. Os testes antigos (`gicp`, `gicp_v2`, ideal, cadência) passam iguais.
+- Calibração provisória (2 giros). Ao reproduzir as gravações (`quadrado_20261218a/b`): medir quantos quadros divergentes saíram como válidos e o |ω| em que começou, e ajustar `silent_p`/`silent_miss`/limiar.
+- Por que importa para o artigo: o BNO086 mediu 356° enquanto o GICP marcava 45°; a discordância é observável. Um aluno com memória (`--mem`) pode aprender a desconfiar do GICP; o Kalman com covariância fixa confia nele. Próximo: avaliar kf × alunos atuais com `gicp_v3` num cenário de giros (sem treinar), depois treinar com `--odom-mix-v 3`.

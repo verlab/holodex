@@ -204,8 +204,75 @@ def test_ideal_preset():
     print("ideal preset: OK")
 
 
+def test_gicp_v3_spin():
+    """One 360 deg spin at 0.5 rad/s (the real 2026-12-18 run): ~half the robots lose tracking, ~half of those
+    silently (valid stays 1) and keep a large yaw error; the others are flagged and relocalize."""
+    torch.manual_seed(3)
+    n = 4096
+    obs = torch.zeros(n, 21)
+    nd = torch.zeros(n, dtype=torch.bool)
+    o = Odom(**ODOM_PRESETS["gicp_v3"])
+    priv = torch.zeros(n, 19)
+    priv[:, PRIV["twist"]] = torch.tensor([0.0, 0.0, 0.5])
+    ever_lost = torch.zeros(n, dtype=torch.bool)
+    ever_quiet = torch.zeros(n, dtype=torch.bool)
+    flagged = torch.zeros(n, dtype=torch.bool)
+    for _ in range(round(2 * math.pi / 0.5 / 0.02)):
+        y = o(obs, priv, nd)
+        ever_lost |= o.lost > 0
+        q = (o.lost > 0) & o.quiet
+        ever_quiet |= q
+        flagged |= y[:, 21 + 6] < 0.5
+    priv[:, PRIV["twist"]] = 0.0
+    for _ in range(250):                                   # 5 s at rest: losses end, silent errors stay
+        o(obs, priv, nd)
+    err = o.off[:, 0].abs()
+    p_lost, p_quiet = ever_lost.float().mean().item(), ever_quiet.float().mean().item()
+    big = (err > math.radians(20)).float()
+    print(f"gicp_v3 360 deg @0.5 rad/s: lost {p_lost*100:.0f}%, silent {p_quiet*100:.0f}%, "
+          f"yaw err >20 deg: silent {big[ever_quiet].mean()*100:.0f}% / flagged-only "
+          f"{big[ever_lost & ~ever_quiet].mean()*100:.0f}% / never lost {big[~ever_lost].mean()*100:.0f}%, "
+          f"silent err median {math.degrees(err[ever_quiet].median()):.0f} deg")
+    assert 0.30 < p_lost < 0.65, p_lost
+    assert 0.35 < p_quiet / p_lost < 0.65, p_quiet / p_lost
+    assert err[ever_quiet].median() > math.radians(15)
+    assert big[~ever_lost].mean() < 0.01
+    # gicp_v2 at the same spin: never loses (threshold 0.7 rad/s) -> the gap this preset closes
+    o2 = Odom(**ODOM_PRESETS["gicp_v2"])
+    priv[:, PRIV["twist"]] = torch.tensor([0.0, 0.0, 0.5])
+    l2 = torch.zeros(n, dtype=torch.bool)
+    for _ in range(628):
+        o2(obs, priv, nd)
+        l2 |= o2.lost > 0
+    print(f"gicp_v2 same spin: lost {l2.float().mean()*100:.0f}% (baseline translating LOST only)")
+    print("gicp_v3 spin: OK")
+
+
+def test_mix3():
+    """mix_v=3 runs (shapes, no NaN), produces silent losses, and mix_v=2 never does."""
+    torch.manual_seed(5)
+    n = 2048
+    obs = torch.zeros(n, 21)
+    for v in (2, 3):
+        o = Odom(**dict(ODOM_PRESETS["gicp_v2"], mix=True, mix_v=v, mem=True))
+        quiet = 0
+        for k in range(1500):
+            priv = torch.zeros(n, 19)
+            priv[:, PRIV["twist"]] = torch.tensor([0.2, 0.1, 0.8 * math.sin(k * 0.01)])
+            done = torch.rand(n) < 0.002
+            y = o(obs, priv, done)
+            assert y.shape[1] == 21 + o.out_dim
+            assert torch.isfinite(y).all()
+            quiet += ((o.lost > 0) & o.quiet).sum().item()
+        print(f"mix_v={v}: silent robot-steps {quiet / (1500 * n) * 100:.2f}%")
+        assert (quiet > 0) == (v == 3)
+    print("mix3: OK")
+
+
 if __name__ == "__main__":
     test_legacy_and_cadence()
     test_gicp_statistics()
     test_gicp_v2_statistics()
     test_ideal_preset()
+    test_gicp_v3_spin()
+    test_mix3()

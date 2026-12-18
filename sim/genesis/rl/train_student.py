@@ -193,6 +193,23 @@ ODOM_PRESETS = dict(
         jump=0.0, jump_pos=0.06, jump_yaw=0.03,          # relocalization jump (p90 ~20 cm / 85 mrad)
         jump_tail_p=0.15, jump_tail_mult=3.0,
     ),
+    # gicp_v2 + what the real robot showed on 2026-12-18 (OptiTrack, 1 m square + 360 deg spin at 0.5 rad/s, 2 runs):
+    # tracking lost in 1 of 2 spins at only 0.5 rad/s, and the failure was NOT always flagged: the run ended 44 deg off
+    # in yaw after the spin and 0.9 m / 20 deg off after a strafe. So rotation-LOST starts at 0.3 rad/s (~0.1/rad ->
+    # ~47% for a 360 deg spin) and half the losses are silent: valid stays 1, the matcher misses 40% of the rotation
+    # (and 40% of the translation, in a fixed wrong direction) and the error is kept after the loss ends (no jump back).
+    gicp_v3=dict(
+        pose=True, hz=20.0, delay=4, noise=0.08, pose_noise=0.0015, yaw_noise=0.0015,
+        speed_pos_noise=0.008, speed_yaw_noise=0.003, drift=0.0,
+        drift_pos_m=0.010, drift_yaw_m=0.003, drift_yaw_rad=0.010,
+        degen_p=0.30, degen_pos_noise=0.020, degen_yaw_noise=0.006,
+        degen_twist_noise=0.35, degen_drift_pos=0.050, degen_drift_yaw=0.080,
+        reject_p=0.02, lost_p=0.008,
+        lost_w_thresh=0.3, lost_w_rate=0.03,
+        lost_min_s=0.7, lost_max_s=4.0, lost_recover_rad=0.55,
+        jump=0.0, jump_pos=0.08, jump_yaw=0.06, jump_tail_p=0.2, jump_tail_mult=4.0,
+        silent_p=0.5, silent_miss=0.4, silent_pos=0.4,
+    ),
     # Perfect-odometry upper bound: 50 Hz, 0 delay, 0 noise, 0 drift, 0 loss (separates odom errors from DAgger/policy gap).
     ideal=dict(
         pose=True, hz=50.0, delay=0, noise=0.0, pose_noise=0.0, yaw_noise=0.0,
@@ -209,6 +226,10 @@ MIX = dict(noise=(0.04, 0.12), pose_noise=(0.0005, 0.004), yaw_noise=(0.0005, 0.
            degen_yaw_noise=(0.003, 0.01), degen_twist_noise=(0.1, 0.45), degen_drift_pos=(0.03, 0.12),
            degen_drift_yaw=(0.05, 0.18), reject_p=(0.0, 0.2), lost_w_rate=(0.0, 0.9), jump_pos=(0.03, 0.3),
            jump_yaw=(0.01, 0.15), jump_tail_p=(0.1, 0.35), yaw_scale=(0.0, 0.35))
+# mix_v=3 (2026-12-18, real spin failures, see gicp_v3): rotation-LOST from 0.25-0.7 rad/s, silent divergence, bigger
+# relocalization jumps. lost_w_rate is narrowed because the per-radian hazard is lost_w_rate / lost_w_thresh.
+MIX3 = dict(MIX, lost_w_thresh=(0.7, 0.25), lost_w_rate=(0.0, 0.3), jump_pos=(0.03, 0.35), jump_yaw=(0.01, 0.25),
+            silent_p=(0.0, 0.7), silent_miss=(0.2, 0.8), silent_pos=(0.0, 0.8))
 MAX_DELAY = 8                          # [control steps] ring size when the delay varies (mix, sched)
 
 
@@ -227,6 +248,7 @@ class Odom:
     gicp_sim-calibrated model (distance/rotation drift, speed-dependent and degenerate-axis noise, single-frame
     rejections, rotation-driven LOST with heading-return recovery, and heavy-tailed relocalization jumps).
     yaw_scale: fraction of every rotation the scan matcher misses (real small_gicp, 2026-12-04: 0.15-0.37).
+    silent_p: fraction of LOST events that are silent divergences (see __init__). mix_v: 2 = MIX, 3 = MIX3.
     obj_v [m/s]: pose and twist follow a moving object, constant direction per robot (held out: never trained on).
     sched: [(from_s, params)], switches the parameters during the run (eval). mix: see MIX (training).
     mem: adds what a controller would remember through a loss: heading from the BNO re-anchored to the last valid pose,
@@ -241,10 +263,15 @@ class Odom:
                  degen_drift_pos=0.0, degen_drift_yaw=0.0, reject_p=0.0,
                  lost_w_thresh=0.7, lost_w_rate=0.0, lost_min_s=0.8, lost_max_s=5.0, lost_recover_rad=0.52,
                  jump_pos=None, jump_yaw=None, jump_tail_p=0.0, jump_tail_mult=3.0,
-                 yaw_scale=0.0, obj_v=0.0, sched=(), mix=False, mem=False, kf=None):
+                 yaw_scale=0.0, obj_v=0.0, sched=(), mix=False, mem=False, kf=None,
+                 silent_p=0.0, silent_miss=0.85, silent_pos=0.0, mix_v=2):
         self.kf, self.filt = kf, None
         assert not kf or mem, "kf needs mem"
         self.yaw_scale, self.obj_v = float(yaw_scale), float(obj_v)
+        # silent divergence: a LOST that the tracker does not report (valid stays 1); meanwhile it misses silent_miss of
+        # the rotation and adds silent_pos of the distance in a fixed wrong direction; the error stays after it ends
+        self.silent_p, self.silent_miss, self.silent_pos = float(silent_p), float(silent_miss), float(silent_pos)
+        self.mix_v = int(mix_v)
         self.mix, self.mem, self.sched = bool(mix), bool(mem), list(sched)
         self.delay, self.noise, self.pose, self.ring = int(round(delay)), float(noise), bool(pose), None
         self.hz, self.dt = float(hz), float(ctrl_dt)
@@ -279,7 +306,8 @@ class Odom:
         u = lambda lo=0.0, hi=1.0: lo + (hi - lo) * torch.rand(n, device=dev)  # noqa: E731
         sel = u()
         q = torch.where(sel < 0.4, u(0.0, 0.2), torch.where(sel < 0.75, u(0.2, 0.8), u(0.7, 1.0)))
-        new = {k: lo + (hi - lo) * (q * u(0.5, 1.5)).clamp(max=1.0) for k, (lo, hi) in MIX.items()}
+        new = {k: lo + (hi - lo) * (q * u(0.5, 1.5)).clamp(max=1.0)
+               for k, (lo, hi) in (MIX3 if self.mix_v == 3 else MIX).items()}
         new["lost_p"] = torch.where(sel < 0.4, 0.01, 0.8 * u() ** 3)
         new["yaw_scale"] = new["yaw_scale"] * (u() < 0.3)
         for k, v in new.items():
@@ -296,6 +324,8 @@ class Odom:
         black = m & (self.blind | (u() < 0.1))
         self.lost = torch.where(black, torch.where(self.blind, 10 ** 6, seg), self.lost)
         self.lost_rot = self.lost_rot & ~black
+        self.quiet = self.quiet & ~black
+        self.quiet_away = self.quiet_away & ~black
 
     def _sample_degen(self, n, dev):
         degen = torch.rand(n, device=dev) < self.degen_p
@@ -312,7 +342,8 @@ class Odom:
             if self.k == round(t0 / self.dt):
                 o = Odom(**{**kw, "pose": True, "ctrl_dt": self.dt})
                 assert o.delay < self.n_ring
-                for key in vars(o).keys() - {"ring", "k", "mem", "out_dim", "n_ring", "sched", "mix", "kf", "filt"}:
+                for key in vars(o).keys() - {"ring", "k", "mem", "out_dim", "n_ring", "sched", "mix", "kf", "filt",
+                                                 "mix_v"}:
                     setattr(self, key, getattr(o, key))
         first = self.ring is None
         if first:
@@ -321,6 +352,9 @@ class Odom:
             self.lost_rot = torch.zeros(n, dtype=torch.bool, device=dev)
             self.lost_dyaw = torch.zeros(n, device=dev)
             self.lost_age = torch.zeros(n, dtype=torch.long, device=dev)
+            self.quiet = torch.zeros(n, dtype=torch.bool, device=dev)   # the current LOST is a silent divergence
+            self.quiet_dir = torch.zeros(n, 2, device=dev)
+            self.quiet_away = torch.zeros(n, dtype=torch.bool, device=dev)
             self.rej = torch.zeros(n, dtype=torch.bool, device=dev)
             self.degen, self.degen_dir = self._sample_degen(n, dev)
             self.held = torch.zeros(n, self.dim, device=dev)
@@ -340,6 +374,8 @@ class Odom:
         self.lost_rot = self.lost_rot & ~done
         self.lost_dyaw = torch.where(done, 0.0, self.lost_dyaw)
         self.lost_age = torch.where(done, 0, self.lost_age)
+        self.quiet = self.quiet & ~done
+        self.quiet_away = self.quiet_away & ~done
         self.rej = self.rej & ~done
         if self.mix:
             self.seg = self.seg - 1
@@ -371,12 +407,23 @@ class Odom:
                 self.obj_dir = torch.stack([torch.cos(ang), torch.sin(ang)], -1)
             self.off = self.off + torch.nn.functional.pad(self.obj_v * self.dt * active[:, None] * self.obj_dir, (1, 0))
 
+        in_quiet = (self.lost > 0) & self.quiet & ~done
+        if on(self.silent_p):
+            qf = in_quiet.float()
+            dq = torch.cat([(-col(self.silent_miss) * tw[:, 2:3] * self.dt),
+                            col(self.silent_pos) * (v_mag * self.dt)[:, None] * self.quiet_dir], -1)
+            self.off = self.off + qf[:, None] * dq
+
         # Tracking loss state machine: advance active LOST, relocalize (with jump), then trigger new LOST
         in_lost = self.lost > 0
         self.lost_age = torch.where(in_lost, self.lost_age + 1, 0)
         self.lost_dyaw = torch.where(in_lost, self.lost_dyaw + tw[:, 2] * self.dt, 0.0)
         dy_wrap = torch.remainder(self.lost_dyaw + math.pi, 2 * math.pi) - math.pi
+        # a silent divergence must first turn away (|dyaw| > pi/2) before a heading return can end it; otherwise at
+        # slow spins it "returns" right after lost_min_s and the divergence is unrealistically short
+        self.quiet_away = self.quiet_away | (in_lost & self.quiet & (self.lost_dyaw.abs() > math.pi / 2))
         rot_back = in_lost & self.lost_rot & (self.lost_age >= self.lost_min_steps) & (dy_wrap.abs() < self.lost_recover_rad)
+        rot_back = rot_back & (~self.quiet | self.quiet_away)
         self.lost = torch.where(rot_back, 0, (self.lost - 1).clamp(min=0))
         back = in_lost & (self.lost == 0)
         self.lost_rot = self.lost_rot & (self.lost > 0)
@@ -384,13 +431,15 @@ class Odom:
             mult = torch.where(torch.rand(n, device=dev) < self.jump_tail_p, self.jump_tail_mult, 1.0) if on(self.jump_tail_p) else 1.0
             j = torch.cat([(self.jump_yaw * mult * torch.randn(n, device=dev))[:, None],
                            (col(self.jump_pos) * col(mult)) * torch.randn(n, 2, device=dev)], -1)
-            self.off = self.off + torch.where(back[:, None], j, 0.0)
+            self.off = self.off + torch.where((back & ~self.quiet)[:, None], j, 0.0)  # silent: no correction
+        self.quiet = self.quiet & (self.lost > 0)
+        self.quiet_away = self.quiet_away & self.quiet
 
         not_lost = (self.lost == 0) & ~back & ~done
         start_rot = torch.zeros(n, dtype=torch.bool, device=dev)
         if on(self.lost_w_rate):
-            p_rot = torch.where(w_abs > self.lost_w_thresh,
-                                self.lost_w_rate * (w_abs / max(self.lost_w_thresh, 1e-6)) * self.dt, 0.0)
+            thr = self.lost_w_thresh.clamp(min=1e-6) if torch.is_tensor(self.lost_w_thresh) else max(self.lost_w_thresh, 1e-6)
+            p_rot = torch.where(w_abs > self.lost_w_thresh, self.lost_w_rate * (w_abs / thr) * self.dt, 0.0)
             start_rot = not_lost & (torch.rand(n, device=dev) < p_rot)
             self.lost = torch.where(start_rot, self.lost_max_steps, self.lost)
             self.lost_rot = self.lost_rot | start_rot
@@ -403,6 +452,13 @@ class Odom:
             self.lost_rot = self.lost_rot & ~start_rand
             self.lost_age = torch.where(start_rand, 0, self.lost_age)
             self.lost_dyaw = torch.where(start_rand, 0.0, self.lost_dyaw)
+            start_rot = start_rot | start_rand                   # for the silent draw below
+        if on(self.silent_p):
+            q_new = start_rot & (torch.rand(n, device=dev) < self.silent_p)
+            self.quiet = torch.where(start_rot, q_new, self.quiet)
+            self.quiet_away = self.quiet_away & ~start_rot
+            ang = 2 * math.pi * torch.rand(n, device=dev)
+            self.quiet_dir = torch.where(q_new[:, None], torch.stack([torch.cos(ang), torch.sin(ang)], -1), self.quiet_dir)
 
         pose = torch.cat([priv[:, PRIV["heading_err"]], priv[:, PRIV["pos_err"]]], -1) + self.off
         tw_m = tw
@@ -410,6 +466,10 @@ class Odom:
             tw_m = torch.cat([tw[:, :2], ((1 - self.yaw_scale) * tw[:, 2])[:, None]], -1)
         if on(self.obj_v):
             tw_m = tw_m + torch.nn.functional.pad(self.obj_v * self.obj_dir, (0, 1))
+        quiet_now = (self.lost > 0) & self.quiet
+        if on(self.silent_p):
+            keep = torch.where(quiet_now, 1.0 - self.silent_miss, torch.ones_like(tw_m[:, 2]))
+            tw_m = torch.cat([tw_m[:, :2], keep[:, None] * tw_m[:, 2:3]], -1)
         x = torch.cat([tw_m, pose], -1)
         self.ring = x[:, None].repeat(1, self.n_ring, 1) if self.ring is None else push(self.ring, x, done)
 
@@ -435,9 +495,9 @@ class Odom:
             due = (self.k == 0) or (math.floor(self.k * self.hz * self.dt + 1e-9)
                                     > math.floor((self.k - 1) * self.hz * self.dt + 1e-9))
         if self.mix or (due and self.reject_p > 0.0):
-            rej = (self.lost == 0) & ~done & (torch.rand(n, device=dev) < self.reject_p * move)
+            rej = ((self.lost == 0) | quiet_now) & ~done & (torch.rand(n, device=dev) < self.reject_p * move)
             self.rej = torch.where(due, rej, self.rej) if self.mix else rej
-        ok = (self.lost == 0) & ~self.rej
+        ok = ((self.lost == 0) | quiet_now) & ~self.rej
         y = torch.cat([torch.where(ok[:, None], y, 0.0), ok[:, None].float()], -1)
         upd = done | due | ~ok                                  # loss/rejection shows at once (tracker reports it)
         self.held = torch.where(upd[:, None], y, self.held)
@@ -518,6 +578,8 @@ def main():
     ap.add_argument("--odom-drift", type=float, default=None, help="legacy pose random walk, rad and m per sqrt(s)")
     ap.add_argument("--odom-lost", type=float, default=None, help="baseline tracking-loss events per second")
     ap.add_argument("--odom-mix", action="store_true", help="odometry quality drawn per robot, changing mid-episode (MIX)")
+    ap.add_argument("--odom-mix-v", type=int, default=2, choices=(2, 3),
+                    help="3 = MIX3: rotation-LOST from 0.25 rad/s, silent divergence, bigger jumps (real spin, 2026-12-18)")
     ap.add_argument("--mem", action="store_true", help="add the last valid heading/position and its age to the input")
     ap.add_argument("--kf", default="", help="tuned Kalman controller (classical.py) whose state joins the input; needs --mem")
     ap.add_argument("--long", type=int, default=0, help="extra older tokens, each the mean of --stride steps")
@@ -586,6 +648,8 @@ def main():
                            lost_p=0.0 if a.odom_lost is None else a.odom_lost)
         if a.odom:
             okw.update(mix=a.odom_mix, mem=a.mem, kf=a.kf or None)
+            if a.odom_mix_v != 2:
+                okw.update(mix_v=a.odom_mix_v)                 # absent = 2, so older checkpoints stay as they were
         feat = Odom(**okw) if a.odom else (lambda obs, priv, done: obs)
     dev, N, T, H = env.dev, env.n, a.steps, a.hist + a.long
     n_obs = env.num_obs + (feat.out_dim if a.odom else 0)                   # normalized part; tfd appends token + age after it
