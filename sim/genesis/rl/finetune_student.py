@@ -64,6 +64,9 @@ def main():
                          "Kalman controller when all is well, correct freely otherwise (2026-12-16, s20)")
     ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]",
                     help="any other EnvCfg field, e.g. tug_rate=0.1 tug_f=5,30 (a comma makes a tuple)")
+    ap.add_argument("--odom-mix-v", type=int, default=None, choices=(2, 3),
+                    help="odometry quality draw (train_student.MIX/MIX3); 3 = real spin failures incl. silent GICP "
+                         "divergence (2026-12-18). Default: as in --init")
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
@@ -116,6 +119,9 @@ def main():
         opt_v.load_state_dict(p["opt_v"])
         lr, it0 = p["lr"], ck["iter"] + 1
         print(f"resumed {last} from iter {it0}", flush=True)
+    if a.odom_mix_v is not None:
+        assert ck["odom"].get("mix"), "--odom-mix-v needs a student trained with --odom-mix"
+        ck["odom"] = dict(ck["odom"], mix_v=a.odom_mix_v)    # saved with the checkpoint (evaluations: mix=False)
     meta = {k: v for k, v in ck.items() if k not in ("model", "opt", "ppo", "iter")}
 
     def save(path, it, full=True):

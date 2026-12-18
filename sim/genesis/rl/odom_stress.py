@@ -70,10 +70,21 @@ LEVELS2.update(LEVELS4)
 # added 2026-12-18: the real spin failure (gicp_v3): rotation-LOST from 0.3 rad/s, half of the losses silent (valid
 # stays 1, the yaw error stays); spin_silent: every loss silent. Held out: no student was trained with silent losses.
 LEVELS2.update(spin_fail=("gicp_v3", {}), spin_silent=("gicp_v3", dict(silent_p=1.0)))
+# 2026-12-18: the course run on the real robot (OptiTrack room), for the sim-vs-real table: 1 m legs at 0.25 m/s
+# (forward, left, back, right) and one 360 deg spin at 0.5 rad/s, each followed by 1 s at rest. Opt-in (--scen):
+# adding them to the default set would change every "all" average.
+LAB_SCEN = dict(lab_square=[(4.0, (0.25, 0.0, 0.0)), (4.0, (0.0, 0.25, 0.0)), (4.0, (-0.25, 0.0, 0.0)),
+                            (4.0, (0.0, -0.25, 0.0)), (1.0, (0.0, 0.0, 0.0))],
+                lab_spin=[(12.566, (0.0, 0.0, 0.5)), (1.0, (0.0, 0.0, 0.0))])
+ALL_SCEN = {**pb.SCEN, **LAB_SCEN}
 SCEN = list(pb.SCEN)
 
 
 def run(a):
+    global SCEN
+    if a.scen:
+        SCEN = a.scen.split(",")
+        assert all(x in ALL_SCEN for x in SCEN), SCEN
     from check_dt import load_policy
     from holodex_env import PRIV, EnvCfg, HolodexEnv
     from train_student import ODOM_PRESETS, Tilt
@@ -89,7 +100,7 @@ def run(a):
         """-> {scenario: (|e| cm, |head| deg, fell)} per robot."""
         out = {}
         for i, name in enumerate(SCEN):
-            legs = pb.SCEN[name] if isinstance(pb.SCEN[name], list) else [(10.0, pb.SCEN[name])]
+            legs = ALL_SCEN[name] if isinstance(ALL_SCEN[name], list) else [(10.0, ALL_SCEN[name])]
             torch.manual_seed(1000 * base + i)
             env.reset_idx(ar)
             env.cmd_steps = 10 ** 9
@@ -117,7 +128,8 @@ def run(a):
         c = {s: (r[s][0][sl].mean().item(), r[s][1][sl].mean().item()) for s in SCEN}
         av = lambda ss: tuple(sum(c[s][i] for s in ss) / len(ss) for i in (0, 1))  # noqa: E731
         print(f"RES {lev:8s} {tag:8s} " + " ".join(f"{s}:{x[0]:.1f}/{x[1]:.1f}" for s, x in c.items())
-              + " | strafe %.1f/%.1f all %.1f/%.1f" % (*av(["strafe_l", "strafe_r"]), *av(SCEN))
+              + (" | strafe %.1f/%.1f" % av(["strafe_l", "strafe_r"]) if "strafe_l" in SCEN and "strafe_r" in SCEN
+                 else " |") + " all %.1f/%.1f" % av(SCEN)
               + f" J {J(r)[sl].mean():.1f} fell {sum(int(r[s][2][sl].sum()) for s in SCEN)}", flush=True)
 
     res, best = {}, {}
@@ -205,6 +217,8 @@ if __name__ == "__main__":
     ap.add_argument("--policy", action="append", default=[], metavar="TAG:CKPT",
                     help="student checkpoint, or ctl@FILE saved by classical.py (with --policies-only)")
     ap.add_argument("--policies-only", action="store_true", help="no PID; adds the LEVELS2 conditions")
+    ap.add_argument("--scen", default="", help="comma list of scenarios instead of the default set (e.g. "
+                    "lab_square,lab_spin: the real-robot course)")
     ap.add_argument("--levels", default="", help="comma-separated subset")
     ap.add_argument("--seed-base", type=int, default=3, help="--policies-only draws; use a new one for a final check")
     ap.add_argument("--out", required=True)
