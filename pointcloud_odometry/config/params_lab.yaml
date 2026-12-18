@@ -1,0 +1,48 @@
+icp_odometry_component:
+  ros__parameters:
+    base_frame_id: base_link
+    default_map_path: /home/orangepi/submap_cloud.ply
+    degen_threshold: 2.0
+    gate_base_rot_deg: 5.0
+    gate_base_trans: 0.08
+    gate_lost_rot_deg: 25.0
+    gate_lost_trans: 0.3
+    gate_slip_ratio: 0.5
+    imu_topic: /imu/data
+    initial_guess_topic: /odom/wheel
+    input_cloud_topic: /camera/filtered_points
+    keyframe_delta_rot_deg: 5.0
+    keyframe_delta_trans: 0.1
+    lost_variance: 1000.0
+    max_corr_dist: 0.2
+    max_iterations: 30
+    min_pos_variance: 0.0001
+    min_rot_variance: 0.001
+    num_threads: 4
+    odom_frame_id: odom
+    odom_topic: /icp/odom
+    planar_constraint: true
+    publish_submap_cloud: false
+    publish_tf: false
+    recovery_ref_topic: /odometry/filtered
+    rotation_eps_deg: 0.5
+    save_on_shutdown: false
+    submap_cloud_topic: /icp/submap_cloud
+    submap_publish_interval_sec: 1.0
+    translation_eps: 0.005
+    use_ekf_for_recovery: false
+    use_imu_guess: true
+    use_tf_extrinsic: true
+    voxel_resolution: 0.08
+pointcloud_filter_component:
+  ros__parameters:
+    depth_scale: 0.96
+    enable_dynamic_filter: false
+    input_cloud_topic: /camera/depth/points
+    mask_timeout_sec: 0.5
+    mask_topic: /yolo/dynamic_mask
+    max_range: 6.5
+    min_range: 0.4
+    output_cloud_topic: /camera/filtered_points
+    stride_u: 8
+    stride_v: 8

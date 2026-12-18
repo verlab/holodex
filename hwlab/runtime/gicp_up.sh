@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Camera + GICP for the runtime's --odom gicp (Orange Pi). Starts tmux session `gicp`: Astra driver, the static TFs
 # (camera 24 cm ahead / 17 cm above the floor = 11 cm above base_link; IMU 3.5 cm behind the centre, measured
-# 2026-12-18) and pointcloud_odometry with params_fino.yaml. NO p4_bridge: run.py owns the P4 serial and publishes
+# 2026-12-18) and pointcloud_odometry with params_lab.yaml (6.5 m range, stride 8). NO p4_bridge: run.py owns the P4 serial and publishes
 # /imu/data and /odom/wheel itself. Stop with: tmux kill-session -t gicp
 #   bash ~/holodex/hwlab/runtime/gicp_up.sh            # then wait for /icp/odom (the script checks it)
 set -u
 S=gicp
-PARAMS=${PARAMS:-$HOME/holodex/pointcloud_odometry/config/params_fino.yaml}
+PARAMS=${PARAMS:-$HOME/holodex/pointcloud_odometry/config/params_lab.yaml}
 CPUS=${CPUS:-0-5}                              # cores 6 and 7 are run.py's (helper threads and the 50 Hz loop)
 # depth only: colour (MJPEG decode) and IR are not used by the GICP and slow the control loop down (shared memory)
 CAM=${CAM:-uvc_vendor_id:=11205 uvc_product_id:=1281 enable_point_cloud:=true enable_colored_point_cloud:=false enable_color:=false enable_ir:=false}

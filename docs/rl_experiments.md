@@ -3009,3 +3009,18 @@ máximo com ~1,8° de atraso; acima disso ele cai e a roda tende a pular.
 * `hwlab/runtime/calib_mocap.py`: de um trecho reto e um giro no lugar tira o ângulo entre o corpo rígido e a frente do robô, a
   posição do corpo em relação ao centro de rotação, a marca de partida no piso e a escala contra a trena; `run.py --calib` usa o
   arquivo e diz a que distância da marca cada rodada começa. Conferido com dados sintéticos. Refazer se o corpo for recriado.
+
+### GICP parado no laboratório: alcance de 3,8 para 6,5 m (13:21-13:24)
+
+Ninguém na frente da câmera, robô no chão sem se mexer (OptiTrack: 0,04 mm), GICP reiniciado antes de cada rodada, 20 s, 1 rodada
+por configuração. A cena está quase toda a 4,2-6 m; com corte em 3,8 m sobra só uma faixa à esquerda.
+
+| alcance / passo de amostragem | pontos | ICP [ms] | leituras válidas | atraso [passos] | desvio posição frente / lado [mm] | yaw [°] |
+|---|---|---|---|---|---|---|
+| 3,8 m / 4 (`params_fino`) | ~1100 | 4,5 | 564 de 585 | 2 | 7,7 / 19,6 | 0,45 |
+| 6,5 m / 4 | 8406 | 36,4 | 451 de 451 | 11 | 5,0 / 16,9 | 0,21 |
+| **6,5 m / 8** (`params_lab`) | 2145 | 7,8 | 590 de 592 | 2 | **5,5 / 8,9** | **0,16** |
+
+* `gicp_up.sh` passa a usar `params_lab.yaml`. Ainda pior que o simulador em repouso (1,5 mm e 0,09°). Velocidade lateral: 0,36 m/s de desvio.
+* Antes de reiniciar o GICP (mapa interno de quando uma pessoa passou na frente), com 3,8 m: 43 mm e 1,07°. Reiniciar o GICP se alguém passar.
+* `run.py --record` grava todos os quadros de profundidade e a IMU de cada rodada, para ajustar o GICP fora do robô.
