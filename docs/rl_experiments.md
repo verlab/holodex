@@ -2787,3 +2787,59 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
   4. `eval_s22` (kf, s17, s21, s22, s23; 12 níveis com spin_fail/spin_silent) e `eval_s22_lab` (percurso do robô).
 - Smoke (256 robôs): checkpoint grava `mix_v=3`; avaliação com `--scen` roda. No smoke de `spin_fail`, o kf errou só
   2,3° de direção no `lab_spin` — o Kalman parece se apoiar na IMU no giro; conferir na avaliação completa.
+
+## 2026-12-18 09:15 — resultados da noite: eval_spin, eval_lab, s22, s23, eval_s22 (e eval_t11)
+Fila completa sem erros (`NIGHT18DONE` 07:14). Arquivos no bb8: `runs/eval_{spin,lab,s22,s22_lab,t11}.txt`. 2048 robôs divididos
+entre os controladores (~290 por controlador no `eval_s22`). O intervalo ± é de 95% entre robôs; **não** inclui a variação entre
+sementes de treino (s22 e s23 têm uma semente só). Todos os erros são do **fim** do percurso.
+
+J médio (menor é melhor):
+
+| Nível | kf | s17 | s21 | s22 (s21+mix3) | s23 (s17+mix3) |
+|---|---|---|---|---|---|
+| nominal | **8.0** | 11.6 | 8.4 | 8.4 | 10.0 |
+| clean | 6.2 | **4.6** | 5.4 | 5.3 | 4.7 |
+| low_slip | 6.3 | 5.3 | 5.5 | 5.5 | **5.1** |
+| all_bad | 20.1 | 18.7 | **18.1** | 18.2 | 19.5 |
+| blind | 41.4 | 39.9 | 42.2 | 42.8 | **35.2** |
+| switch | 10.2 | 12.6 | 10.3 | 10.2 | 11.5 |
+| yaw_scale | 32.5 | 12.8 | 33.2 | 33.7 | **10.9** |
+| moving_obj | 35.6 | 23.5 | 30.6 | 29.8 | **20.8** |
+| patch | **12.9** | 16.0 | 13.5 | 13.5 | 14.8 |
+| push | **8.1** | 11.4 | 8.4 | 8.3 | 10.2 |
+| spin_fail | 9.6 | 11.7 | 9.6 | **9.3** | 10.3 |
+| spin_silent | 11.4 | 11.8 | 10.5 | **10.3** | 10.4 |
+
+Percurso do robô real no simulador (posição cm / direção ° no fim; quadrado de 1 m a 0,25 m/s; volta a 0,5 rad/s):
+
+| | nominal: quadrado | nominal: giro | clean: quadrado | clean: giro | spin_silent: quadrado | spin_silent: giro |
+|---|---|---|---|---|---|---|
+| ik | 17.0 / 2.5 | 0.5 / 16.3 | 2.5 / 0.2 | 0.1 / 9.9 | 17.0 / 2.5 | 0.5 / 16.3 |
+| kf | 6.8±0.8 / 0.5 | 1.4 / 2.2 | 6.0±0.8 / 0.4 | 0.6 / 2.0 | 7.2±0.8 / 0.5 | 1.2 / 2.9±0.4 |
+| s17 | 6.9±0.6 / 0.5 | 1.5 / 3.0 | 3.6±0.3 / 0.5 | 1.0 / 2.2 | 8.1±0.7 / 0.5 | 1.5 / 3.1±0.2 |
+| s23 | 6.4±0.5 / 0.5 | 1.4 / 2.4 | **3.2±0.3** / 0.4 | 1.0 / 1.7 | 7.0±0.6 / 0.5 | 1.5 / 2.6±0.2 |
+
+Conclusões:
+- **A falha silenciosa do GICP no giro quase não separa kf e alunos.** No percurso do robô o kf passa de 2,2° para 2,9° no giro, porque
+  se apoia na IMU. Só a cauda muda: máximo de 22–29° no kf contra 9–12° em s15, s17 e s23. A hipótese de 2026-12-18 (kf confiaria no
+  GICP) está errada. No conjunto padrão o kf piora mais (J +3,4 contra +0,2 do s17 e +0,4 do s23), por causa da posição em `fwd_turn` (6 → 16 cm).
+- **Treinar com a divergência silenciosa (mix3) não mostrou ganho claro.** O s17 já era quase imune sem ela; s22 ≈ s21 em tudo. O s23 é melhor que
+  o s17 (semente 1), mas nominal, clean, yaw_scale e moving_obj ficam dentro ou perto da faixa das três sementes do s17 (J 9.4–11.6,
+  4.5–4.6, 10.3–12.8, 21.9–23.5). Só as sementes 2 e 3 do s23 decidem.
+- **O `--res-l2-calm` (s21/s22) troca o ganho por segurança:** fica perto do kf no nominal e perde o `yaw_scale` (33 contra 11–13).
+- **kf ainda ganha dos alunos no nominal, patch e push.** A afirmação "o aluno se adapta melhor" vale hoje para odometria enviesada e
+  para piso de baixo atrito de rolamento, não em geral.
+- `yaw_scale` é 28% do giro perdido pelo GICP. No robô, com giroscópio + rodas como chute inicial, o GICP mediu 357,8–359° quando rastreou.
+  Esse ganho grande não deve aparecer num giro bem rastreado; `moving_obj` (pessoa andando na cena) é mais plausível no laboratório.
+- **teacher11** (contra teacher10 no `eval_s20`, sorteios próximos mas não idênticos): corda 11.3 contra 12.4, poça 26.7 contra 28.3,
+  nominal 3.4 contra 3.6, o resto igual. Ver a força externa ajuda pouco; não justifica sozinho trocar o crítico. O limite está no aluno.
+
+Para o robô:
+- **Candidato: s23** (melhor ou empatado no percurso do laboratório em todos os níveis avaliados). Reserva: s17.
+- **O resultado esperado no piso do laboratório é de poucos cm:** 3,2 contra 6,0 cm no `clean`, empate no nominal. Duas ou três rodadas não
+  bastam para afirmar uma diferença; planejar ≥5 por controlador, com a ordem alternada.
+- **O erro final num quadrado fechado favorece o IK**, porque erros opostos se cancelam (2,5 cm no `clean`, melhor que kf e alunos, com
+  10 cm de erro num strafe só de 3 m). Comparar também o erro ao longo do percurso, no real e no simulador. Falta gravá-lo no `odom_stress`.
+- **O piso do laboratório parece melhor que o simulador.** Malha aberta: strafe real escorregou ~2,5% e o giro <0,5% (OptiTrack × rodas);
+  o ik do `clean` perde ~10% no strafe e 10° na volta, e o nominal ~59% no strafe. As velocidades diferem (0,25–0,3 m/s) e o firmware da rodada
+  real usava outra rampa, então falta a rodada de IK com o runtime para confirmar.
