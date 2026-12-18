@@ -86,6 +86,18 @@ python -m hwlab.runtime.run --controller kf --odom optitrack --rb-id 1 --rb-yaw-
 
 Modelos em `~/holodex_models/runs/...` (fora do git): `classical/kf.pt`, `s17/last.pt`, ...
 
+Controladores: `ik` (malha aberta, sem correção: a linha `ik` do simulador), `kf`, `student`.
+
+Percurso do laboratório (o mesmo `lab_square`/`lab_spin` do simulador). O canto oposto do quadrado fica a 1,41 m do
+início: com `--bounds 1.5` o runtime recusa o plano; passar `--bounds 1.8` **só se o piso estiver livre** até lá.
+
+```bash
+SQ="4:0.25,0,0;4:0,0.25,0;4:-0.25,0,0;4:0,-0.25,0;1:0,0,0"; SPIN="12.566:0,0,0.5;1:0,0,0"
+python -m hwlab.runtime.run --controller kf --odom gicp --truth optitrack --rb-id 1 --rb-yaw-deg <medido> --bounds 1.8 --plan "$SQ"
+# erro de cada rodada e média por controlador (final e ao longo do percurso, como RES/PATH do odom_stress)
+python -m hwlab.runtime.analyze_runs ~/holodex_runs/20261218_*
+```
+
 ## Equivalência e latência
 
 ```bash

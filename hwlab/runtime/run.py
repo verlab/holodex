@@ -33,6 +33,18 @@ from hwlab.runtime import core, sources  # noqa: E402
 MAX_V, MAX_WZ = 0.35, 1.5
 
 
+def plan_reach(plan):
+    """Largest distance from the start along the reference path [m]."""
+    x = y = h = far = 0.0
+    for dur, (vx, vy, wz) in plan:
+        for _ in range(round(dur / core.CTRL_DT)):
+            x += (math.cos(h) * vx - math.sin(h) * vy) * core.CTRL_DT
+            y += (math.sin(h) * vx + math.cos(h) * vy) * core.CTRL_DT
+            h += wz * core.CTRL_DT
+            far = max(far, math.hypot(x, y))
+    return far
+
+
 class Abort(Exception):
     pass
 
@@ -63,7 +75,8 @@ def md5(path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--controller", choices=("kf", "student"), required=True)
+    ap.add_argument("--controller", choices=("ik", "kf", "student"), required=True,
+                    help="ik = open loop (no correction), kf = Kalman baseline")
     ap.add_argument("--ckpt", default="", help="student checkpoint (finetune_student.py last.pt)")
     ap.add_argument("--torch-net", action="store_true", help="run the student network in torch (default: onnxruntime)")
     ap.add_argument("--cpu", type=int, default=7, help="pin the loop to this core (6, 7 = A76 on the Orange Pi 4 Pro); -1 = no")
@@ -102,6 +115,10 @@ def main():
         ap.error("--no-imu only with --dry-run")
     plan = parse_plan(a.plan)
     total = sum(d for d, _ in plan)
+    reach = plan_reach(plan)
+    if reach + 0.3 > a.bounds:
+        ap.error(f"the plan goes {reach:.2f} m from the start and --bounds is {a.bounds} m: a normal tracking error "
+                 f"would abort the run. If the floor is free, pass --bounds {reach + 0.4:.1f}")
 
     torch.set_num_threads(1)
     if a.cpu >= 0:
@@ -110,7 +127,7 @@ def main():
     def make_ctl():
         if a.controller == "student":
             return core.StudentController(os.path.expanduser(a.ckpt), a.kf, onnx=not a.torch_net)
-        return core.KFController(a.kf)
+        return core.IKController() if a.controller == "ik" else core.KFController(a.kf)
 
     if a.odom_lost_s is None:
         a.odom_lost_s = 8.0 if (a.odom == "gicp" and a.truth == "optitrack") else 3.0

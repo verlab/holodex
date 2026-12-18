@@ -117,6 +117,14 @@ class KFController:
         return dict(action=a, kf_action=a)
 
 
+class IKController:
+    """Open loop: the IK of the command, no correction (the simulator's `ik` row). Odometry is only logged."""
+    action_scale = W_ACT
+
+    def __call__(self, obs, held, delay):
+        return dict(action=torch.zeros(1, 4))
+
+
 class StudentController:
     """A distilled residual student (finetune_student.py), as check_dt.load_policy runs it in the evaluation.
     onnx=True: the network (not the features) runs in onnxruntime, exported from the checkpoint at load and cached

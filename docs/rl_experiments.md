@@ -2850,3 +2850,22 @@ Para o robô:
   s23 3.0 | 2.5 / 5.7; teacher 1.4 | 2.0 / 5.5. Confirma que o erro final favorecia a malha aberta: no percurso o ik não é melhor que o kf.
 - Fila (`run_day18.sh`, código `rl_v3c`, log `day18.log`, termina com `DAY18DONE`): `eval_path_lab` (kf, s15, s17, s21, s23), s23 com as
   sementes 2 e 3, `eval_s23seeds` (12 níveis, 3 sementes de s17 e de s23) e `eval_s23seeds_lab`.
+
+## 2026-12-18 — eval_path_lab: erro ao longo do percurso do robô no simulador
+`lab_square`, posição em cm, final | média / máximo no percurso (2048 robôs, ~290 por controlador, base 43):
+
+| Nível | ik | kf | s15 | s17 | s21 | s23 |
+|---|---|---|---|---|---|---|
+| nominal | 17.0 \| 29.6 / 62.5 | 6.8 \| 5.7 / 13.4 | 7.4 \| 6.2 / 13.0 | 7.0 \| 5.9 / 12.5 | 7.1 \| **5.6** / 13.1 | 6.4 \| 6.4 / 12.8 |
+| clean | 2.5 \| 5.1 / 10.5 | 6.0 \| 4.2 / 8.9 | 3.3 \| 3.3 / 7.3 | 3.6 \| **2.5** / 5.3 | 4.8 \| 3.3 / 7.2 | 3.2 \| **2.5** / 5.5 |
+| low_slip | 4.0 \| 6.6 / 13.5 | 6.1 \| 4.3 / 9.4 | 3.6 \| 3.2 / 7.2 | 3.9 \| 2.8 / 5.8 | 5.0 \| 3.5 / 7.7 | 3.4 \| **2.6** / 5.7 |
+| moving_obj | 17.0 \| 29.6 / 62.5 | 73.0 \| 36.6 / 73.8 | 49.3 \| **20.4** / 49.9 | 55.1 \| 23.8 / 56.0 | 69.2 \| 32.9 / 69.8 | 46.8 \| 20.9 / 48.2 |
+| spin_silent | 17.0 \| 29.6 / 62.5 | 7.3 \| 5.8 / 13.9 | 8.6 \| 6.4 / 13.7 | 7.3 \| 6.2 / 13.3 | 7.2 \| **5.5** / 13.0 | 6.8 \| 6.5 / 13.1 |
+
+- No piso limpo, s23 e s17 erram ~40% menos que o kf no percurso (2.5 contra 4.2 cm). No nominal não há ganho (s23 6.4, kf 5.7).
+- `moving_obj` é onde o aluno mais se separa (20.9 contra 36.6 cm), mas com 5 cm/s de viés contínuo o ik ganha de todos no erro final.
+- Para o robô, preparado antes de ir ao laboratório: controlador `ik` no runtime (a malha aberta não existia lá), `analyze_runs.py`
+  (mesmas métricas, contra o OptiTrack; conferido com rodadas sintéticas de erro conhecido) e recusa do plano que passa do `--bounds`
+  (o canto do quadrado fica a 1,41 m e o limite padrão de 1,5 m abortaria rodadas normais).
+- s23 no runtime contra gravação do simulador (`record_sim.py` + `replay_check.py --onnx`, 4 robôs × 600 passos, `gicp_v2`, no PC): ação do
+  aluno difere no máximo 3.0e-6, entradas 4.1e-6, kf 7e-7, referências e obs 0. Falta medir o tempo por passo do s23 na Orange Pi.
