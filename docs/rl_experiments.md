@@ -3159,3 +3159,18 @@ Três voltas a 0,25 m/s (duas na primeira rodada), para a esquerda, OptiTrack no
   laço do s23 com 10,5 / 11,7 ms, 0 períodos perdidos (parado, motores desligados).
 * Hipóteses para a oscilação, **não comprovadas**: (1) atraso da IMU; (2) limite de 6,4 rad/s, que não existia no treino e pode ser causa ou consequência.
   Teste: s23 no mesmo percurso com o 2.3.5. Se melhorar, kf e s23 são repetidos com o 2.3.5 e estas rodadas não entram na comparação do artigo.
+
+### s23 com a IMU na hora (fw 2.3.5); encaixe de roda quebrou; fim do dia (15:36-15:50)
+
+* s23, **1** quadrado de 1 m (183604): final 3,3 cm / 0,5°; caminho 3,0 cm em média, 9,2 cm no máximo; yaw máx. 1,2°; giro rms 3,3 °/s; 69 de 925 passos no
+  limite de roda. **A oscilação de 1,2 Hz não apareceu**; entre esta rodada e a 183040 só o firmware mudou de propósito (e 1 volta em vez de 3).
+  Compatível com o atraso da IMU como causa; falta repetir. Visualmente, mais estável que o kf, mas o kf só rodou com a IMU atrasada.
+* Depois do último comando, o s23 sai de 3,2 cm, vai a 4,9 cm e ainda corrigia quando a rodada acabou (3,5 cm em 1,4 s): usar 4 s parado no fim.
+* s23, 3 quadrados com o 2.3.5: **interrompida na chave**, o encaixe entre uma roda e o eixo quebrou (montado forçado, segundo quem montou). A gravação
+  se perdeu inteira: a chave cortou antes do `sync`.
+* **Ressalva**: não se sabe desde quando o encaixe cedia; pode ter influído no giro de ~3° por volta da malha aberta e nas outras rodadas.
+* **Não há comparação válida kf × s23 no robô**: com o 2.3.5 existe 1 rodada do s23 e nenhuma do kf.
+* Dados: bb8 `/draft-nvme/alls/robot_data/2026-12-18_tarde/` (299 arquivos, md5 conferido) e `2026-12-18/` (507).
+
+**Validação do simulador a fazer com estes dados**: (a) malha aberta no mesmo percurso; (b) passagem dos cantos do kf; (c) s23 com a idade de IMU medida
+(um pacote de 24 amostras a cada 112 ms) e sem ela: o simulador prevê a oscilação de 1,2 Hz? Com ACC 30000 e roda até 6,4 rad/s.
