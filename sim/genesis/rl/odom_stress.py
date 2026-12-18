@@ -97,7 +97,7 @@ def run(a):
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
 
     def roll(act, base):
-        """-> {scenario: (|e| cm, |head| deg, fell)} per robot."""
+        """-> {scenario: (|e| cm, |head| deg, fell, path mean |e| cm, path max |e| cm)} per robot; e, head at the end."""
         out = {}
         for i, name in enumerate(SCEN):
             legs = ALL_SCEN[name] if isinstance(ALL_SCEN[name], list) else [(10.0, ALL_SCEN[name])]
@@ -107,14 +107,18 @@ def run(a):
             act.reset()
             obs, priv = env.observe()
             fell = torch.zeros(n, dtype=torch.bool, device=env.dev)
+            esum, emax, k = torch.zeros(n, device=env.dev), torch.zeros(n, device=env.dev), 0
             for sec, cmd in legs:
                 env.cmd[:] = torch.tensor(cmd, device=env.dev)
                 for _ in range(int(sec / env.cfg.ctrl_dt)):
                     with torch.no_grad():
                         obs, priv, _, _, info = env.step(act(obs, priv))
                     fell |= info["fell"]
+                    e = priv[:, PRIV["pos_err"]].norm(dim=-1)
+                    esum, emax, k = esum + e, torch.maximum(emax, e), k + 1
             out[name] = (100 * priv[:, PRIV["pos_err"]].norm(dim=-1).cpu(),
-                         57.2958 * priv[:, PRIV["heading_err"]][:, 0].abs().cpu(), fell.cpu())
+                         57.2958 * priv[:, PRIV["heading_err"]][:, 0].abs().cpu(), fell.cpu(),
+                         100 * esum.cpu() / k, 100 * emax.cpu())
         return out
 
     def pid(gid, kw):
@@ -122,7 +126,7 @@ def run(a):
         return pb.PID(env, g[gid], kw)
 
     def J(r):                        # cm + 100 rad, as pid_baseline without the wobble term; a fall costs 1e3
-        return sum(e + h / 0.572958 + 1e3 * f for e, h, f in r.values()) / len(r)
+        return sum(e + h / 0.572958 + 1e3 * f for e, h, f, *_ in r.values()) / len(r)
 
     def show(lev, tag, r, sl=slice(None)):
         c = {s: (r[s][0][sl].mean().item(), r[s][1][sl].mean().item()) for s in SCEN}
@@ -131,6 +135,9 @@ def run(a):
               + (" | strafe %.1f/%.1f" % av(["strafe_l", "strafe_r"]) if "strafe_l" in SCEN and "strafe_r" in SCEN
                  else " |") + " all %.1f/%.1f" % av(SCEN)
               + f" J {J(r)[sl].mean():.1f} fell {sum(int(r[s][2][sl].sum()) for s in SCEN)}", flush=True)
+        # error along the run (mean/max): the final error flatters open loop on closed courses (errors cancel)
+        print(f"PATH {lev:8s} {tag:8s} " + " ".join(f"{s}:{r[s][3][sl].mean():.1f}/{r[s][4][sl].mean():.1f}" for s in SCEN),
+              flush=True)
 
     res, best = {}, {}
 
