@@ -58,7 +58,7 @@ NVS). Placa P4 medida em 2026-12-16, um motor por vez: `SIGN 0`, `FLIP 5` (conec
   testar sem a BNO086 ligada.
 * A rede do aluno roda em onnxruntime (exportada do checkpoint na primeira carga, `<ckpt>.<md5>.onnx`, e recusada se
   diferir do torch em mais de 1e-4); `--torch-net` volta para torch. O laço fica preso ao núcleo A76 7 (`--cpu`).
-* Sem `--dry-run`: pergunta antes do `ENABLE` (o operador no botão), `ACC 30000` (maior que o firmware aceita), `W` a
+* Sem `--dry-run`: pergunta antes do `ENABLE` (o operador no botão), `ACC 51000` (= 50 rad/s², a rampa do firmware simulado; holodex-p4 ≥ 2.3.0 aceita até 100k), `W` a
   cada 20 ms (o watchdog da P4 para tudo em 500 ms sem comando).
 * Aborta (STOP + DISABLE): Ctrl-C, IMU sem dados por 0.2 s, P4 sem resposta por 0.3 s, odometria calada ou inválida
   por 3 s, inclinação > 0.3 rad, robô a mais de 1.5 m do início (OptiTrack, sem degradação).
