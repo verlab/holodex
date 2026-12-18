@@ -67,6 +67,9 @@ LEVELS4 = dict(soap=("gicp_v2", {}, SOAP), puddle=("gicp_v2", {}, PUDDLE), bumps
                chaos=("gicp_v2", {}, {**PUDDLE, **PUSH_HARD, **ROPE, **SIDE_LOAD}),
                chaos_bad=("gicp", ALL_BAD, {**PUDDLE, **PUSH_HARD, **ROPE, **SIDE_LOAD}))
 LEVELS2.update(LEVELS4)
+# added 2026-12-18: the real spin failure (gicp_v3): rotation-LOST from 0.3 rad/s, half of the losses silent (valid
+# stays 1, the yaw error stays); spin_silent: every loss silent. Held out: no student was trained with silent losses.
+LEVELS2.update(spin_fail=("gicp_v3", {}), spin_silent=("gicp_v3", dict(silent_p=1.0)))
 SCEN = list(pb.SCEN)
 
 
