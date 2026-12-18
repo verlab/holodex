@@ -18,6 +18,6 @@ tmux new-window -t $S -n tf "bash -c '$ENV; ros2 run tf2_ros static_transform_pu
 sleep 6
 tmux new-window -t $S -n icp "bash -c '$ENV; taskset -c $CPUS ros2 launch pointcloud_odometry pointcloud_odometry.launch.py params_file:=$PARAMS 2>&1 | tee /tmp/gicp_icp.log'"
 echo "waiting for /icp/odom ..."
-bash -c "$ENV; timeout 20 ros2 topic echo --once /icp/odom nav_msgs/msg/Odometry --field header" \
+bash -c "$ENV; timeout 20 ros2 topic echo --no-daemon --once /icp/odom nav_msgs/msg/Odometry --field header" \
   && echo "GICP up (it tracks only once run.py publishes /imu/data and /odom/wheel)" \
   || echo "no /icp/odom yet: check 'tmux attach -t $S' (camera enumerated? projector on? wait 10 s after power-on)"
