@@ -164,10 +164,11 @@ class MocapOdom:
     name = "optitrack"
 
     def __init__(self, server, rb_id, rb_yaw_deg=0.0, hz=20.0, delay_ms=0.0, noise=None, local="0.0.0.0",
-                 multicast="", up="y", version=None, raw_path=None, seed=0):
+                 multicast="", up="y", version=None, raw_path=None, seed=0, rb_offset=(0.0, 0.0)):
         sys.path.insert(0, os.path.join(HERE, ".."))
         from natnet import NatNetClient
         self.rb_id, self.off = rb_id, math.radians(rb_yaw_deg)
+        self.rb_offset = rb_offset                       # pivot seen from the robot's centre, robot axes (calib_mocap.py)
         self.hz, self.delay, self.noise = hz, delay_ms / 1e3, noise
         self.rng = random.Random(seed)
         self.mc = NatNetClient(server, local, multicast or None, up=up, version=version, raw_path=raw_path)
@@ -178,7 +179,9 @@ class MocapOdom:
         s = self.mc.latest(self.rb_id)
         if s is None:
             return None
-        return dict(t=s["t"], x=s["x"], y=s["y"], yaw=s["yaw"] - self.off, valid=bool(s["valid"]), frame=s["frame"])
+        yaw, (ox, oy) = s["yaw"] - self.off, self.rb_offset
+        c, si = math.cos(yaw), math.sin(yaw)
+        return dict(t=s["t"], x=s["x"] - c * ox + si * oy, y=s["y"] - si * ox - c * oy, yaw=yaw, valid=bool(s["valid"]), frame=s["frame"])
 
     def start(self, window=0.3):
         """Start frame = mean pose over `window` s at rest."""

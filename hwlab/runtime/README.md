@@ -89,6 +89,9 @@ Modelos em `~/holodex_models/runs/...` (fora do git): `classical/kf.pt`, `s17/la
 
 Controladores: `ik` (malha aberta, sem correção: a linha `ik` do simulador), `kf`, `student`.
 
+Calibração OptiTrack ↔ robô real (trecho reto + giro no lugar + trena): `calib_mocap.py --help`. Depois, trocar
+`--rb-yaw-deg <medido>` por `--calib ~/holodex_runs/calib_mocap.json`.
+
 Percurso do laboratório (o mesmo `lab_square`/`lab_spin` do simulador). O canto oposto do quadrado fica a 1,41 m do
 início: com `--bounds 1.5` o runtime recusa o plano; passar `--bounds 1.8` **só se o piso estiver livre** até lá.
 

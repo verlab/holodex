@@ -96,6 +96,7 @@ def main():
     ap.add_argument("--mocap", default="150.164.212.163")
     ap.add_argument("--rb-id", type=int, default=1)
     ap.add_argument("--rb-yaw-deg", type=float, default=0.0, help="rigid body yaw offset (body x = mocap yaw - this)")
+    ap.add_argument("--calib", default="", help="calib_mocap.py's json: sets --rb-yaw-deg and the pivot offset")
     ap.add_argument("--multicast", default="")
     ap.add_argument("--up", default="y")
     ap.add_argument("--natnet-version", default="")
@@ -118,6 +119,15 @@ def main():
     if a.no_imu and not a.dry_run:
         ap.error("--no-imu only with --dry-run")
     plan = parse_plan(a.plan)
+    cal, rb_offset = None, (0.0, 0.0)
+    if a.calib:
+        if a.rb_yaw_deg:
+            ap.error("--calib already sets --rb-yaw-deg")
+        with open(os.path.expanduser(a.calib)) as f:
+            cal = json.load(f)
+        if cal["rb_id"] != a.rb_id:
+            ap.error(f"{a.calib} is for rigid body {cal['rb_id']}")
+        a.rb_yaw_deg, rb_offset = cal["rb_yaw_deg"], tuple(cal["rb_offset"])
     total = sum(d for d, _ in plan)
     reach = plan_reach(plan)
     if reach + 0.3 > a.bounds:
@@ -178,7 +188,7 @@ def main():
             odom = sources.MocapOdom(a.mocap, a.rb_id, a.rb_yaw_deg, a.mocap_hz, a.mocap_delay_ms,
                                      sources.GICP_V2_NOISE if a.mocap_noise == "gicp_v2" else None,
                                      multicast=a.multicast, up=a.up, version=ver,
-                                     raw_path=os.path.join(run, "natnet.bin"))
+                                     raw_path=os.path.join(run, "natnet.bin"), rb_offset=rb_offset)
             meta["natnet"] = odom.info
         elif a.odom == "gicp":
             odom = sources.GicpOdom(imu_frame=imu_frame)
@@ -195,10 +205,19 @@ def main():
         if a.truth == "optitrack" and a.odom != "optitrack":     # ground truth only: logging and the bounds check
             ver = tuple(int(v) for v in a.natnet_version.split(".")) if a.natnet_version else None
             truth_src = sources.MocapOdom(a.mocap, a.rb_id, a.rb_yaw_deg, multicast=a.multicast, up=a.up,
-                                          version=ver, raw_path=os.path.join(run, "natnet.bin"))
+                                          version=ver, raw_path=os.path.join(run, "natnet.bin"),
+                                          rb_offset=rb_offset)
             meta["natnet"] = truth_src.info
             truth_src.start()
             meta["truth_origin"] = truth_src.origin
+        if cal:
+            meta["calib"] = cal
+            x, y, h = (truth_src or odom).origin
+            mx, my, mh = cal["mark"]
+            dx, dy = x - mx, y - my
+            print(f"[mark] start is {100 * (math.cos(mh) * dx + math.sin(mh) * dy):+.1f} cm ahead, "
+                  f"{100 * (-math.sin(mh) * dx + math.cos(mh) * dy):+.1f} cm left, "
+                  f"{math.degrees(math.remainder(h - mh, 2 * math.pi)):+.1f} deg from the mark")
         rest = lambda: {"G": (time.time(), [0.0, 0.0, 0.0]), "A": (time.time(), [0.0, 0.0, 9.81]),  # noqa: E731
                         "Q": (time.time(), [0.0, 0.0, 0.0, 1.0])}
         imu_now = rest if a.no_imu else p4.imu_latest

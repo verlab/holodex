@@ -2994,3 +2994,16 @@ máximo com ~1,8° de atraso; acima disso ele cai e a roda tende a pular.
   correções; antes o teto era o da P4, 11,8). `enc_test --floor`: até 0,4 m/s.
 * Diferença para o simulador: lá as rodas vão até 25 rad/s. O `run.py` informa em quantos passos o corte agiu; se for
   frequente, o teto entra também na avaliação do simulador.
+
+### Robô no chão com IMU, GICP e OptiTrack; calibração do OptiTrack (13:17)
+
+* Parado, 20 s: IMU nivelada (0,83°; 2,6° em 2026-12-17); OptiTrack 1000/1000, desvio 0,02 mm e 0,017°; GICP 589/589 leituras
+  válidas, atraso mediano de 2 passos (40 ms), desvio 0,34 m/s na velocidade lateral, 7,6 mm na posição lateral e 0,19° no yaw
+  (simulador em repouso: 0,08 m/s, 1,5 mm, 0,09°). Nuvem com ~1480 pontos, só de um lado.
+* 0,45 m à frente a 0,15 m/s, malha aberta, ACC 30000, 1 rodada: OptiTrack 454,5 mm, desvio lateral máx. 2,2 mm, yaw +0,11°.
+  Raio efetivo ~0,0628 m.
+* **GICP no mesmo trecho: erro final de −22 mm à frente, +79 mm de lado e −2,1° de yaw**, com 157 de 161 leituras marcadas como
+  válidas. A IMU não acusa giro (−0,10°). Um controlador que siga esse GICP sairia ~8 cm do caminho em 0,45 m.
+* `hwlab/runtime/calib_mocap.py`: de um trecho reto e um giro no lugar tira o ângulo entre o corpo rígido e a frente do robô, a
+  posição do corpo em relação ao centro de rotação, a marca de partida no piso e a escala contra a trena; `run.py --calib` usa o
+  arquivo e diz a que distância da marca cada rodada começa. Conferido com dados sintéticos. Refazer se o corpo for recriado.
