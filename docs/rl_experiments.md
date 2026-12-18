@@ -2709,3 +2709,16 @@ Próximo passo se o teacher11 for melhor no laboratório: students ajustados com
   * Frente e esquerda: GICP a +3,6% e −0,2% do OptiTrack (antes +8 a +19%). No trás o GICP rejeitou quadros e foi para dead-reckoning (38 TRACKING_LOST no log; um "salto cinemático" descartado) e o OptiTrack perdeu o corpo rígido por ~2,5 s. Os portões de rejeição do GICP são o próximo ajuste, offline, com esta gravação.
   * O 1º trecho andou menos (0,927/0,966): o ENABLE escalonado bloqueia ~450 ms no início.
   * IMU: 357,5° numa volta de 363° (−1,5%); o gyro z subestima ou a ponte perde amostras (~79 Hz de 100).
+- Repetição `quadrado_20261218b` (bag 52 s, 1513 quadros de profundidade, 0 quedas USB, OptiTrack sem amostras inválidas), GICP reiniciado com `params_fino.yaml` (começou com só 29% de inliers):
+
+| Trecho | Rodas | GICP | OptiTrack | Yaw rodas / GICP / IMU / OptiTrack |
+|---|---|---|---|---|
+| frente 1 m | 0,916 | 0,976 | 0,955 | 0 / −1,0 / −0,7 / +0,8° |
+| esquerda 1 m | 1,017 | 0,997 | 1,034 | 0 / +0,2 / −0,4 / 0,0° |
+| trás 1 m | 1,006 | 1,039 | 1,049 | 0 / −0,1 / +2,1 / −0,1° |
+| direita 1 m | 1,006 | **1,942** | 1,022 | 0 / **+19,8** / +3,1 / +1,6° |
+| giro 360° | 362,0° | **+45,4° (divergiu)** | 360,6° | IMU 355,9° |
+
+  * Nas duas rodadas, as rodas ficam ~4,3% abaixo do OptiTrack na frente/trás e ~1,7% no strafe (exceto o 1º trecho, encurtado pelo ENABLE escalonado): é repetível, então é calibração (raio efetivo ~6,26 cm na frente/trás; strafe com ~2,5% de escorregamento relativo).
+  * GICP: bom em 3 de 4 trechos (−3,6% a +2,2%), mas **divergiu** no strafe à direita e no giro desta rodada (144 TRACKING_LOST). Não é confiável ainda; ajustar portões/recuperação offline com as duas gravações.
+  * IMU: −1,3% a −1,5% de escala no giro nas duas rodadas, e ±2–3° de deriva nos trechos retos (a ponte entrega ~79 Hz de 100: investigar).
