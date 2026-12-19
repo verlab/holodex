@@ -3428,4 +3428,31 @@ O operador contestou a explicação "pessoa andando". Quadros conferidos a olho 
 * Candidatos a testar, um de cada vez: não inserir onde o mapa já cobre bem o quadro; não inserir logo após uma perda; mapa local curto; reiniciar entre rodadas.
 * Consequência para o protocolo: reiniciar o GICP antes de cada volta esconde este defeito. Incluir o teste percurso → explorar → mesmo percurso.
 
-Fila `night20`: kf3 pronto às 17:03, s26 treinando (iteração 19 às 17:03).
+Fila `night20`: kf3 pronto às 17:03, s26 treinando (iteração 8 às 17:05).
+
+## 2026-12-19 — o GICP piora depois de ver mais lugares? (`gicp_memory.py`, saída bb8 `adapt/gicp_exp/out2`, `table2.txt`)
+
+Réplica do nó em Python (`gicp_sim.RobotIcp`), imagens **reais** da rodada `a` sem o trecho com a pessoa (30-41 s), tocadas para a frente e para trás: a câmera volta à mesma
+vista e o erro esperado é zero. Ida e volta usam quadros alternados (ruído diferente), mas a primeira e a última vista são do mesmo instante. Erro final de posição
+em cm, depois da última passada pelo percurso:
+
+| versão | só o percurso, 4× | percurso, parado em outro ponto, percurso | **percurso, outros lugares 2×, percurso** |
+|---|---|---|---|
+| antiga, só câmera (a do relato) | 4,1 / 4,1 / 4,1 / 5,7 | 3,0 / 5,3 / 3,0 / 3,8 | **41 / 10 / 48 / 3,5** |
+| antiga, com rodas | 2,0 / 2,3 / 2,0 / 4,5 | 1,0 / 1,9 / 1,0 / 3,5 | 6,3 / 1,0 / 1,5 / 2,8 |
+| **atual** (rodas + giroscópio, `params_lab`) | 1,7 / 0,5 / 1,7 / 0,1 | 0,2 / 0,2 / 0,2 / 0,1 | **26 / 10 / 5,9 / 7,3** |
+| atual + não inserir onde o mapa já cobre ≥60% | 0,1 / 0,2 / 0,1 / 0,1 | 0,1 / 0,2 / 0,1 / 0,1 | **0,1 / 0,3 / 0,1 / 9,1** |
+| atual + não inserir 1 s após rejeição | 6,7 / 0,5 / 6,7 / 0,1 | 0,1 / 0,6 / 0,1 / 0,1 | 1,8 / 26 / 8,5 / 1,1 |
+| atual + mapa das últimas 30 inserções | 7,9 / 7,0 / 7,9 / 0,1 | 4,9 / 6,4 / 4,9 / 0,1 | 49 / 50 / 49 / 15 |
+
+(quatro percursos: frente + esquerda; só frente; frente + esquerda com meia volta de exploração; o fim do giro)
+
+* **O efeito relatado se reproduz, e a versão atual ainda o tem**: 0,2 → 6-26 cm de posição. O ângulo quase não sofre (≤1°). Sem lugares novos, com o mesmo salto de
+  câmera, não há erro: a causa é ver outros lugares, não o tempo de uso.
+* As modificações ajudam em relação à versão antiga só com câmera em 2 dos 4 percursos, empatam em 1 e perdem em 1. Sem rodas e giroscópio, a atual erra ~50 cm.
+* Candidata: não inserir onde o mapa já cobre o quadro (3 de 4 percursos com ≤0,3 cm). **Não adotar ainda**: falhou no 4º, e no percurso inteiro (com a pessoa)
+  a posição final ficou pior (29 × 8,7 cm) e o ângulo melhor (1,5 × 13,3°). Mapa curto piora.
+* **Ressalvas**: uma única gravação; os percursos se sobrepõem (os dois primeiros controles do 1º e do 3º são os mesmos); movimento em marcha a ré; no 4º percurso ~75% dos
+  quadros são rejeitados na 1ª passada, sem causa conhecida.
+* **As 12 salas simuladas não valem**: a versão atual erra 30 cm (mediana, até 3 m) já no percurso simples, o que não acontece nas imagens reais. Não usar.
+* Próximo: gravar no lab percurso → explorar → mesmo percurso, sem pessoas, com OptiTrack, e repetir esta comparação; só então mudar o nó.
