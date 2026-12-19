@@ -98,7 +98,8 @@ def run(a):
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
 
     def roll(act, base):
-        """-> {scenario: (|e| cm, |head| deg, fell, path mean |e| cm, path max |e| cm)} per robot; e, head at the end."""
+        """-> {scenario: (|e| cm, |head| deg, fell, path mean |e| cm, path max |e| cm, yaw oscillation deg rms in 0.5-3 Hz)}
+        per robot; e, head at the end."""
         out = {}
         for i, name in enumerate(SCEN):
             legs = ALL_SCEN[name] if isinstance(ALL_SCEN[name], list) else [(10.0, ALL_SCEN[name])]
@@ -109,6 +110,7 @@ def run(a):
             obs, priv = env.observe()
             fell = torch.zeros(n, dtype=torch.bool, device=env.dev)
             esum, emax, k = torch.zeros(n, device=env.dev), torch.zeros(n, device=env.dev), 0
+            hh = []
             for sec, cmd in legs:
                 env.cmd[:] = env.fit_cmd(torch.tensor([cmd], device=env.dev))
                 for _ in range(int(sec / env.cfg.ctrl_dt)):
@@ -116,10 +118,15 @@ def run(a):
                         obs, priv, _, _, info = env.step(act(obs, priv))
                     fell |= info["fell"]
                     e = priv[:, PRIV["pos_err"]].norm(dim=-1)
+                    hh.append(priv[:, PRIV["heading_err"]][:, 0].clone())
                     esum, emax, k = esum + e, torch.maximum(emax, e), k + 1
+            y = 57.2958 * torch.stack(hh)                      # without its straight line, as metrics() of real_replay.py
+            y = y - (y[:1] + (y[-1:] - y[:1]) * torch.linspace(0, 1, len(y), device=env.dev)[:, None])
+            f = torch.fft.rfftfreq(len(y), env.cfg.ctrl_dt, device=env.dev)
+            osc = (2 * torch.fft.rfft(y, dim=0)[(f >= 0.5) & (f <= 3.0)].abs().square().sum(0)).sqrt() / len(y)
             out[name] = (100 * priv[:, PRIV["pos_err"]].norm(dim=-1).cpu(),
                          57.2958 * priv[:, PRIV["heading_err"]][:, 0].abs().cpu(), fell.cpu(),
-                         100 * esum.cpu() / k, 100 * emax.cpu())
+                         100 * esum.cpu() / k, 100 * emax.cpu(), osc.cpu())
         return out
 
     def pid(gid, kw):
@@ -137,6 +144,7 @@ def run(a):
                  else " |") + " all %.1f/%.1f" % av(SCEN)
               + f" J {J(r)[sl].mean():.1f} fell {sum(int(r[s][2][sl].sum()) for s in SCEN)}", flush=True)
         # error along the run (mean/max): the final error flatters open loop on closed courses (errors cancel)
+        print(f"OSC {lev:8s} {tag:8s} " + " ".join(f"{s}:{r[s][5][sl].mean():.2f}" for s in SCEN), flush=True)
         print(f"PATH {lev:8s} {tag:8s} " + " ".join(f"{s}:{r[s][3][sl].mean():.1f}/{r[s][4][sl].mean():.1f}" for s in SCEN),
               flush=True)
 

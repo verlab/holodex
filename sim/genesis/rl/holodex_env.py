@@ -91,6 +91,9 @@ class EnvCfg:
     # (stiffer) wheels show stall cascades.
     motor_torque: tuple = (2.0, 3.5)       # [N m]
     torque_at_max_w: float = 0.5
+    # velocity gain of the simulated motors [N m s/rad]. 4 lets the wheels lag the command by 2-4% while strafing, which a
+    # stepper does not do; 40 follows it (floor_calib.py, 2026-12-19). Default = what every policy up to s25 was trained with.
+    motor_kv: float = 4.0
     # sensor noise (BNO086 values from holodex.yaml; encoder noise is a guess)
     gyro_noise: float = 0.003
     gyro_bias: float = 0.0005              # initial bias std [rad/s]
@@ -188,7 +191,7 @@ class HolodexEnv:
         self.scene.build(n_envs=n_envs, env_spacing=env_spacing, n_envs_per_row=1)   # envs in a column along x
         rb, self.dev = self.robot, gs.device
         self.wheel_dofs = [rb.get_joint(j).dofs_idx_local[0] for j in WHEEL_JOINTS]
-        rb.set_dofs_kv(torch.full((4,), 4.0), self.wheel_dofs)          # same PD as demo.py / MuJoCo actuators
+        rb.set_dofs_kv(torch.full((4,), float(cfg.motor_kv)), self.wheel_dofs)   # 4 = demo.py / MuJoCo actuators
         self.base = rb.get_link("base_link")
         self.roller_links = [[l.idx_local for l in rb.links if l.name.startswith(f"{w}_roller")] for w in WHEELS]
         assert all(len(r) == 14 for r in self.roller_links), "expected 14 rollers per wheel"

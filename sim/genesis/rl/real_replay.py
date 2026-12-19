@@ -106,7 +106,7 @@ def sim(a):
     G = len(cond)
     env = H.HolodexEnv(G * a.per, H.EnvCfg(dt=0.002, episode_s=1e5, roller_rolling_friction=(5e-3,) * 2, pos_err_max=1e9,
                                          friction_surface=(0.4, 1.2), com_shift_x=(-0.03, 0.03), com_shift_y=(0.0, 0.0),
-                                         payload_kg=(0.0, 0.0)), backend=a.backend, seed=0)
+                                         payload_kg=(0.0, 0.0)).override(a.env), backend=a.backend, seed=0)
     n, dev = env.n, env.dev
     ar = torch.arange(n, device=dev)
     g = ar % G
@@ -210,6 +210,7 @@ if __name__ == "__main__":
     ap.add_argument("--laps", type=int, default=3)
     ap.add_argument("--rest", type=float, default=1.5)
     ap.add_argument("--seed", type=int, default=51)
+    ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]", help="EnvCfg fields, e.g. motor_kv=40")
     ap.add_argument("--backend", default="cuda")
     ap.add_argument("--out")
     args = ap.parse_args()
