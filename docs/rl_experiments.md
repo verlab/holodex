@@ -3413,3 +3413,19 @@ O operador contestou a explicação "pessoa andando". Quadros conferidos a olho 
   falsa numa volta (17/12). São de configuração ou escala, não de objeto em movimento.
 * Para o simulador: uma pessoa real causou salto de 0,5-0,9 m e perda prolongada, não só o viés de 5 cm/s do `moving_obj`. Esse nível ainda não representa o caso.
 * Para o robô: depois de uma perda longa, reiniciar o GICP ou relocalizar; filtrar o que está muito perto da câmera.
+
+### O GICP piora com o tempo de uso (relato do operador) e o que o código explica
+
+* **Relato** (versão antiga, só a câmera): num percurso padrão a odometria voltava ao ponto inicial. Depois de mostrar mais lugares à câmera e repetir o mesmo
+  percurso, o erro aumentava. Sem números guardados.
+* **No código** (`icp_odometry_component.cpp`): a cada 10 cm ou 5° o quadro inteiro entra no mapa, na pose estimada, **também em lugares já mapeados**. O erro
+  do momento se mistura ao mapa (cada voxel guarda a média de tudo o que recebeu). Não há fechamento de laço nem correção posterior. Só saem voxels
+  não tocados há mais de 100 inserções (~10 m ou ~500° de giro).
+* Um quadro aceito com pose errada também entra. Na rodada `b` o GICP tinha **93-97% de inliers com 0,3 a 0,9 m de erro** (35-39 s): os inliers são medidos contra
+  o próprio mapa e não denunciam a deriva.
+* Compatível com a metade boa do relato: no replay do quadrado de 04/12, repetido por ~5 min, o mapa fica em ~2000 voxels e a pose volta a ~1 cm e 0,3° a cada
+  volta. A parte em que piora (lugares novos e depois o mesmo percurso) **ainda não foi reproduzida**: a causa acima é hipótese.
+* Candidatos a testar, um de cada vez: não inserir onde o mapa já cobre bem o quadro; não inserir logo após uma perda; mapa local curto; reiniciar entre rodadas.
+* Consequência para o protocolo: reiniciar o GICP antes de cada volta esconde este defeito. Incluir o teste percurso → explorar → mesmo percurso.
+
+Fila `night20`: kf3 pronto às 17:03, s26 treinando (iteração 19 às 17:03).
