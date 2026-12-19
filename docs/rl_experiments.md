@@ -3383,8 +3383,8 @@ Todos os giros de verdade gravados com o GICP ligado (as gravações da tarde de
 | 360° a 0,5 rad/s (`a`) | giroscópio + rodas | 363,0° | 357,8° | 1,4% |
 | 360° a 0,5 rad/s (`b`) | giroscópio + rodas | 360,6° | **45,4°** | **87%, divergiu** |
 
-* **Com a configuração atual: 1 falha em 3 giros**. Amostra mínima: o intervalo de 95% vai de ~1% a ~91%. Na `b` uma pessoa andou na cena, e o GICP já entrou no giro
-  com 18° de erro, vindo do strafe anterior.
+* **Com a configuração atual: 1 falha em 3 giros**. Amostra mínima: o intervalo de 95% vai de ~1% a ~91%. Na `b` o GICP já entrou no giro
+  com 18° de erro, vindo do strafe anterior (ver a conferência pelas imagens, abaixo).
 * **O erro de escala de 28% (`yaw_scale`) nunca apareceu**: ou o GICP acerta (0,5-1,4%) ou se perde por completo. O mais parecido (~20%) é o giro à mão de 04/12, na
   configuração antiga.
 * **Como ele se perde (`b`)**: acompanha ~39°, os inliers caem de 97% para 11-18% e o ângulo fica congelado até o fim do giro. Das leituras do giro em diante,
@@ -3393,5 +3393,23 @@ Todos os giros de verdade gravados com o GICP ligado (as gravações da tarde de
   empata: kf2 3,4°, s23 3,2°, s24 e s25 3,1°. O Kalman já se apoia na IMU. O que resta de vantagem está no objeto em movimento (`moving_obj`).
 * **Não usar `yaw_scale` como resultado principal do artigo** sem mais giros reais. Para estimar a frequência: ~20 giros de 360° com câmera, metade com gente
   andando (2 de 20 daria um intervalo de ~1 a 32%).
-* O banco da rodada `b` está corrompido no bb8 e o md5 bate com a lista feita na cópia, então provavelmente já estava assim na Orange Pi; a análise dela usa o log do nó.
+* O banco da rodada `b` está **truncado** (179200 de 228459 páginas), provavelmente já na Orange Pi; `hwlab/mapping/carve_bag.py` recupera 1153 quadros de
+  profundidade, até 42,4 s de 54. O giro depois disso só existe no log do nó.
 * O aviso chega ao runtime: na `a`, 223 de 2110 mensagens (11%) saíram marcadas como inválidas pela covariância.
+
+### Havia mesmo alguém na frente? Conferência pelas imagens de profundidade
+
+O operador contestou a explicação "pessoa andando". Quadros conferidos a olho nos trechos das falhas:
+
+| falha | o que a câmera mostra |
+|---|---|
+| `a`, andando para trás (33-40 s): posição congelada por ~8 s, inliers 0-17% | **pessoa**: entra aos 30 s, cobre quase toda a imagem aos 32 s e fica agachada a 0,5-0,85 m até ~38 s |
+| `b`, strafe à direita (34-37 s): erro de posição vai a ~0,8 m | **pessoa** em pé ao fundo, que anda em direção à câmera e sai de quadro nesses segundos |
+| `b`, giro (a partir de 39 s): o ângulo congela em ~39° | **ninguém andando** entre 39 e 42,4 s; só a cena parada e, com o giro, cadeiras e mesas próximas. Depois de 42,4 s não há imagem |
+
+* **Correção**: a perda no giro da `b` não foi causada por alguém passando naquele momento. A leitura mais provável é que o GICP entrou no giro já perdido pelo
+  strafe (posição e mapa errados) e **não se recuperou sozinho**, mesmo com a cena parada. Na `a` ele voltou sozinho quando a pessoa saiu.
+* Há também erros sem ninguém citado nas anotações, nos quais não conferi a imagem: 3 a 6% do giro perdido sem giroscópio, +19% no strafe e 0,47 m de translação
+  falsa numa volta (17/12). São de configuração ou escala, não de objeto em movimento.
+* Para o simulador: uma pessoa real causou salto de 0,5-0,9 m e perda prolongada, não só o viés de 5 cm/s do `moving_obj`. Esse nível ainda não representa o caso.
+* Para o robô: depois de uma perda longa, reiniciar o GICP ou relocalizar; filtrar o que está muito perto da câmera.
