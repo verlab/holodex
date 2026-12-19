@@ -3256,3 +3256,51 @@ Percurso do robô (`eval_s23seeds_lab`, 5 níveis): kf 15,5; s23 9,7 / 10,7 / 10
 * **kf2**: kf reajustado no ambiente com atrasos. **s24**: receita do s23 + atrasos, sobre o kf2. **s25**: igual, com `action_rate` −1,0 (contra movimento inútil).
 * Avaliações com os atrasos do robô e fw 2.3.5 (motor 3-5 passos, IMU 5-15 ms): `eval_n19_lab`, `eval_n19` (9 níveis), `replay_s24`, `replay_s25`.
   Comparação principal: s24/s25 × **kf2** (não o kf antigo).
+
+## 2026-12-19 — resultado da noite (night19): a cobra some no treino com atrasos; o ganho sobre o kf reajustado é pequeno
+
+Fila terminada às 4:44, sem erros. Simulador com a cadeia do robô e fw 2.3.5 (motor 3-5 passos, IMU 5-15 ms), ~290 robôs por controlador e nível,
+**uma semente de treino e uma de avaliação**. J = cm + 100·rad no fim do percurso, menor é melhor.
+
+**1. Cobra** (`replay_s24`, `replay_s25`, quadrado de 1 m, 3 voltas, pose sem deriva, piso `clean`, IMU em pacotes; s23 de `real_replay2`):
+
+| atraso de motor | s23: oscilação / limite / médio | s24 | s25 |
+|---|---|---|---|
+| 4 passos (80 ms) | 0,2° (p90 1,2) / 11% / 2,9 cm | 0,2° / 9% / 3,0 | **0,1° / 5% / 2,7** |
+| 5 passos (100 ms) | 2,1° / 86% / 6,3 | 0,2° / 11% / 3,3 | **0,1° / 7% / 2,9** |
+| 6 passos (120 ms) | 2,4° / 88% / 7,4 | 0,2° / 13% / 3,7 | **0,1° / 8% / 3,1** |
+
+Em `low_slip` é igual (s24 ≤0,3°, s25 ≤0,1°). Falta confirmar no robô.
+
+**2. Contra o kf2** (médias dos níveis):
+
+| | kf antigo | **kf2** | s23 | s24 | s25 |
+|---|---|---|---|---|---|
+| percurso do robô (`eval_n19_lab`, 5 níveis) | 16,6 | 10,9 | 10,4 | **9,8** | 9,9 |
+| 9 níveis, tudo (`eval_n19`) | 25,8 | 24,7 | 24,6 | 24,3 | 24,3 |
+| 9 níveis, sem strafe | 11,6 | 10,0 | 9,9 | **9,1** | 9,4 |
+
+| sem strafe, por nível | kf | kf2 | s23 | s24 | s25 |
+|---|---|---|---|---|---|
+| nominal | 7,9 | 7,8 | 8,4 | **7,7** | 7,8 |
+| clean | 4,2 | 4,0 | **3,2** | 3,5 | 3,6 |
+| low_slip | 4,3 | 4,1 | **3,4** | 3,7 | 4,0 |
+| patch | **9,4** | 10,0 | 10,2 | 9,9 | 10,2 |
+| push | 7,9 | 7,9 | 8,5 | **7,8** | 7,8 |
+| all_bad | 14,2 | 12,8 | 15,6 | **11,4** | 12,6 |
+| blind | **12,9** | 15,7 | 17,0 | 15,0 | 16,1 |
+| moving_obj | 34,2 | 18,9 | **14,0** | 15,6 | 15,0 |
+| spin_silent | 9,5 | 8,3 | 8,6 | **7,7** | 7,9 |
+
+* **Boa parte da vantagem anterior era o kf mal ajustado para estas condições**: no percurso do robô, só reajustar leva o kf de 16,6 a 10,9 (`moving_obj`
+  41,8 → 17,1). Os alunos tiram mais ~1 (10%), da ordem da variação entre sementes já medida (~0,6-1,0): não é um ganho demonstrado.
+* Os alunos ficam claramente à frente só em `moving_obj` (14,0-15,6 × 18,9); em `clean`/`low_slip`, por 0,1-0,8; em nominal, manchas e empurrões, empate.
+* **`yaw_scale` não entrou nesta avaliação**; era onde os alunos mais ganhavam (11 × 33 do kf antigo, sem atrasos). Falta medir contra o kf2.
+* Com pose sem deriva (como o OptiTrack), `clean`, 4 passos, IMU na hora, caminho médio: kf antigo **1,8**, kf2 2,1, s25 2,6, s24 2,9 cm. Nos cantos os alunos
+  são melhores (4,6-4,8 × 5,9). **Num teste com OptiTrack o previsto é o kf ganhar no erro médio.**
+* s25 oscila menos e encosta menos no limite que o s24, com J equivalente: candidato ao robô.
+
+**3. Strafe no piso nominal: ~92 cm para todos** (malha aberta 144 cm). Sem a cadeia do robô o kf ficava em 7,7 cm; a causa provável é o limite de 6,4 rad/s, que não
+deixa margem para compensar o escorregamento. Infla o J de todos e esconde diferenças, por isso as médias sem strafe acima (recorte feito **depois** de ver os dados).
+A malha aberta perde aí ~58% de 2,5 m; no robô o ganho lateral medido foi 0,96-0,98. `clean` perde ~10% e `low_slip` ~14%: **o piso nominal do simulador
+escorrega de lado muito mais que o do lab**. Recalibrar o piso vem antes de mais sementes.
