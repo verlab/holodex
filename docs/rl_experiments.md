@@ -3368,3 +3368,30 @@ Atraso roda → corpo a 1,27 Hz com o motor rígido: 80 / 99 ms com 3 / 4 passos
 * Decisão: treinar. Fila `night20` (bb8, log `night20.log`, termina com `NIGHT20DONE`, código `rl_v5`): **kf3** = Kalman reajustado neste piso; **s26, s26b, s26c** =
   receita do s25 sobre o kf3, sementes 1-3, rolamento 1e-4 a 2e-3; avaliações `eval_n20_lab_a/b` (duas sementes), `eval_n20` (10 níveis), `replay_s26*`, com motor
   de 3-4 passos e rolamento 5e-4. Comparação principal: **s26 × kf3**, por semente, com a oscilação no giro (linhas `OSC`).
+
+### Com que frequência o GICP real erra o giro? (`hwlab/mapping/gicp_turns.py`, logs do nó × OptiTrack)
+
+Todos os giros de verdade gravados com o GICP ligado (as gravações da tarde de 18/12 não têm giro com a câmera):
+
+| giro | chute inicial do GICP | verdade | GICP | giro perdido |
+|---|---|---|---|---|
+| ~90° à mão, 04/12 | nenhum | ~90° | 72-73° | ~20% |
+| 90° | nenhum | 92,4-94,5° | 88,0° | 5-7% |
+| 360° a 0,5 rad/s | nenhum | 363° (rodas) | 353° | 3% |
+| 360° a 0,3 rad/s | nenhum | 361° (rodas) | 338° | 6% |
+| 360° a 0,3 rad/s | giroscópio + rodas | 360,8° | 359,0° | 0,5% |
+| 360° a 0,5 rad/s (`a`) | giroscópio + rodas | 363,0° | 357,8° | 1,4% |
+| 360° a 0,5 rad/s (`b`) | giroscópio + rodas | 360,6° | **45,4°** | **87%, divergiu** |
+
+* **Com a configuração atual: 1 falha em 3 giros**. Amostra mínima: o intervalo de 95% vai de ~1% a ~91%. Na `b` uma pessoa andou na cena, e o GICP já entrou no giro
+  com 18° de erro, vindo do strafe anterior.
+* **O erro de escala de 28% (`yaw_scale`) nunca apareceu**: ou o GICP acerta (0,5-1,4%) ou se perde por completo. O mais parecido (~20%) é o giro à mão de 04/12, na
+  configuração antiga.
+* **Como ele se perde (`b`)**: acompanha ~39°, os inliers caem de 97% para 11-18% e o ângulo fica congelado até o fim do giro. Das leituras do giro em diante,
+  81% tinham mais de 20° de erro, e **27% dessas não traziam o aviso** de rastreio perdido. É o modo do `gicp_v3` (`spin_fail`/`spin_silent`), não o do `yaw_scale`.
+* **Consequência**: a maior vantagem dos alunos (`yaw_scale`) **não é sustentada pelas gravações**. No modo de falha observado, `spin_silent`, o giro
+  empata: kf2 3,4°, s23 3,2°, s24 e s25 3,1°. O Kalman já se apoia na IMU. O que resta de vantagem está no objeto em movimento (`moving_obj`).
+* **Não usar `yaw_scale` como resultado principal do artigo** sem mais giros reais. Para estimar a frequência: ~20 giros de 360° com câmera, metade com gente
+  andando (2 de 20 daria um intervalo de ~1 a 32%).
+* O banco da rodada `b` está corrompido no bb8 e o md5 bate com a lista feita na cópia, então provavelmente já estava assim na Orange Pi; a análise dela usa o log do nó.
+* O aviso chega ao runtime: na `a`, 223 de 2110 mensagens (11%) saíram marcadas como inválidas pela covariância.
