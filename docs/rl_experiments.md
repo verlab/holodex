@@ -3304,3 +3304,67 @@ Em `low_slip` é igual (s24 ≤0,3°, s25 ≤0,1°). Falta confirmar no robô.
 deixa margem para compensar o escorregamento. Infla o J de todos e esconde diferenças, por isso as médias sem strafe acima (recorte feito **depois** de ver os dados).
 A malha aberta perde aí ~58% de 2,5 m; no robô o ganho lateral medido foi 0,96-0,98. `clean` perde ~10% e `low_slip` ~14%: **o piso nominal do simulador
 escorrega de lado muito mais que o do lab**. Recalibrar o piso vem antes de mais sementes.
+
+## 2026-12-19 tarde — `yaw_scale` contra o kf2 e recalibração do piso
+
+### `yaw_scale` (GICP perde 28% de cada giro; mesmas condições do night19; `eval_yaw_lab`, `eval_yaw`)
+
+| | kf antigo | kf2 | s23 | s24 | s25 |
+|---|---|---|---|---|---|
+| percurso do robô, J | 38,3 | 22,0 | **11,5** | 13,9 | 13,9 |
+| giro de 360° (`lab_spin`), erro final | 29,7° | 13,7° | **3,2°** | 6,5° | 6,2° |
+| conjunto padrão, J | 37,5 | 30,9 | **27,9** | 28,3 | **27,9** |
+
+* É a maior vantagem dos alunos sobre o kf reajustado (J 37-48% menor no percurso do robô). Uma semente de avaliação; s24 e s25 com uma semente de treino.
+* Com o giro bem medido há empate (nominal, `lab_spin`: kf2 3,2°, s23 3,2°, s24 e s25 3,0°). O argumento depende de o GICP real errar o giro, e com que
+  frequência; falta medir nas gravações.
+
+### Quanto o robô escorrega de lado (OptiTrack / velocidade enviada às rodas, por lado do quadrado, sem a rampa)
+
+| | para a frente / trás | de lado |
+|---|---|---|
+| 2026-12-18, 0,25 m/s, malha aberta, kf e s23 | 0,99-1,04 (um trecho do kf: 1,06) | **0,96-0,99, centro 0,977** |
+| 2026-12-15, 0,35 m/s, outros pontos do piso, antes da remontagem | — | 0,88-0,93 |
+
+* **Correção**: a perda lateral "de 2 a 4%" vale só para o piso de 18/12; em 15/12 chegou a 12%. O alvo é a faixa 0,88-0,98.
+* Malha aberta: o yaw deriva quase sempre para o mesmo lado (+0,1 a +1,5°/m), qualquer que seja o sentido do movimento. Não explicado e não modelado.
+
+### O que faz o simulador escorregar (`floor_calib.py`, regime permanente, eficiência do strafe a 0,25 m/s)
+
+| rolamento dos roletes [m] | motor original (ganho 4) | motor rígido (ganho 40) |
+|---|---|---|
+| 0 | 0,88-0,94 | 0,92-0,95 |
+| 5e-4 (`low_slip`) | 0,86-0,92 | 0,90-0,94 |
+| 1e-3 | 0,82-0,89 | 0,87-0,93 |
+| 2e-3 | 0,74-0,80 | 0,79-0,88 |
+| 5e-3 (o "nominal" até aqui) | **0,47-0,51** | 0,54-0,59 |
+
+(faixa = aderência de 0,4 a 1,2; no motor rígido, até 2,0, exceto em 5e-3)
+
+* **O atrito de rolamento domina**, e o nominal antigo (5e-3) está muito fora da faixa do robô: as vantagens do kf "no nominal" e o limite de ~92 cm no strafe
+  eram num piso que o robô não tem.
+* **O motor simulado não seguia o comando sob carga** e tirava mais 2-4%. Um motor de passo segue. Novo `EnvCfg.motor_kv` (4 por padrão; 40 = rígido). O 40 dá o
+  mesmo com passo de física de 2 e 5 ms; o 200 piora com 5 ms.
+* Amortecimento e atrito seco dos roletes, rigidez do contato e passo de 1 ms mudam pouco. **O teto fica em ~0,955, contra 0,977 medidos em 18/12**: não explicado.
+* Escolha: `motor_kv=40`; avaliação com rolamento 5e-4 (0,90-0,94); treino com 1e-4 a 2e-3 (~0,79-0,95) mais os 20% de episódios limpos.
+
+### Conferência com os quadrados do robô (`gate_floor`, `motor_kv=40`, piso `clean`, medianas de 80 robôs)
+
+Atraso roda → corpo a 1,27 Hz com o motor rígido: 80 / 99 ms com 3 / 4 passos; robô 87 ms → **~3,4 passos**.
+
+| | robô | simulador, 3 passos | 4 passos |
+|---|---|---|---|
+| kf, IMU em pacotes, 3 voltas: médio / canto / reta / máx. | 2,1 / 5,8-5,9 / 1,0 / 8,6-8,9 cm | 2,0 / 5,8 / 0,9 / 9,1 | 2,1 / 6,2 / 0,9 / 9,4 |
+| kf: tempo no limite / oscilação | 12-13% / 0,3-0,4° | 14% / 0,1° | 16% / 0,1° |
+| s23, IMU em pacotes, 3 voltas: oscilação / limite / médio | 2,2° / 89% / 7,2 cm | 0,2° / 10% / 3,1 | **1,6° a 1,2 Hz / 66% / 5,3** |
+| s23, IMU na hora, 1 volta: médio / canto / yaw máx. / limite | 3,0 / 5,6 cm / 1,2° / 8,6% | 2,3 / 5,0 / 0,6° / 8,7% | 2,7 / 5,5 / 0,9° / 10,8% |
+| malha aberta, 1 volta: médio / yaw no fim | 4,9-5,1 cm / 2,1-2,9° | 6,4 / −0,2° | 6,6 / −0,1° |
+| malha aberta, 3 voltas: médio / yaw no fim | 3,9 cm / 8,5° | 6,9 / −0,3° | 7,1 / 0,0° |
+
+* **Malha fechada bate** com o kf e com o s23 nas duas condições. A cobra agora surge entre 3 e 4 passos, onde está o atraso do robô (antes, entre 4 e 5). A
+  amplitude dela ainda é menor que a real com 4 passos (5 passos: 2,3°, 89%, 7,1 cm).
+* **Malha aberta não bate**: falta a deriva de yaw do robô e sobra ~2% de escorregamento. Uma ou duas rodadas reais por caso; o encaixe de roda que quebrou
+  pode ter influído.
+* Decisão: treinar. Fila `night20` (bb8, log `night20.log`, termina com `NIGHT20DONE`, código `rl_v5`): **kf3** = Kalman reajustado neste piso; **s26, s26b, s26c** =
+  receita do s25 sobre o kf3, sementes 1-3, rolamento 1e-4 a 2e-3; avaliações `eval_n20_lab_a/b` (duas sementes), `eval_n20` (10 níveis), `replay_s26*`, com motor
+  de 3-4 passos e rolamento 5e-4. Comparação principal: **s26 × kf3**, por semente, com a oscilação no giro (linhas `OSC`).
