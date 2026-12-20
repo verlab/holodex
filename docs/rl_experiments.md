@@ -3536,3 +3536,26 @@ depois, e 31,5-34,5 s não contam. Isso afeta o ângulo do OptiTrack nas anális
 
 **Próximo**: (1) calibrar a profundidade em várias distâncias (parede, 1 a 6 m) e conferir em outra gravação; (2) pesar a câmera pela distância e confiar mais em rodas + giroscópio quando ela
 discorda; (3) só então decidir sobre laços, que cabem em segundo plano na Orange Pi só se medirmos. O reflexo do projetor no piso segue sem teste.
+
+## 2026-12-20 01:08 — night20 (parcial): s26 × kf3 no percurso do robô (`eval_n20_lab_a`, completo, 7 níveis)
+
+Piso recalibrado, atrasos do robô; 2048 robôs repartidos entre 9 controladores (~227 cada por nível). J = cm + 100·rad no fim, menor é melhor.
+
+| nível | kf2 | **kf3** | s23 | s25 | s26 | s26b | s26c |
+|---|---|---|---|---|---|---|---|
+| nominal | 5,7 | 5,6 | **4,7** | 6,5 | 7,0 | 7,0 | 7,4 |
+| clean | 5,6 | 5,1 | **4,5** | 6,5 | 6,6 | 6,7 | 6,8 |
+| mid_slip | 6,0 | 6,4 | **5,1** | 7,0 | 7,4 | 7,2 | 8,3 |
+| blind | 5,0 | **4,9** | 14,3 | 15,7 | 6,9 | 7,4 | 6,8 |
+| yaw_scale | 15,4 | 7,1 | **5,8** | 9,7 | 9,7 | 8,8 | 9,6 |
+| spin_silent | 6,1 | 6,1 | **4,9** | 6,8 | 7,3 | 7,2 | 7,6 |
+| moving_obj | 19,4 | 11,9 | 18,6 | 16,4 | **10,4** | 11,1 | 11,8 |
+| **média** | 9,0 | **6,7** | 8,3 | 9,8 | 7,9 | 7,9 | 8,3 |
+
+* **As três sementes do s26 perdem para o kf3 na média (7,9-8,3 × 6,7) e em 6 dos 7 níveis.** Ganham só em `moving_obj`: J 10,4-11,8 × 11,9 e erro ao longo do quadrado 7,5-7,9 × 9,2 cm.
+* Erro médio ao longo do quadrado, nominal: kf3 3,8; s26 4,3 / 3,7 / 4,2 cm: empate. A perda vem do ponto final (quadrado 4,7-6,4 × 4,4 cm) e do giro.
+* **O ganho visto na curva de treino não se confirma aqui**: lá o início inclui o ruído de exploração, e a distribuição de tarefas é outra.
+* `yaw_scale` deixa de favorecer os alunos novos: o kf3 cai de 15,4 (kf2) para 7,1.
+* Malha aberta termina com J 6,1 porque os erros do quadrado se cancelam; ao longo do caminho erra 7,3 cm (kf3 3,8). O simulador não tem a deriva de yaw do robô (2-3° por volta).
+* s23 é o melhor em 5 níveis, mas falha sem odometria (`blind`) e é o que oscila no robô com IMU atrasada.
+* Faltam `eval_n20_lab_b` (nos 3 níveis já prontos repete o resultado), `eval_n20` (10 níveis, com manchas, empurrões e `all_bad`) e os replays da cobra.
