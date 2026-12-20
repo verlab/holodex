@@ -3622,3 +3622,16 @@ falta o kf4. `eval_n21` (mesmo percurso, com kf4) está em curso: nominal kf4 3,
 
 **Decisão**: sem sementes extras de s27/s28. Para o artigo, o Kalman reajustado é a base forte e o resultado honesto é que o RL residual não o supera em média no simulador; o que cada
 um tolera fica na tabela. Falta: `eval_n21` e a ablação da vibração (`s26v`). Pendente medir s23 × kf4 na mesma rodada, com IMU na hora, antes de escolher o que vai para o robô.
+
+## 2026-12-20 12:10 — fila `night22`: s23 × kf4 na mesma rodada (bb8, tmux `night22`, log `night22.log`, termina com `NIGHT22DONE`)
+
+Começa sozinha depois do `NIGHT21DONE`. Só avaliação, sem treino: kf3, kf4, s23 e s28, 2048 robôs divididos entre 6 controladores (~341 cada, com malha aberta e professor).
+
+* `eval_n22_lab_48` e `_49`: percurso do robô, 10 níveis, IMU na hora (fw 2.3.5), duas sementes de avaliação (o s23 tem uma só de treino).
+* `eval_n22_lab_batch`: clean, nominal e mid_slip com IMU em pacotes (firmware antigo).
+* `eval_n22`: percurso variado, 11 níveis.
+* Critério, decidido antes: o s23 vai ao robô junto com o kf4 se ganhar por mais de 0,5 de J na média de clean/nominal/mid_slip/patch/push **nas duas** sementes de avaliação. Senão, vai só para reproduzir o dia 18/12.
+
+**Quanto ainda há para ganhar com RL?** (percurso do robô, `eval_n21_lab`) O kf4 faz 4,6 em `clean` e 5,0 em `nominal`: as imperfeições do piso nominal custam só ~0,4 de J. O que
+um controlador que se adapta poderia recuperar é da ordem da distância ao `clean`: mid_slip 1,1, patch 1,5, push 0,5, moving_obj 3,1, person 0,5. É uma estimativa, não um limite provado.
+O professor, com informação privilegiada, faz 7,0-7,8 ali, pior que o kf4; mas foi treinado no piso antigo e sem estes atrasos, então também não é um teto.
