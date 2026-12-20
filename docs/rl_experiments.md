@@ -3467,3 +3467,72 @@ em cm, depois da última passada pelo percurso:
 * **Correção de leitura das avaliações**: em `odom_stress.py --policies-only` os `--n-envs` robôs (2048) são **repartidos** entre os controladores, incluindo malha aberta e professor. O n por
   controlador e nível é 2048 / nº de controladores, não 2048. Informar assim no artigo.
 * `yaw_scale` está **dentro** do treino dos alunos (sorteado em 30% dos casos, 0 a 35%); só `moving_obj` ficou de fora. Não chamar de OOD.
+
+## 2026-12-20 — a culpa é do algoritmo ou da câmera? (`hwlab/mapping/slam_compare.py`, `slam_rtab.py`; saída bb8 `adapt/slam_cmp`)
+
+Mesmas imagens para todos: gravação real `quadrado_20261218a`, 8-62 s a 15 Hz (quadrado de 1 m + giro de 360°, com uma pessoa na frente entre 30 e 41 s), OptiTrack como verdade.
+**Não houve algoritmo claramente melhor. O borrão do mapa vem da câmera; o erro de posição, em parte, da escala da profundidade, que dá para calibrar.**
+
+**1. A câmera** (profundidade crua, 570 px de foco)
+
+| distância | degrau entre valores vizinhos | distância entre pontos com passo 8 |
+|---|---|---|
+| 1 m | 3 mm | 14 mm |
+| 2 m | 12 mm | 28 mm |
+| 4 m | **46 mm** | 56 mm |
+| 6 m | **104 mm** | 84 mm |
+
+* Os degraus batem com disparidade de 1/8 de pixel e base de ~75 mm (valores supostos): é limite do sensor. Com o robô parado no início, só 36% dos pixels têm leitura.
+* Perna de tripé: 1,9-2,7 cm de largura a 1,36-1,54 m num quadro, sem engrossar. Com o robô mais longe ela **não tem leitura nenhuma** (sombra preta na imagem).
+
+**2. Borrão do mapa**: mesmos trechos de superfície; espessura total mediana, em mm
+
+| poses usadas para montar o mapa | 0,4-2 m | 2-4 m | 4-6,5 m |
+|---|---|---|---|
+| **OptiTrack** | 12,8 | 24,6 | **44,1** |
+| nosso GICP | 13,1 | 23,9 | **40,0** |
+| grafo com fechamento de laço | 12,1 | 24,3 | 40,9 |
+| grafo, profundidade calibrada | 13,9 | 21,7 | 37,3 |
+| RTAB-Map / calibrado | 15,8 / 13,8 | 24,3 / 23,3 | 44,9 / 38,3 |
+| denso (TSDF) | 17,0 | 26,9 | 46,1 |
+| rodas + giroscópio | 12,3 | 28,2 | 62,8 |
+| robô parado (só câmera) | — | 18,4 | 24,7 |
+
+* Trocar a pose não afina o mapa. Um quadro sozinho já tem ~20 mm a 4-6,5 m; ao mudar de ponto de vista os quadros discordam mais ~32-39 mm.
+* Ressalva: o ângulo do OptiTrack tem erro de alguns décimos de grau (1° = 9 cm a 5 m) e entra na linha dele. O grafo, que minimiza esse desencontro, também não passa de ~37 mm.
+
+**3. Trajetória** contra o OptiTrack (posição rms / máx. em cm, ângulo rms em graus)
+
+| | como está | com escala e inclinação calibradas |
+|---|---|---|
+| **rodas + giroscópio, sem câmera** | **2,4 / 5,5 / 1,7°** | — |
+| nosso GICP | 8,0 / 18,4 / 1,8° | **4,9 / 10,8 / 2,6°** |
+| GICP sem reinserir (`skip`) | 10,4 / 28,2 / 3,0° | 9,5 / 30,9 / 2,5° |
+| grafo com laços (usa quadros futuros) | 9,7 / 23,7 / 3,0° | 6,6 / 17,5 / **0,9°** |
+| RTAB-Map (ICP + laços por proximidade) | 10,7 / 27,7 / 2,7° | 11,4 / 27,3 / 2,7° |
+| denso (quadro contra modelo TSDF) | 16,6 / 32,0 / 3,1° | 21,6 / 41,7 / 3,3° |
+
+* **Neste percurso curto, todo método com câmera foi pior que rodas + giroscópio.** Piso bom, 1 m de lado e uma volta: não vale para percursos longos nem para escorregamento.
+* O grafo que **parte da pose do OptiTrack** se afasta dela (9,3 cm rms): as imagens, como estão, puxam para a posição errada.
+* Calibração ajustada nesta gravação: profundidade × 0,955 além dos 0,96 atuais (total ~0,917) e câmera inclinada ~2° em dois eixos. A régua (17/12) dava 0,96 a ~2 m; o resto
+  pode ser erro que cresce com a distância. **Ajustada e testada na mesma gravação**, com o OptiTrack: otimista. Não mudar o `params_lab.yaml` sem outra gravação.
+
+**4. Percurso → outros lugares → mesmo percurso** (erro ao voltar, cm; rotas L / F / H / T)
+
+| | |
+|---|---|
+| nosso GICP | 25,8 / 10,0 / 5,9 / 7,3 (repete os valores de 19/12) |
+| nosso GICP, profundidade calibrada | **11,6 / 3,4 / 0,6 / 1,4** |
+| denso | 15,0 / 13,4 / 13,0 / 13,6 |
+| grafo com laços | **0,6 / 0,5 / 0,9 / 0,9** |
+| RTAB-Map | 5,8 / 5,3 / 5,6 / 5,0 |
+
+* Aqui o algoritmo importa: fechar laço resolve a piora do mapa. A calibração também reduz boa parte dela.
+* Rodas + giroscópio dão zero neste teste por construção (os mesmos instantes, ida e volta): não comparar.
+
+**Ressalvas**: uma gravação; só profundidade (não há cor gravada, então o RTAB-Map não usa reconhecimento por imagem); RTAB-Map, denso e grafo com parâmetros escolhidos por mim, sem
+ajuste fino; o grafo roda fora de tempo real. O Motive trocou marcadores quando a pessoa tapou o corpo rígido (33 s) e o ângulo pulou ~7°: a montagem foi ajustada em separado antes e
+depois, e 31,5-34,5 s não contam. Isso afeta o ângulo do OptiTrack nas análises anteriores desta gravação a partir de 33 s.
+
+**Próximo**: (1) calibrar a profundidade em várias distâncias (parede, 1 a 6 m) e conferir em outra gravação; (2) pesar a câmera pela distância e confiar mais em rodas + giroscópio quando ela
+discorda; (3) só então decidir sobre laços, que cabem em segundo plano na Orange Pi só se medirmos. O reflexo do projetor no piso segue sem teste.
