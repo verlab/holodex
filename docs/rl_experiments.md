@@ -3578,3 +3578,47 @@ Começa sozinha depois do `NIGHT20DONE`. **Uma semente por ideia**: serve para e
 * Critério, decidido antes de ver: s27/s28 servem se ficarem a ≤0,5 de J do melhor Kalman em clean/nominal/mid_slip/patch/push **e** ganharem em `moving_obj` ou `person` por mais de 1. Se
   servirem, treinar mais duas sementes. Se não, o artigo fica com o resultado do Kalman.
 * Testado antes: os 7 testes de `test_odom.py` passam e a fila inteira rodou em versão curta.
+
+## 2026-12-20 11:55 — night20 completo e night21 parcial: s27 e s28 não passam no critério
+
+**1. night21, percurso do robô** (`eval_n21_lab`, completo, 9 níveis, 256 robôs por controlador, uma semente de treino). J no fim, menor é melhor.
+
+| nível | pid3 | kf3 | **kf4** | s26 | s27 | s28 |
+|---|---|---|---|---|---|---|
+| clean | 9,2 | 5,2 | **4,6** | 6,6 | 5,6 | 5,8 |
+| nominal | 9,3 | 5,6 | **5,0** | 6,9 | 6,2 | 6,1 |
+| mid_slip | 8,8 | 6,3 | **5,7** | 7,3 | 7,2 | 7,2 |
+| patch | 8,9 | 6,5 | **6,1** | 7,7 | 7,0 | 6,9 |
+| push | 8,8 | 5,7 | **5,1** | 7,1 | 6,2 | 6,3 |
+| blind | 5,2 | **4,9** | 5,1 | 6,8 | 6,0 | 7,3 |
+| spin_silent | 40,7 | 5,9 | **5,1** | 7,3 | 6,3 | 6,2 |
+| moving_obj | 70,6 | 11,5 | **7,7** | 10,4 | 10,7 | 7,8 |
+| person | 56,3 | 6,5 | **5,1** | 7,7 | 7,4 | 6,1 |
+| **média** | 24,2 | 6,5 | **5,5** | 7,5 | 7,0 | 6,6 |
+
+* **Critério definido antes: reprovados os dois.** Nos 5 níveis normais ficam 0,8-1,5 atrás do kf4 (limite 0,5); em `moving_obj` e `person` nenhum ganha (s28 7,8 × 7,7 e 6,1 × 5,1).
+* **A vantagem dos alunos em `moving_obj` era ajuste do Kalman**: reajustado com essa falha (kf4), ele cai de 11,5 para 7,7, sem piorar nos níveis normais.
+* A penalidade só em calmaria ajuda (s27 melhor que s26 em 8 dos 9 níveis, média 7,5 → 7,0), mas não chega ao Kalman de base. O s28 também perde para o próprio kf4 em que se apoia.
+* Erro ao longo do quadrado (cm): nominal kf4 4,0, s27 3,5, s28 3,8; `moving_obj` kf4 6,3, s28 **5,5**; `person` 4,4 × 4,1. Aí os alunos ficam 0,2-0,8 cm à frente; perdem no ponto final e no giro.
+  Esta métrica não era o critério e a diferença é pequena para uma semente.
+* PID: serve de base simples, mas desaba quando a odometria mente (`moving_obj`, `person`, `spin_silent`).
+
+**2. night20, percurso variado** (`eval_n20`, 10 níveis), média de J: kf3 5,1; s26/b/c 4,9/4,9/5,5; s23 5,3; s25 6,8; kf2 9,0. **Empate** entre kf3 e s26. Só `moving_obj` separa (9,9-10,8 × 12,5), e ali
+falta o kf4. `eval_n21` (mesmo percurso, com kf4) está em curso: nominal kf4 3,7, s27 3,7, s28 3,7; `all_bad` 5,6, 4,9, 5,5.
+
+`eval_n20_lab_b` repete o `_a`: média dos 7 níveis kf3 6,8 × s26/b/c 7,9/7,7/8,0.
+
+**3. s23 segue o melhor nas condições normais** (night20, percurso do robô: nominal 4,3-4,7 × kf3 5,6-5,8; spin_silent 4,9-5,0 × 6,0-6,1), mas não foi comparado com o kf4 na mesma rodada, falha sem odometria
+(`blind` 14,3) e oscila com IMU em pacotes:
+
+| quadrado, 3 voltas, IMU em pacotes, piso recalibrado (`replay3_*`, `replay_s26`): oscilação / tempo no limite / erro médio | kf3 | s23 | s25 | s26 |
+|---|---|---|---|---|
+| motor 3 passos | 0,1° / 0,5% / 3,0 cm | 0,2° / 10% / 3,1 | 0,1° / 4% / 2,7 | 0,2° / 19% / 4,5 |
+| motor 4 passos | 0,1° / 2% / 3,0 | **1,6° / 66% / 5,3** | 0,1° / 5% / 3,0 | 0,2° / 21% / 4,9 |
+| motor 5 passos | 0,1° / 6% / 3,1 | **2,3° / 89% / 7,1** | 0,1° / 7% / 3,3 | 0,2° / 25% / 5,2 |
+
+* A cobra do s23 se mantém no piso recalibrado e aparece já com 4 passos (no piso antigo, com 5). Com IMU na hora (o que o fw 2.3.5 faz) ele não oscila: 0,1° em 3-5 passos.
+* s24-s26 não oscilam, mas o s26 erra mais no caminho que o kf3 (4,5-5,2 × 3,0-3,1 cm; s26b 3,9-4,2).
+
+**Decisão**: sem sementes extras de s27/s28. Para o artigo, o Kalman reajustado é a base forte e o resultado honesto é que o RL residual não o supera em média no simulador; o que cada
+um tolera fica na tabela. Falta: `eval_n21` e a ablação da vibração (`s26v`). Pendente medir s23 × kf4 na mesma rodada, com IMU na hora, antes de escolher o que vai para o robô.
