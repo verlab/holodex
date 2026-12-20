@@ -3669,3 +3669,21 @@ Ver a vibração não ajudou em nenhum dos dois níveis; o s26 (sem esses canais
 **Leitura estrutural** (por que os alunos empatam com o Kalman ajustado): o aluno é destilado de um professor que, no piso recalibrado, faz 7,0-7,6, pior que o kf4. O ajuste fino por PPO
 parte desse aluno e só corrige o que o kf já faz. Além disso, o problema é quase todo de estimação (de onde estou, em quem confiar), onde o Kalman está perto do ótimo com ruído aproximadamente
 gaussiano; a rede só tem vantagem quando o ruído não é gaussiano (odometria que falha). E o s23, especializado nas condições normais, não aprendeu a detectar a falha.
+
+## 2026-12-20 20:00 — Kalman híbrido (`hybrid_kf.py`): rede que ajusta as incertezas do kf4; fila `night23`
+
+**Ideia**: em vez de a rede corrigir a ação do Kalman (os alunos residuais), ela fica dentro do filtro. A cada passo de controle, uma GRU pequena (64) vê só o que o robô tem (as leituras do GICP,
+suas inovações em unidades do esperado, a confiança e a incerteza atuais do filtro, giroscópio, comando e rodas) e devolve multiplicadores para as variâncias das leituras de rumo, posição e
+velocidade (r_h, r_p, r_v) e dos ruídos de processo (q_e, q_s; estes passam a valer no passo seguinte), entre ×0,05 e ×20. Estrutura, ganhos, portão de rejeição e controlador do kf4
+ficam iguais. Com a saída zerada o filtro é exatamente o kf4, que é onde o treino começa.
+
+**Treino supervisionado, sem RL**: o filtro é feito de operações diferenciáveis, então a rede é treinada por retropropagação através dele (truncada a cada 25 passos) contra o erro
+verdadeiro de rumo e posição do simulador, em unidades de J, com peso 5 no último segundo. Os robôs são guiados pelo próprio filtro, então os dados seguem o laço que vai rodar. Mesmos
+robôs e falhas de odometria do ajuste do kf4 (mistura 4, rolamento 1e-4..2e-3, `robot_chain=1 motor_kv=40`); metade dos robôs faz os cenários do ajuste e metade, comandos aleatórios.
+
+**Verificação**: com tensores sintéticos (sem simulador), o `Strong` refatorado dá resultado idêntico ao original (diferença 0,0), o híbrido com a rede zerada também, e o gradiente chega à rede.
+No bb8, treino curto (512 robôs, 4 s, 4 episódios) roda (~11 s por episódio) e o `odom_stress` carrega o modelo como `ctl@` (smoke: nominal kf4 4,1 × akf 4,3, sem significado).
+
+**Fila `night23`** (bb8, tmux `night23`, código `rl_v7`, começa depois do `NIGHT22DONE`, termina com `NIGHT23DONE`): `akf1` e `akf1b` (sementes 0 e 1, 4096 robôs, 300 episódios de 10 s)
+e depois a mesma avaliação da night22 com kf4, s23, akf1 e akf1b: percurso do robô (duas sementes), IMU em pacotes e percurso variado.
+Critério, decidido antes: o híbrido substitui o kf4 no robô se ganhar na média dos 10 níveis do percurso do robô nas duas sementes **e** não piorar mais que 0,3 em nenhum nível.

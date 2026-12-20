@@ -72,6 +72,7 @@ class Strong:
         self.oh, self.op, self.mh, self.mp, self.rh, self.rp = z(), z(2), z() + 1, z() + 1, z(), z()
         self.ih, self.ip, self.dw = z(), z(2), z()
         self.hist = None                                    # (bno, b, ex, ey, ux, uy), newest first
+        self._mq = None
         self.start = {k: getattr(self, k).clone() for k in ("b", "kg", "Ph", "x", "P", "oh", "op", "mh", "mp", "rh", "rp",
                                                             "ih", "ip", "dw")}
 
@@ -117,10 +118,11 @@ class Strong:
         ref = torch.stack([c * cmd[:, 0] + s * cmd[:, 1], -s * cmd[:, 0] + c * cmd[:, 1]], -1)   # command in body axes
         F = torch.eye(4, device=obs.device).repeat(n, 1, 1)
         F[:, 0, 1], F[:, 1, 0], F[:, 0, 2], F[:, 1, 3] = a, -a, u[:, 0] * dt, u[:, 1] * dt
-        self.x = (F @ self.x[..., None])[..., 0]
-        self.x[:, :2] -= ref * dt
-        qe = p["q_e"] ** 2 * (0.02 + u[:, :2].norm(dim=-1)) * dt
-        qs = p["q_s"] ** 2 * dt * self.online
+        x = (F @ self.x[..., None])[..., 0]
+        self.x = torch.cat([x[:, :2] - ref * dt, x[:, 2:]], -1)
+        mq = (1.0, 1.0) if self._mq is None else self._mq.unbind(-1)  # learned process-noise scaling, previous step
+        qe = p["q_e"] ** 2 * (0.02 + u[:, :2].norm(dim=-1)) * dt * mq[0]
+        qs = p["q_s"] ** 2 * dt * self.online * mq[1]
         self.P = F @ self.P @ F.mT + torch.diag_embed(torch.stack([qe, qe, 0.2 * qs, qs], -1))
         # an axis that is not moving tells nothing about its slip: never less certain than at the start
         over = (self.ps_max / torch.diagonal(self.P, dim1=1, dim2=2)[:, 2:].clamp(min=1e-12)).clamp(max=1.0).sqrt()
@@ -138,8 +140,13 @@ class Strong:
         self.fresh = torch.zeros_like(self.fresh)
         self.last = msg
         old = self._past()
-        self._fix_heading(new, wrap(msg[:, 3] - self.oh - old[:, 0] - old[:, 1]), p)
-        self._fix_position(new, msg[:, 4:6] - self.op - old[:, 2:4], msg[:, :2], old[:, 4:6], p)
+        nu_h, nu_p = wrap(msg[:, 3] - self.oh - old[:, 0] - old[:, 1]), msg[:, 4:6] - self.op - old[:, 2:4]
+        # learned scaling of the noises (hybrid_kf.Adaptive), from this step's readings and their innovations
+        mul = self._adapt(obs, msg, u, new, nu_h, nu_p, old[:, 4:6])
+        self._mq = None if mul is None else mul[:, 3:]
+        mr = (1.0, 1.0, 1.0) if mul is None else (mul[:, 0], mul[:, 1], mul[:, 2])
+        self._fix_heading(new, nu_h, p, mr[0])
+        self._fix_position(new, nu_p, msg[:, :2], old[:, 4:6], p, mr[1], mr[2])
 
         # ---- control
         eh = self.eh = wrap(bno + self.b)
@@ -168,8 +175,13 @@ class Strong:
         move_frame = rej >= 3                               # the odometry jumped and stayed there: use it from there on
         return ok, move_frame, m, rej * ~move_frame
 
-    def _fix_heading(self, new, nu, p):
-        P, r = self.Ph, p["r_h"] ** 2
+    def _adapt(self, obs, msg, u, new, nu_h, nu_p, u_old):
+        """-> (n, 5) multipliers of r_h^2, r_p^2, r_v^2, q_e^2, q_s^2 (the last two from the next step on), or None:
+        the classical filter, all 1."""
+        return None
+
+    def _fix_heading(self, new, nu, p, mr=1.0):
+        P, r = self.Ph, p["r_h"] ** 2 * mr
         ok, jump, m, self.rh = self._trust(new, nu ** 2 / (P[:, 0, 0] + r), self.mh, self.rh, p["gate"])
         K = P[:, :, 0] / (P[:, 0, 0] + r * self.mh)[:, None] * ok[:, None]
         self.mh = m
@@ -177,8 +189,8 @@ class Strong:
         self.Ph = P - K[:, :, None] * P[:, None, 0, :]
         self.oh = torch.where(jump, self.oh + nu, self.oh)
 
-    def _fix_position(self, new, nu, tw, u_old, p):
-        P, rp = self.P, p["r_p"] ** 2
+    def _fix_position(self, new, nu, tw, u_old, p, mr=1.0, mv=1.0):
+        P, rp = self.P, p["r_p"] ** 2 * mr
         pp = 0.5 * (P[:, 0, 0] + P[:, 1, 1])
         ok, jump, m, self.rp = self._trust(new, 0.5 * (nu ** 2).sum(-1) / (pp + rp), self.mp, self.rp, p["gate"])
         # four independent scalar readings, one after the other: position x, y, then velocity x, y (seen through slip)
@@ -187,8 +199,9 @@ class Strong:
         self._scalar(ok, 1, None, nu[:, 1] - (self.x[:, 1] - y0), rp * self.mp)
         if self.online:
             for i in (0, 1):
-                self._scalar(new, 2 + i, u_old[:, i], tw[:, i] - u_old[:, i] * self.x[:, 2 + i], p["r_v"] ** 2 * self.mp)
-        self.x[:, 2:] = self.x[:, 2:].clamp(0.15, 1.3)
+                self._scalar(new, 2 + i, u_old[:, i], tw[:, i] - u_old[:, i] * self.x[:, 2 + i],
+                             p["r_v"] ** 2 * mv * self.mp)
+        self.x = torch.cat([self.x[:, :2], self.x[:, 2:].clamp(0.15, 1.3)], -1)
         self.mp = m
         self.op = torch.where(jump[:, None], self.op + nu, self.op)
 
@@ -205,6 +218,8 @@ class Strong:
 def make(env, kind, k, odom_kw):
     if kind == "pid":
         return pb.PID(env, k, odom_kw)
+    if kind == "akf":
+        raise ValueError("akf needs its network: classical.load(path)")
     return Strong(env, k, odom_kw, online=kind == "kf")
 
 
@@ -212,6 +227,9 @@ def load(path, env, odom_kw):
     """Controller saved by this script, same gains on every robot."""
     d = torch.load(path, map_location=env.dev)
     env.cfg.action_scale = W_ACT
+    if d["kind"] == "akf":                                  # Kalman with learned noise scaling, hybrid_kf.py
+        from hybrid_kf import load_adaptive
+        return load_adaptive(d, env, odom_kw)
     return make(env, d["kind"], d["k"].to(env.dev).expand(env.n, -1), odom_kw)
 
 
