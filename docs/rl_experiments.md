@@ -3635,3 +3635,37 @@ Começa sozinha depois do `NIGHT21DONE`. Só avaliação, sem treino: kf3, kf4, 
 **Quanto ainda há para ganhar com RL?** (percurso do robô, `eval_n21_lab`) O kf4 faz 4,6 em `clean` e 5,0 em `nominal`: as imperfeições do piso nominal custam só ~0,4 de J. O que
 um controlador que se adapta poderia recuperar é da ordem da distância ao `clean`: mid_slip 1,1, patch 1,5, push 0,5, moving_obj 3,1, person 0,5. É uma estimativa, não um limite provado.
 O professor, com informação privilegiada, faz 7,0-7,8 ali, pior que o kf4; mas foi treinado no piso antigo e sem estes atrasos, então também não é um teto.
+
+## 2026-12-20 19:15 — night21 completo e night22 parcial: s23 passa no critério contra o kf4 por pouco
+
+**night21, `eval_n21` (percurso variado, 11 níveis), J médio**: ik 20,5; professor 7,0; pid3 26,0; kf3 5,2; **kf4 4,9**; s26 5,0; s27 5,0; **s28 4,9**. Empate kf4 × s28.
+O s26 ganha do kf4 em all_bad (4,7 × 5,6), blind (4,8 × 5,6) e mid_slip (4,8 × 6,2); o kf4 ganha em moving_obj (8,3 × 10,3) e person (4,4 × 5,6). O kf3 é o melhor em blind (4,4):
+o reajuste do kf4 para objetos em movimento custou nos níveis sem odometria e com escorregamento.
+
+**Ablação da vibração** (s26 × s26v, que ainda vê os canais de vibração; clean/nominal/mid_slip): com vibração 0,005 o s26 faz 4,6, o s26v 5,1 e o kf3 5,4; com 0,002, 4,3 / 4,8 / 4,1.
+Ver a vibração não ajudou em nenhum dos dois níveis; o s26 (sem esses canais) é melhor. O kf3 ganha com vibração baixa e perde com alta.
+
+**night22, percurso do robô, IMU na hora** (duas sementes de avaliação, ~341 robôs por controlador), J:
+
+| nível | kf3 | kf4 | s23 | s28 |
+|---|---|---|---|---|
+| clean | 5,3 / 5,3 | 4,7 / 4,8 | **4,3 / 4,4** | 5,8 / 5,9 |
+| nominal | 5,8 / 5,5 | 4,9 / 5,0 | **4,4 / 4,5** | 6,1 / 6,1 |
+| mid_slip | 6,4 / 6,1 | 5,6 / 5,7 | **5,0 / 5,0** | 7,1 / 7,2 |
+| patch | 6,5 / 6,6 | 5,9 / 6,0 | **5,1 / 5,0** | 6,8 / 6,8 |
+| push | 5,8 / 6,0 | 5,2 / 5,1 | **4,8 / 4,5** | 6,3 / 6,2 |
+| **média dos 5 (critério)** | 5,96 / 5,90 | 5,26 / 5,32 | **4,72 / 4,68** | 6,42 / 6,44 |
+| blind | 4,8 / 4,9 | 5,0 / 5,1 | 14,3 / 14,3 | 7,3 / 7,4 |
+| moving_obj | 11,9 / 11,9 | 7,7 / 7,4 | 18,9 / 18,1 | 7,8 / 7,5 |
+| person | 6,6 / 6,7 | 5,1 / 5,1 | 13,3 / 13,8 | 6,1 / 6,2 |
+| yaw_scale | 6,8 / 6,7 | 6,4 / 6,1 | 5,8 / 5,8 | 7,6 / 7,8 |
+| média dos 10 | 6,6 / 6,6 | 5,6 / 5,5 | 8,1 / 8,0 | 6,7 / 6,7 |
+
+* **Critério**: s23 − kf4 = 0,54 e 0,64 de J nas duas sementes → passa, mas por pouco (limiar 0,5). O s23 vai ao robô junto com o kf4.
+* O s23 é o melhor em todas as condições normais, mas quebra quando a odometria falha (blind, moving_obj, person: 13-19 contra 5-8). O kf4 é o mais equilibrado.
+* **IMU em pacotes** (`eval_n22_lab_batch`, clean/nominal/mid_slip): kf3 6,4; kf4 5,9; **s23 13,0** (cobra); s28 7,7. O s23 só pode ir ao robô com o fw 2.3.5 (IMU na hora).
+* `eval_n22` (percurso variado) parcial, 5 de 11 níveis: nominal kf4 3,7 × s23 3,4; blind 5,5 × 8,1; moving_obj 8,2 × 12,1.
+
+**Leitura estrutural** (por que os alunos empatam com o Kalman ajustado): o aluno é destilado de um professor que, no piso recalibrado, faz 7,0-7,6, pior que o kf4. O ajuste fino por PPO
+parte desse aluno e só corrige o que o kf já faz. Além disso, o problema é quase todo de estimação (de onde estou, em quem confiar), onde o Kalman está perto do ótimo com ruído aproximadamente
+gaussiano; a rede só tem vantagem quando o ruído não é gaussiano (odometria que falha). E o s23, especializado nas condições normais, não aprendeu a detectar a falha.
