@@ -3456,3 +3456,14 @@ em cm, depois da última passada pelo percurso:
   quadros são rejeitados na 1ª passada, sem causa conhecida.
 * **As 12 salas simuladas não valem**: a versão atual erra 30 cm (mediana, até 3 m) já no percurso simples, o que não acontece nas imagens reais. Não usar.
 * Próximo: gravar no lab percurso → explorar → mesmo percurso, sem pessoas, com OptiTrack, e repetir esta comparação; só então mudar o nó.
+
+## 2026-12-20 — GICP no laboratório: duas observações a testar, e revisão do rascunho do artigo
+
+* **Reflexo do padrão infravermelho** (operador): o piso do laboratório reflete o padrão do projetor. Pode explicar parte do GICP pior que no simulador, que não modela isso.
+  Hipótese não testada. Teste: cena parada, IR + profundidade, piso normal × coberto com material fosco, 3 repetições alternadas.
+* **Nuvem borrada** (orientador): um tripé parecia mais grosso que um braço e detalhes finos sumiam. Falta saber se é a câmera (já num quadro), a amostragem (passo 8: ~7 cm entre
+  pontos a 5 m, estimado) ou o mapa (voxel de 8 cm e quadros com pose errada). Teste: largura de um objeto conhecido em um quadro × no mapa.
+* O orientador considera a odometria fraca. Falta medir contra uma referência com fechamento de laço nas mesmas gravações.
+* **Correção de leitura das avaliações**: em `odom_stress.py --policies-only` os `--n-envs` robôs (2048) são **repartidos** entre os controladores, incluindo malha aberta e professor. O n por
+  controlador e nível é 2048 / nº de controladores, não 2048. Informar assim no artigo.
+* `yaw_scale` está **dentro** do treino dos alunos (sorteado em 30% dos casos, 0 a 35%); só `moving_obj` ficou de fora. Não chamar de OOD.
