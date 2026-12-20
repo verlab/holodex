@@ -3687,3 +3687,10 @@ No bb8, treino curto (512 robôs, 4 s, 4 episódios) roda (~11 s por episódio) 
 **Fila `night23`** (bb8, tmux `night23`, código `rl_v7`, começa depois do `NIGHT22DONE`, termina com `NIGHT23DONE`): `akf1` e `akf1b` (sementes 0 e 1, 4096 robôs, 300 episódios de 10 s)
 e depois a mesma avaliação da night22 com kf4, s23, akf1 e akf1b: percurso do robô (duas sementes), IMU em pacotes e percurso variado.
 Critério, decidido antes: o híbrido substitui o kf4 no robô se ganhar na média dos 10 níveis do percurso do robô nas duas sementes **e** não piorar mais que 0,3 em nenhum nível.
+
+## 2026-12-20 20:10 — fila `teacher12`: professor no piso recalibrado (bb8, tmux `teacher12`, log `teacher12.log`, termina com `TEACHER12DONE`)
+
+Começa depois do `NIGHT23DONE` (o híbrido tem prioridade). teacher12 = teacher10 com mais 600 iterações de PPO no piso recalibrado (`robot_chain=1 motor_kv=40`, rolamento 1e-4..2e-3), o
+resto igual à receita do teacher10. O `robot_chain` não muda o vetor privilegiado (só o `act_delay` mudaria), então dá para continuar do teacher10. Depois, teacher10 e teacher12 contra o kf4 no
+percurso do robô (clean, nominal, mid_slip, patch, push, moving_obj). Só vale destilar um aluno novo dele se o professor ganhar do kf4; hoje o teacher10 faz 7,0-7,6 ali, contra 5,0-5,6 do kf4.
+Teste curto no bb8 rodou de ponta a ponta.
