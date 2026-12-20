@@ -269,6 +269,30 @@ def test_mix3():
     print("mix3: OK")
 
 
+def test_mix4():
+    """mix_v=4 drags the pose in some segments only; mix_v=3 never does; the scheduled person moves it 60 cm."""
+    for v in (3, 4):
+        torch.manual_seed(6)
+        n = 2048
+        o, hit = Odom(**dict(ODOM_PRESETS["gicp_v2"], mix=True, mix_v=v, mem=True)), 0.0
+        for _ in range(500):
+            y = o(torch.zeros(n, 21), torch.zeros(n, 19), torch.rand(n) < 0.002)
+            assert torch.isfinite(y).all()
+            if torch.is_tensor(o.obj_v):
+                assert o.obj_v.max() <= 0.15 and o.obj_v.shape == (n,)
+                hit += (o.obj_v > 0).float().mean().item() / 500
+        print(f"mix_v={v}: moving object in {hit * 100:.1f}% of robot-steps")
+        assert 0.10 < hit < 0.20 if v == 4 else hit == 0
+    good = dict(ODOM_PRESETS["gicp_v2"], lost_p=0.0)
+    o = Odom(**dict(good, mem=True, sched=[(4.0, dict(good, obj_v=0.3)), (6.0, good)]))
+    for _ in range(500):
+        o(torch.zeros(n, 21), torch.zeros(n, 19), torch.zeros(n, dtype=torch.bool))
+    d = o.off[:, 1:].norm(dim=-1)
+    print(f"person: pose displaced {d.median():.2f} m")
+    assert (d - 0.6).abs().max() < 0.02
+    print("mix4: OK")
+
+
 if __name__ == "__main__":
     test_legacy_and_cadence()
     test_gicp_statistics()
@@ -276,3 +300,4 @@ if __name__ == "__main__":
     test_ideal_preset()
     test_gicp_v3_spin()
     test_mix3()
+    test_mix4()

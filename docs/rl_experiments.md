@@ -3559,3 +3559,22 @@ Piso recalibrado, atrasos do robô; 2048 robôs repartidos entre 9 controladores
 * Malha aberta termina com J 6,1 porque os erros do quadrado se cancelam; ao longo do caminho erra 7,3 cm (kf3 3,8). O simulador não tem a deriva de yaw do robô (2-3° por volta).
 * s23 é o melhor em 5 níveis, mas falha sem odometria (`blind`) e é o que oscila no robô com IMU atrasada.
 * Faltam `eval_n20_lab_b` (nos 3 níveis já prontos repete o resultado), `eval_n20` (10 níveis, com manchas, empurrões e `all_bad`) e os replays da cobra.
+
+## 2026-12-20 01:40 — fila `night21` (bb8, tmux `night21`, log `night21.log`, termina com `NIGHT21DONE`, código `rl_v6`)
+
+Começa sozinha depois do `NIGHT20DONE`. **Uma semente por ideia**: serve para escolher a receita, não para o resultado final do artigo.
+
+| ordem | o quê | para quê |
+|---|---|---|
+| 1 | `replay3_s23`, `replay3_s25` (sobre o kf3, `motor_kv=40`) | refazer a tabela da cobra no piso recalibrado |
+| 2 | `pid3`: PID simples ajustado nas mesmas condições | o artigo promete essa comparação |
+| 3 | **s27** = s26 + `--res-l2 1.0 --res-l2-calm` | não mexer no Kalman quando está tudo bem. No piso antigo (s21/s22) isso empatava no nominal e só perdia em `yaw_scale`, que o kf3 já resolve |
+| 4 | `kf4` + **s28** = s27 com objeto em movimento no treino (`--odom-mix-v 4`) | treinar onde o aluno ainda ganha; o Kalman é reajustado nas **mesmas** falhas |
+| 5 | `eval_n21_lab` (9 níveis), `eval_n21` (11 níveis) | pid3, kf3, kf4, s26, s27, s28 (256 robôs por controlador) |
+| 6 | **s26v** = s26 vendo os canais de vibração; `eval_vib_0.005` e `_0.002` | ablação isolada da vibração (só esse fator muda) |
+
+* `mix_v=4`: em 15% dos trechos a pose é arrastada a 2-15 cm/s numa direção fixa e fica deslocada. **`moving_obj` (5 cm/s) deixa de ser inédito para o s28 e o kf4**; continua inédito para os demais.
+* Novo nível `person`: a pose é arrastada 60 cm em 2 s e fica lá (no robô, uma pessoa causou 0,3-0,9 m). É mais rápido (30 cm/s) que qualquer falha do treino.
+* Critério, decidido antes de ver: s27/s28 servem se ficarem a ≤0,5 de J do melhor Kalman em clean/nominal/mid_slip/patch/push **e** ganharem em `moving_obj` ou `person` por mais de 1. Se
+  servirem, treinar mais duas sementes. Se não, o artigo fica com o resultado do Kalman.
+* Testado antes: os 7 testes de `test_odom.py` passam e a fila inteira rodou em versão curta.

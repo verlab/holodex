@@ -70,6 +70,8 @@ LEVELS2.update(LEVELS4)
 # added 2026-12-18: the real spin failure (gicp_v3): rotation-LOST from 0.3 rad/s, half of the losses silent (valid
 # stays 1, the yaw error stays); spin_silent: every loss silent. Held out: no student was trained with silent losses.
 LEVELS2.update(spin_fail=("gicp_v3", {}), spin_silent=("gicp_v3", dict(silent_p=1.0)))
+# 2026-12-20: someone crosses the view: the pose is dragged 60 cm in 2 s and stays there (on the robot: 0.3-0.9 m)
+LEVELS2.update(person=("gicp_v2", dict(sched=[(4.0, ("gicp_v2", dict(obj_v=0.3))), (6.0, GOOD)])))
 # 2026-12-18: the course run on the real robot (OptiTrack room), for the sim-vs-real table: 1 m legs at 0.25 m/s
 # (forward, left, back, right) and one 360 deg spin at 0.5 rad/s, each followed by 1 s at rest. Opt-in (--scen):
 # adding them to the default set would change every "all" average.

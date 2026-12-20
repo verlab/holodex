@@ -64,9 +64,9 @@ def main():
                          "Kalman controller when all is well, correct freely otherwise (2026-12-16, s20)")
     ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]",
                     help="any other EnvCfg field, e.g. tug_rate=0.1 tug_f=5,30 (a comma makes a tuple)")
-    ap.add_argument("--odom-mix-v", type=int, default=None, choices=(2, 3),
+    ap.add_argument("--odom-mix-v", type=int, default=None, choices=(2, 3, 4),
                     help="odometry quality draw (train_student.MIX/MIX3); 3 = real spin failures incl. silent GICP "
-                         "divergence (2026-12-18). Default: as in --init")
+                         "divergence (2026-12-18); 4 = 3 + a moving object dragging the pose. Default: as in --init")
     ap.add_argument("--kf", default="", help="other gains for the Kalman controller under the student (classical.py)")
     ap.add_argument("--save-every", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1)
@@ -153,6 +153,8 @@ def main():
             ok &= feat.lost == 0
         if torch.is_tensor(getattr(feat, "blind", None)):
             ok &= ~feat.blind
+        if torch.is_tensor(getattr(feat, "obj_v", None)):
+            ok &= feat.obj_v == 0
         ys = getattr(feat, "yaw_scale", 0.0)
         return ok & (ys == 0) if torch.is_tensor(ys) else ok & (ys == 0.0)
     new_log = not (resume and os.path.exists(os.path.join(a.out, "log.csv")))

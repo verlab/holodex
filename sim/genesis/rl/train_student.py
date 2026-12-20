@@ -230,6 +230,9 @@ MIX = dict(noise=(0.04, 0.12), pose_noise=(0.0005, 0.004), yaw_noise=(0.0005, 0.
 # relocalization jumps. lost_w_rate is narrowed because the per-radian hazard is lost_w_rate / lost_w_thresh.
 MIX3 = dict(MIX, lost_w_thresh=(0.7, 0.25), lost_w_rate=(0.0, 0.3), jump_pos=(0.03, 0.35), jump_yaw=(0.01, 0.25),
             silent_p=(0.0, 0.7), silent_miss=(0.2, 0.8), silent_pos=(0.0, 0.8))
+# mix_v=4 (2026-12-20): MIX3 + something moving in view: in 15% of the segments the pose is dragged at 2-15 cm/s in a fixed
+# direction and stays displaced. The levels moving_obj and person are then no longer / only partly held out.
+OBJ_P, OBJ_V = 0.15, (0.02, 0.15)
 MAX_DELAY = 8                          # [control steps] ring size when the delay varies (mix, sched)
 
 
@@ -248,8 +251,8 @@ class Odom:
     gicp_sim-calibrated model (distance/rotation drift, speed-dependent and degenerate-axis noise, single-frame
     rejections, rotation-driven LOST with heading-return recovery, and heavy-tailed relocalization jumps).
     yaw_scale: fraction of every rotation the scan matcher misses (real small_gicp, 2026-12-04: 0.15-0.37).
-    silent_p: fraction of LOST events that are silent divergences (see __init__). mix_v: 2 = MIX, 3 = MIX3.
-    obj_v [m/s]: pose and twist follow a moving object, constant direction per robot (held out: never trained on).
+    silent_p: fraction of LOST events that are silent divergences (see __init__). mix_v: 2 = MIX, 3 = MIX3, 4 = MIX3 + OBJ_V.
+    obj_v [m/s]: pose and twist follow a moving object, constant direction per robot (trained on only with mix_v=4).
     sched: [(from_s, params)], switches the parameters during the run (eval). mix: see MIX (training).
     mem: adds what a controller would remember through a loss: heading from the BNO re-anchored to the last valid pose,
     last valid position error, and the age of that reading.
@@ -307,9 +310,14 @@ class Odom:
         sel = u()
         q = torch.where(sel < 0.4, u(0.0, 0.2), torch.where(sel < 0.75, u(0.2, 0.8), u(0.7, 1.0)))
         new = {k: lo + (hi - lo) * (q * u(0.5, 1.5)).clamp(max=1.0)
-               for k, (lo, hi) in (MIX3 if self.mix_v == 3 else MIX).items()}
+               for k, (lo, hi) in (MIX3 if self.mix_v >= 3 else MIX).items()}
         new["lost_p"] = torch.where(sel < 0.4, 0.01, 0.8 * u() ** 3)
         new["yaw_scale"] = new["yaw_scale"] * (u() < 0.3)
+        if self.mix_v == 4:
+            new["obj_v"] = u(*OBJ_V) * (u() < OBJ_P)
+            ang = 2 * math.pi * u()
+            d = torch.stack([torch.cos(ang), torch.sin(ang)], -1)
+            self.obj_dir = d if self.obj_dir is None else torch.where(m[:, None], d, self.obj_dir)
         for k, v in new.items():
             old = getattr(self, k)
             setattr(self, k, torch.where(m, v, old) if torch.is_tensor(old) else v)
@@ -405,7 +413,7 @@ class Odom:
             if self.obj_dir is None:
                 ang = 2 * math.pi * torch.rand(n, device=dev)
                 self.obj_dir = torch.stack([torch.cos(ang), torch.sin(ang)], -1)
-            self.off = self.off + torch.nn.functional.pad(self.obj_v * self.dt * active[:, None] * self.obj_dir, (1, 0))
+            self.off = self.off + torch.nn.functional.pad(col(self.obj_v) * self.dt * active[:, None] * self.obj_dir, (1, 0))
 
         in_quiet = (self.lost > 0) & self.quiet & ~done
         if on(self.silent_p):
@@ -465,7 +473,7 @@ class Odom:
         if on(self.yaw_scale):
             tw_m = torch.cat([tw[:, :2], ((1 - self.yaw_scale) * tw[:, 2])[:, None]], -1)
         if on(self.obj_v):
-            tw_m = tw_m + torch.nn.functional.pad(self.obj_v * self.obj_dir, (0, 1))
+            tw_m = tw_m + torch.nn.functional.pad(col(self.obj_v) * self.obj_dir, (0, 1))
         quiet_now = (self.lost > 0) & self.quiet
         if on(self.silent_p):
             keep = torch.where(quiet_now, 1.0 - self.silent_miss, torch.ones_like(tw_m[:, 2]))
@@ -578,7 +586,7 @@ def main():
     ap.add_argument("--odom-drift", type=float, default=None, help="legacy pose random walk, rad and m per sqrt(s)")
     ap.add_argument("--odom-lost", type=float, default=None, help="baseline tracking-loss events per second")
     ap.add_argument("--odom-mix", action="store_true", help="odometry quality drawn per robot, changing mid-episode (MIX)")
-    ap.add_argument("--odom-mix-v", type=int, default=2, choices=(2, 3),
+    ap.add_argument("--odom-mix-v", type=int, default=2, choices=(2, 3, 4),
                     help="3 = MIX3: rotation-LOST from 0.25 rad/s, silent divergence, bigger jumps (real spin, 2026-12-18)")
     ap.add_argument("--mem", action="store_true", help="add the last valid heading/position and its age to the input")
     ap.add_argument("--kf", default="", help="tuned Kalman controller (classical.py) whose state joins the input; needs --mem")

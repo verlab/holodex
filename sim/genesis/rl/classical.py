@@ -227,6 +227,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--init", default="", help="start the search from these gains instead of the defaults")
     ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]", help="EnvCfg fields, e.g. robot_chain=1")
+    ap.add_argument("--odom-mix-v", type=int, default=2, choices=(2, 3, 4), help="as in train_student.py")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     from holodex_env import PRIV, EnvCfg, HolodexEnv
@@ -237,7 +238,7 @@ def main():
     env = HolodexEnv(a.n_envs, cfg.override(a.env), backend=a.backend, seed=a.seed)
     env.cmd_steps = 10 ** 9
     n, dev, ar = env.n, env.dev, torch.arange(env.n, device=env.dev)
-    odom_kw = dict(ODOM_PRESETS["gicp_v2"], mix=True)
+    odom_kw = dict(ODOM_PRESETS["gicp_v2"], mix=True, mix_v=a.odom_mix_v)
     spec = PARAMS["pid" if a.kind == "pid" else "strong"]
     mu = torch.tensor([math.log(v) for v, _ in spec.values()], device=dev)
     if a.init:
