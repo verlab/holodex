@@ -71,7 +71,7 @@ _Pendente._
   cd ~/holodex/modelos && tar cz runs | ssh orangepi@150.164.212.230 'mkdir -p ~/holodex_models && tar xz -C ~/holodex_models'
   ```
 - [ ] Previsões da seção 3.1 commitadas.
-- [ ] **Autorização do responsável para os movimentos novos:** 3 voltas com IMU em pacotes, viés de odometria, piso macio e peso lateral.
+- [ ] **Autorização do responsável para os movimentos novos:** 3 voltas com IMU em pacotes, viés de odometria, piso macio, peso lateral e **volta sozinho à marca** (`--auto-home`).
 
 ## 5. No dia
 
@@ -99,6 +99,13 @@ Tudo na Orange Pi: `cd ~/holodex && . .venv/bin/activate`. Uma pessoa fica **com
    python -m hwlab.runtime.lab_block D --floor lab --calib ~/holodex_runs/calib_mocap.json   # com o peso preso
    ```
    Para continuar de onde parou: `--from N`.
+   **Volta automática à marca:** com `--auto-home`, depois do Enter o robô anda sozinho até a marca (até 0,12 m/s, só com o OptiTrack) e
+   a rodada seguinte ainda pede o `y`. Recusa se estiver a mais de 80 cm ou 45°; se parar no meio, pôr à mão. Usar só depois deste teste:
+   ```bash
+   python -m hwlab.runtime.go_home --calib ~/holodex_runs/calib_mocap.json --dry-run   # só mede; mover o robô à mão e conferir
+   python -m hwlab.runtime.go_home --calib ~/holodex_runs/calib_mocap.json             # a 10 cm da marca, depois a 30 cm; conferir com trena
+   ```
+   Usar o mesmo modo (automático ou à mão) em todas as rodadas de um bloco. Não usar na lona com sabão.
 6. **Esperar o `[sync]`** antes de desligar a chave: em 18/12 uma rodada se perdeu por isso.
 7. Filmar pelo menos uma rodada de cada condição do bloco A, sem rostos.
 

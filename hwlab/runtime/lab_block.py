@@ -58,6 +58,7 @@ def main():
     ap.add_argument("--calib", default="")
     ap.add_argument("--rb-id", type=int, default=1)
     ap.add_argument("--bounds", type=float, default=0.0, help="[m] default 1.9; block C 2.1 (the students stray up to 50 cm in sim)")
+    ap.add_argument("--auto-home", action="store_true", help="after Enter the robot drives itself back to the mark (go_home.py)")
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
     R = runs(a.block, a.reps or (3 if a.block == "gauge" else 5), a.floor)
@@ -68,8 +69,12 @@ def main():
     if not a.calib:
         ap.error("--calib is needed to run")
     for i, r in enumerate(R[a.first - 1:], a.first):
-        if input(f"\n[{i}/{len(R)}] {r[0]}: robot on the mark, floor free? Enter = go on, q = stop: ").strip().lower() == "q":
+        ask = "THE ROBOT WILL DRIVE BACK TO THE MARK. Floor free, hand on the switch?" if a.auto_home else "robot on the mark, floor free?"
+        if input(f"\n[{i}/{len(R)}] {r[0]}: {ask} Enter = go on, q = stop: ").strip().lower() == "q":
             return print(f"to go on later: --from {i}")
+        if a.auto_home and subprocess.run([sys.executable, "-m", "hwlab.runtime.go_home", "--calib", a.calib, "--rb-id", str(a.rb_id)]).returncode:
+            if input("put the robot on the mark by hand. Enter = go on, q = stop: ").strip().lower() == "q":
+                return print(f"to go on later: --from {i}")
         rc = subprocess.run(command(*r, a)).returncode
         print(f"[{i}/{len(R)}] {r[0]}: " + ("ok" if rc == 0 else f"ABORTED or refused (code {rc}): write down why"))
 

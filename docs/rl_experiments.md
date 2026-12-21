@@ -3826,3 +3826,6 @@ o Kalman errado: o s25 foi treinado sobre o kf2 e o padrão do runtime é o kf. 
 
 **Fila `lab1`** (bb8, tmux `lab1`, código `rl_v9`, começa depois do `NIGHT24DONE`, termina com `LAB1DONE`): previsões dos blocos A a D para ik, kf4, s23, s24 e s25, dois sorteios. Só avaliação.
 A linha `EFF` (eficiência em malha aberta) confere com o já medido no robô: 0,974-0,978 de lado e 0,996-1,001 à frente em 18/12.
+
+**Volta automática à marca (ideia do operador):** `hwlab/runtime/go_home.py` e `lab_block.py --auto-home`. Só com o OptiTrack, até 0,12 m/s. Teste com robô simulado (cinemática simples, 400 partidas até 75 cm e 40°, strafe com
+eficiência de 0,6 a 1,0, atraso de 60 a 160 ms): 0 falhas, pior erro final 0,7 cm e 0,5°, pior tempo 11,6 s; de 30 cm, 4,4 s. Para sozinho com OptiTrack perdido e com rodas invertidas. **Não testado no robô.**
