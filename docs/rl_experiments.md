@@ -3772,3 +3772,32 @@ Observação sobre o akf1: o melhor checkpoint salvo é o do episódio 24. Nenhu
 
 Critério, decidido antes: o argumento de adaptabilidade vale se, nas duas formas de desajuste, o akf2 sobre o filtro desajustado fechar pelo menos metade da distância entre o kf4 desajustado e o kf4 ajustado, e ganhar do akfc desajustado. Isso precisa valer nas duas sementes (akf2 e akf2b). E ele não pode piorar mais que 0,3 em relação ao kf4 com o filtro ajustado.
 Estimativa: akfc e a primeira avaliação por volta das 17h20; akf2 por volta das 21h30; avaliações de desajuste às 23h20; akf2b e o fim, por volta das 04h30 de 22/12.
+
+## 2026-12-21 18:30 — resultado de `eval_n24_shift` (níveis fora das faixas de treino; kf4, akf1, akfc)
+
+Ajuste do akfc terminou às 16h40: J 6,1 no conjunto de cenários do CEM. Parâmetros finais: taxa da média a_r 0,07, lo 0,37 e qg 0,89, ou seja, adaptação lenta e quase completa nos q.
+
+Percurso do robô, semente 48. Cada célula: J (posição em cm / rumo em graus).
+
+| nível | ik | professor | kf4 | akf1 (híbrido) | akfc (adaptativo clássico) |
+|---|---|---|---|---|---|
+| nominal | 6,1 (1,9/2,4) | 7,6 (1,9/3,3) | 5,0 (1,9/1,7) | **4,9** (1,7/1,8) | 5,3 (1,6/2,1) |
+| moving_obj | **6,1** (1,9/2,4) | 7,5 (1,8/3,2) | 7,8 (4,6/1,8) | 6,9 (3,7/1,9) | 6,9 (3,1/2,2) |
+| mid_slip | 6,9 (3,2/2,1) | 7,5 (1,8/3,3) | **5,6** (2,5/1,8) | 5,9 (2,6/1,9) | 6,4 (2,6/2,2) |
+| gicp_noisy | 6,1 (1,9/2,4) | 7,3 (1,9/3,1) | **5,1** (1,5/2,0) | 5,3 (1,7/2,1) | 5,4 (1,4/2,3) |
+| gicp_slow | 6,1 (1,9/2,4) | 7,6 (1,8/3,3) | 5,0 (1,8/1,9) | **4,8** (1,5/1,9) | 5,4 (1,5/2,2) |
+| hi_slip | 18,1 (11,0/4,1) | 16,9 (11,7/3,0) | **7,5** (3,2/2,5) | 7,7 (3,2/2,5) | 10,0 (3,3/3,8) |
+| late_imu | 6,1 (1,9/2,4) | 8,1 (1,9/3,6) | 5,1 (1,9/1,8) | **4,9** (1,7/1,9) | 5,3 (1,6/2,1) |
+| late_motor | 5,6 (2,0/2,1) | 12,1 (3,5/4,9) | 5,5 (2,4/1,8) | **5,3** (2,1/1,8) | 6,3 (2,3/2,3) |
+| gyro_off | **6,1** (1,9/2,4) | 7,7 (1,9/3,3) | 17,1 (1,9/8,7) | 17,1 (1,6/8,9) | 20,3 (1,6/10,7) |
+| shift_all | 18,1 (11,0/4,1) | 18,1 (12,0/3,5) | 20,2 (2,8/10,0) | 20,1 (2,7/10,0) | 24,9 (2,8/12,6) |
+| média | 8,53 | 10,04 | 8,39 | **8,29** | 9,62 |
+
+**Leitura**:
+* O híbrido (akf1) empata com o kf4 nos níveis fora da faixa: a média é 8,29 contra 8,39, e quase toda a diferença vem de moving_obj (−0,9). Nos outros níveis as diferenças ficam entre −0,2 e +0,3, dentro do ruído de uma semente. Ele perde de leve em mid_slip (+0,3), hi_slip (+0,2) e gicp_noisy (+0,2). Treinado só com 25 episódios, o akf1 não generaliza melhor que o kf4 para condições novas, mas também não quebra.
+* O adaptativo clássico (akfc) é pior que o kf4 em quase tudo (média 9,62). Só empata com o akf1 em moving_obj (6,9), que é o caso que o casamento de covariância deveria resolver: inovações grandes por um tempo. Nos outros níveis, a adaptação lenta de q e R deixa o rumo pior (1,9-2,3° contra 1,7-1,9°). Em hi_slip (+2,5) e gyro_off (+3,2), aumentar q/R pelas inovações não corrige um erro de modelo, e piora. Para o paper: o baseline adaptativo clássico existe, foi ajustado com o mesmo CEM e não ajuda. Isso dá mais peso a qualquer ganho do akf2, mas também é um ponto a declarar: um adaptativo clássico mais elaborado (por exemplo, com estimação de viés) poderia se sair melhor.
+* **Ponto fraco dos três filtros: escala errada do giroscópio.** Com a escala 5% errada (gyro_off), kf4, akf1 e akfc ficam com 8,7-10,7° de rumo no fim do percurso, quase todo no lab_spin (17-21°), contra 2,4° do ik, que não usa o giroscópio. O filtro confia tanto no giroscópio que a correção de rumo do GICP não compensa o erro acumulado no giro. Nem a rede (só muda incertezas) nem a adaptação clássica (idem) consertam um erro de escala, porque o erro não aparece como ruído e sim como viés. No shift_all isso domina: os filtros têm a melhor posição (2,7-2,8 cm contra 11 cm do ik e 12 do professor), mas o rumo 10° faz o J deles ficar acima do ik. Consequência prática: calibrar a escala do giroscópio no robô real antes do teste, e declarar no paper que os filtros dependem dessa calibração. Um estado de escala no filtro é o conserto natural e pode virar trabalho futuro.
+* hi_slip (rolamento 3× acima da faixa) separa bem: ik 18,1 e professor 16,9 (11-12 cm de posição), contra kf4 7,5. Aqui o filtro com GICP vale muito, e o professor, que só viu a faixa de treino, não generaliza.
+* O professor é o pior em quase todos os níveis com motor atrasado (late_motor 12,1, rumo 4,9°). Isso já era conhecido: é sensível a atraso de comando.
+
+**akf2 em andamento** (iteração 150 de 300): na avaliação do treino, com filtros desajustados, 11,32/9,10 contra 11,15/9,06 do filtro sozinho. Até aqui, a rede não está recuperando o desajuste; o veredito fica para as avaliações de desajuste (`eval_n24_detune_*`).
