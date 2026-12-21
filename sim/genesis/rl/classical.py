@@ -37,6 +37,8 @@ PARAMS = dict(
                 dob=(3.0, 0.7),                                           # yaw disturbance observer [rad/s]
                 q_e=(0.03, 0.7), q_s=(0.1, 0.8), p_s=(0.25, 0.4),           # process noise; initial slip std
                 r_p=(0.02, 0.7), r_v=(0.15, 0.6), r_h=(0.01, 0.8), gate=(3.0, 0.3)))
+# classical adaptive Kalman (InnovAdaptive): strong + rate of the innovation averages, smallest multiplier, process gain
+PARAMS["akfc"] = dict(**PARAMS["strong"], a_r=(0.05, 0.6), lo=(0.3, 0.5), qg=(1.0, 0.8))
 
 
 
@@ -215,11 +217,49 @@ class Strong:
         self.P = self.P - K[:, :, None] * g[:, None, :]
 
 
+class InnovAdaptive(Strong):
+    """Classical adaptive Kalman, the baseline of the hybrid (hybrid_kf.py): same filter, the noises re-estimated online
+    from the innovations by covariance matching (Mehra 1970; Sage-Husa / Mohamed-Schwarz 1999 style), no learning.
+    Per channel (heading, position, velocity) a running mean c of innovation^2 / expected (1 when the noises are right):
+      R <- (c S - H P H') / R  times R  (the measurement noise that explains the innovations), within lo..20
+      q_e, q_s <- 1 + qg (c - 1) for position / velocity, within lo..20 (innovations too big: the model drifts more)
+    a_r (rate of the running means), lo and qg are tuned with the rest (classical.py --kind akfc).
+    kf4 already inflates R by its own surprise (mh, mp, >= 1); this adds shrinking and the process noise."""
+
+    def __init__(self, env, k, odom_kw, online=True):
+        self.ex = dict(zip(PARAMS["akfc"], k.T))
+        super().__init__(env, k[:, :len(PARAMS["strong"])], odom_kw, online)
+
+    def reset(self):
+        super().reset()
+        self.ch, self.cp, self.cv = (torch.ones(self.env.n, device=self.env.dev) for _ in range(3))
+        self.start.update(ch=self.ch.clone(), cp=self.cp.clone(), cv=self.cv.clone())
+
+    def _adapt(self, obs, msg, u, new, nu_h, nu_p, u_old):
+        p, ex, nf = self.p, self.ex, new.float()
+        a, lo = ex["a_r"].clamp(max=1.0) * nf, ex["lo"].clamp(max=1.0)
+        hh, Rh = self.Ph[:, 0, 0], p["r_h"] ** 2
+        pp, Rp = 0.5 * (self.P[:, 0, 0] + self.P[:, 1, 1]), p["r_p"] ** 2
+        vv = 0.5 * sum(u_old[:, i] ** 2 * self.P[:, 2 + i, 2 + i] for i in (0, 1))
+        Rv = p["r_v"] ** 2 * self.mp
+        nis_v = 0.5 * sum((msg[:, i] - u_old[:, i] * self.x[:, 2 + i]) ** 2 for i in (0, 1)) / (vv + Rv)
+        self.ch = self.ch + a * ((nu_h ** 2 / (hh + Rh)).clamp(max=25.0) - self.ch)
+        self.cp = self.cp + a * ((0.5 * (nu_p ** 2).sum(-1) / (pp + Rp)).clamp(max=25.0) - self.cp)
+        self.cv = self.cv + a * (nis_v.clamp(max=25.0) - self.cv)
+        cl = lambda m: torch.maximum(torch.minimum(m, torch.full_like(m, 20.0)), lo)  # noqa: E731
+        mh = cl((self.ch * (hh + Rh) - hh) / Rh)
+        mp = cl((self.cp * (pp + Rp) - pp) / Rp)
+        mv = cl((self.cv * (vv + Rv) - vv) / Rv)
+        return torch.stack([mh, mp, mv, cl(1 + ex["qg"] * (self.cp - 1)), cl(1 + ex["qg"] * (self.cv - 1))], -1)
+
+
 def make(env, kind, k, odom_kw):
     if kind == "pid":
         return pb.PID(env, k, odom_kw)
     if kind == "akf":
         raise ValueError("akf needs its network: classical.load(path)")
+    if kind == "akfc":
+        return InnovAdaptive(env, k, odom_kw)
     return Strong(env, k, odom_kw, online=kind == "kf")
 
 
@@ -235,7 +275,7 @@ def load(path, env, odom_kw):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--kind", choices=["pid", "pidff", "kf"], required=True)
+    ap.add_argument("--kind", choices=["pid", "pidff", "kf", "akfc"], required=True)
     ap.add_argument("--backend", default="cuda")
     ap.add_argument("--n-envs", type=int, default=8192)
     ap.add_argument("--sets", type=int, default=128, help="gain sets per generation")
@@ -257,10 +297,11 @@ def main():
     env.cmd_steps = 10 ** 9
     n, dev, ar = env.n, env.dev, torch.arange(env.n, device=env.dev)
     odom_kw = dict(ODOM_PRESETS["gicp_v2"], mix=True, mix_v=a.odom_mix_v)
-    spec = PARAMS["pid" if a.kind == "pid" else "strong"]
+    spec = PARAMS[{"pid": "pid", "akfc": "akfc"}.get(a.kind, "strong")]
     mu = torch.tensor([math.log(v) for v, _ in spec.values()], device=dev)
-    if a.init:
-        mu = torch.load(a.init, map_location=dev)["k"].to(dev).flatten().log()
+    if a.init:                                          # a shorter set (kf -> akfc) keeps the defaults of the rest
+        k0 = torch.load(a.init, map_location=dev)["k"].to(dev).flatten().log()
+        mu[:len(k0)] = k0
     sd0 = torch.tensor([s for _, s in spec.values()], device=dev)
     sd = sd0.clone()
     # commands per scenario and control step: every scenario runs at once, on different robots

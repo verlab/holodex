@@ -3742,3 +3742,33 @@ onde o ruído deixa de ser gaussiano. O akf1 pode ir ao robô ao lado do kf4, j�
 
 O retreino ajudou muito (−1,7 na média) e o professor passou a ganhar do kf4 em moving_obj, mas ainda perde na média e nos níveis normais. O erro final de rumo do professor caiu (lab_square 2,9 → 1,9), mas o de
 posição subiu (1,9 → 2,9). Pela regra decidida antes, não se destila aluno novo dele ainda. Ele é, no entanto, um professor bem melhor que o teacher10, e mais iterações provavelmente continuariam a melhorar.
+
+Observação sobre o akf1: o melhor checkpoint salvo é o do episódio 24. Nenhuma avaliação posterior foi melhor na soma dos dois grupos, então o akf1 avaliado tem só 25 episódios de treino.
+
+## 2026-12-21 16:15 — fila `night24`: adaptabilidade dos filtros (bb8, tmux `night24`, código `rl_v8`, termina com `NIGHT24DONE`)
+
+**Pergunta**: um filtro que não foi ajustado para aquele robô (como acontece ao ir do simulador para o robô real) se recupera melhor com a rede híbrida do que sem ela? E melhor do que um Kalman adaptativo clássico?
+
+**O que entrou no código**:
+* `classical.InnovAdaptive` (`--kind akfc`) é o baseline clássico: o mesmo filtro do kf4, com as incertezas reestimadas a cada leitura pelas inovações (casamento de covariância, Mehra 1970; estilo Sage-Husa/Mohamed-Schwarz), sem aprendizado. Por canal (rumo, posição, velocidade), uma média móvel c de inovação²/esperado leva R ao valor que explica as inovações, (c·S − HPH')/R vezes R, entre lo e 20. Os ruídos de processo q_e e q_s passam a 1 + qg·(c − 1). Os três parâmetros a mais (taxa da média, lo, qg) são ajustados junto com os outros por CEM, partindo do kf4, com os mesmos robôs e falhas. Com taxa zero, o resultado é idêntico ao do kf4 (teste com tensores: diferença de 3e-7).
+* `hybrid_kf.py --detune F --detune-slip S`: a cada episódio, cada robô recebe o filtro com todos os ruídos (q_e, q_s, p_s, r_p, r_v, r_h) multiplicados por um fator log-uniforme entre 1/F e F, e os priors de escorregamento (s0x, s0y) multiplicados por e^(±S). A rede não sabe quanto o filtro está errado e tem de descobrir isso pelas inovações. `hybrid_kf.py detune IN OUT --r R --q Q` grava um filtro desajustado de propósito (kf, akfc ou akf; a rede fica igual).
+* `odom_stress.py` ganhou níveis fora de todas as faixas de treino e ajuste:
+  * `gicp_noisy`: ruído do GICP ×3-4.
+  * `gicp_slow`: GICP a 7 Hz com 200 ms de atraso.
+  * `hi_slip`: rolamento 6e-3; a faixa de treino é 1e-4..2e-3.
+  * `late_imu`: IMU com 50-70 ms de atraso; a faixa é 5-30.
+  * `late_motor`: motores com 7-8 passos de atraso; a faixa é 2-6.
+  * `gyro_off`: escala do giroscópio 5% errada; a faixa é ±2%.
+  * `shift_all`: ruído do GICP, escorregamento, IMU e giroscópio fora da faixa ao mesmo tempo.
+
+**Fila** (percurso do robô, semente 48, piso recalibrado, IMU nova):
+1. Ajuste do akfc (~25 min).
+2. `eval_n24_shift`: kf4, akf1 e akfc nos níveis nominal, moving_obj e mid_slip e nos 7 níveis novos. Responde aos itens 1 e 4.
+3. `akf2`: híbrido treinado com `--detune 4 --detune-slip 0.15`, semente 0 (~4 h). Depois `eval_n24_shift2`, igual a `eval_n24_shift` com o akf2 incluído.
+4. `eval_n24_detune_rhi` e `eval_n24_detune_rlo`: kf4, akfc, akf1 e akf2 com o filtro desajustado de propósito, e o kf4 ajustado como referência. Níveis clean, nominal, mid_slip, patch, moving_obj e shift_all.
+   * rhi: confia 4× de menos no GICP e 4× demais no modelo (r ×4, q ×0,25).
+   * rlo: o contrário (r ×0,25, q ×4).
+5. `akf2b` (semente 1) e o mesmo teste de desajuste para ele.
+
+Critério, decidido antes: o argumento de adaptabilidade vale se, nas duas formas de desajuste, o akf2 sobre o filtro desajustado fechar pelo menos metade da distância entre o kf4 desajustado e o kf4 ajustado, e ganhar do akfc desajustado. Isso precisa valer nas duas sementes (akf2 e akf2b). E ele não pode piorar mais que 0,3 em relação ao kf4 com o filtro ajustado.
+Estimativa: akfc e a primeira avaliação por volta das 17h20; akf2 por volta das 21h30; avaliações de desajuste às 23h20; akf2b e o fim, por volta das 04h30 de 22/12.

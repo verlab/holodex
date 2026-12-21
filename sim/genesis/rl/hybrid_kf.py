@@ -17,6 +17,12 @@ Same robots, odometry faults and scenarios as classical.py tunes on; half the ro
   python sim/genesis/rl/hybrid_kf.py --kf runs/classical/kf4.pt --odom-mix-v 4 --rolling 1e-4 2e-3 \
       --env robot_chain=1 motor_kv=40 --out runs/akf1.pt
 Evaluate like the Kalman: odom_stress.py --policies-only --policy akf1:ctl@runs/akf1.pt
+
+Adaptation (2026-12-21): --detune F draws, per robot and episode, every noise of the filter (q_e, q_s, p_s, r_p, r_v, r_h)
+times a factor log-uniform in 1/F..F, and the slip priors (s0x, s0y) times e^(+-detune_slip): the network never knows
+how wrong its filter is and has to tell it from the innovations. A mis-tuned filter for the evaluation:
+  python sim/genesis/rl/hybrid_kf.py detune runs/classical/kf4.pt runs/classical/kf4_rhi.pt --r 4 --q 0.25
+(works for kind kf, akfc and akf: only the gains change, the network stays).
 """
 import argparse
 import math
@@ -35,6 +41,7 @@ from classical import PARAMS, W_ACT, Strong, wrap  # noqa: E402
 N_FEAT = 23
 N_OUT = 5                                                   # log multipliers of r_h^2, r_p^2, r_v^2, q_e^2, q_s^2
 LOG_MAX = 3.0                                               # multipliers within e^-3..e^3 (x0.05..x20)
+NOISES, SLIPS = ("q_e", "q_s", "p_s", "r_p", "r_v", "r_h"), ("s0x", "s0y")
 
 
 class AdaptNet(nn.Module):
@@ -114,6 +121,8 @@ def main():
     ap.add_argument("--rolling", type=float, nargs=2, default=(1e-4, 7e-3))
     ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]", help="EnvCfg fields, e.g. robot_chain=1")
     ap.add_argument("--odom-mix-v", type=int, default=4, choices=(2, 3, 4), help="as in train_student.py")
+    ap.add_argument("--detune", type=float, default=1.0, help="filter noises x 1/F..F per robot and episode (1: off)")
+    ap.add_argument("--detune-slip", type=float, default=0.0, help="slip priors x e^(+-this) per robot and episode")
     ap.add_argument("--eval-every", type=int, default=25)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True, help="also <out>.last while training; resumes from it")
@@ -129,6 +138,17 @@ def main():
     kd = torch.load(a.kf, map_location=dev)
     assert kd["kind"] == "kf", "start from a tuned Kalman (kind kf)"
     k = kd["k"].to(dev).expand(n, -1)
+    names = list(PARAMS["strong"])
+    lim = torch.zeros(len(names), device=dev)
+    lim[[names.index(q) for q in NOISES]] = math.log(a.detune)
+    lim[[names.index(q) for q in SLIPS]] = a.detune_slip
+
+    def gains(seed):
+        """the filter of each robot this episode: the tuned one, mis-tuned at random with --detune."""
+        if not lim.any():
+            return k
+        g = torch.Generator(device=dev).manual_seed(seed)
+        return k * (lim * (2 * torch.rand(n, len(names), device=dev, generator=g) - 1)).exp()
     net = AdaptNet(a.d).to(dev)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr)
     it0, last = 0, a.out + ".last"
@@ -156,7 +176,8 @@ def main():
         """-> mean J at the end (scenario robots, random-command robots), mean loss."""
         torch.manual_seed(seed)
         env.reset_idx(ar)
-        f = Adaptive(env, k, odom_kw, net) if use_net else Strong(env, k, odom_kw)
+        kk = gains(seed)
+        f = Adaptive(env, kk, odom_kw, net) if use_net else Strong(env, kk, odom_kw)
         obs, priv = env.observe()
         loss, tot, cnt = 0.0, 0.0, 0
         for t in range(T):
@@ -211,5 +232,26 @@ def main():
     print("AKFDONE", flush=True)
 
 
+def detune():
+    """detune IN OUT --r R --q Q [--slip S]: the controller of IN with every measurement noise (r_p, r_v, r_h) x R,
+    process noise and initial slip std (q_e, q_s, p_s) x Q and slip priors (s0x, s0y) x S; the rest (network) kept."""
+    ap = argparse.ArgumentParser(prog="hybrid_kf.py detune")
+    ap.add_argument("inp")
+    ap.add_argument("out")
+    ap.add_argument("--r", type=float, default=1.0)
+    ap.add_argument("--q", type=float, default=1.0)
+    ap.add_argument("--slip", type=float, default=1.0)
+    a = ap.parse_args(sys.argv[2:])
+    d = torch.load(a.inp, map_location="cpu")
+    names = list(PARAMS["akfc" if d["kind"] == "akfc" else "strong"])
+    k = d["k"].clone().reshape(-1)
+    for q in names:
+        f = a.r if q in ("r_p", "r_v", "r_h") else a.q if q in ("q_e", "q_s", "p_s") else a.slip if q in SLIPS else 1.0
+        k[names.index(q)] *= f
+    d["k"], d["detuned"] = k.reshape(d["k"].shape), dict(r=a.r, q=a.q, slip=a.slip, base=a.inp)
+    torch.save(d, a.out)
+    print("DETUNED", a.out, " ".join(f"{q}={v:.3g}" for q, v in zip(names, k.tolist())))
+
+
 if __name__ == "__main__":
-    main()
+    detune() if sys.argv[1:2] == ["detune"] else main()

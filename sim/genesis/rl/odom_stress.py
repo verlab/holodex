@@ -72,6 +72,15 @@ LEVELS2.update(LEVELS4)
 LEVELS2.update(spin_fail=("gicp_v3", {}), spin_silent=("gicp_v3", dict(silent_p=1.0)))
 # 2026-12-20: someone crosses the view: the pose is dragged 60 cm in 2 s and stays there (on the robot: 0.3-0.9 m)
 LEVELS2.update(person=("gicp_v2", dict(sched=[(4.0, ("gicp_v2", dict(obj_v=0.3))), (6.0, GOOD)])))
+# 2026-12-21: robots and sensors OUTSIDE every training and tuning range, to measure how the filters adapt (none of them
+# was tuned or trained here). GICP noise x3-4, GICP at 7 Hz with 200 ms latency, slip 3x above the range, IMU 50-70 ms
+# old (range 5-30), motors 7-8 steps late (range 2-6), gyro scale 5% off (range 2%), and all of them at once.
+NOISY = dict(noise=0.25, pose_noise=0.006, yaw_noise=0.006, speed_pos_noise=0.03, speed_yaw_noise=0.012)
+SHIFT = dict(roller_rolling_friction=(6e-3, 6e-3), imu_age=(0.05, 0.07), gyro_scale=(0.95, 0.95))
+LEVELS2.update(gicp_noisy=("gicp_v2", NOISY), gicp_slow=("gicp_v2", dict(hz=7.0, delay=10)),
+               hi_slip=("gicp_v2", {}, dict(roller_rolling_friction=(6e-3, 6e-3))),
+               late_imu=("gicp_v2", {}, dict(imu_age=(0.05, 0.07))), late_motor=("gicp_v2", {}, dict(motor_delay=(7, 8))),
+               gyro_off=("gicp_v2", {}, dict(gyro_scale=(0.95, 0.95))), shift_all=("gicp_v2", NOISY, SHIFT))
 # 2026-12-18: the course run on the real robot (OptiTrack room), for the sim-vs-real table: 1 m legs at 0.25 m/s
 # (forward, left, back, right) and one 360 deg spin at 0.5 rad/s, each followed by 1 s at rest. Opt-in (--scen):
 # adding them to the default set would change every "all" average.
