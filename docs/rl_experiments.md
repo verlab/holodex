@@ -3694,3 +3694,51 @@ Começa depois do `NIGHT23DONE` (o híbrido tem prioridade). teacher12 = teacher
 resto igual à receita do teacher10. O `robot_chain` não muda o vetor privilegiado (só o `act_delay` mudaria), então dá para continuar do teacher10. Depois, teacher10 e teacher12 contra o kf4 no
 percurso do robô (clean, nominal, mid_slip, patch, push, moving_obj). Só vale destilar um aluno novo dele se o professor ganhar do kf4; hoje o teacher10 faz 7,0-7,6 ali, contra 5,0-5,6 do kf4.
 Teste curto no bb8 rodou de ponta a ponta.
+
+## 2026-12-21 10:30 — night23 (Kalman híbrido) e teacher12 completos; eval_n22 completo
+
+**eval_n22 completo** (percurso variado, 11 níveis), média de J: kf3 5,19; **kf4 4,87**; s23 5,64; s28 5,01. O s23 ganha nos níveis normais (nominal 3,4 × 3,7; clean 3,3 × 4,0;
+mid_slip 4,8 × 6,3), mas perde onde a odometria falha (blind 8,1 × 5,5; moving_obj 12,1 × 8,2; person 9,5 × 4,4).
+
+**Treino do híbrido**: a avaliação fixa do treino quase não se mexeu. akf1 ficou em 6,46-6,52 (cenários) e 7,53-7,59 (aleatórios), e akf1b em 6,46-6,55 e 7,52-7,60. O kf4 sozinho faz 6,36 e 7,59.
+Nos cenários do treino, o híbrido ficou um pouco pior que o kf4 durante os 300 episódios. A perda do treino (erro de estimação) não é a mesma coisa que o J de controle, e a rede quase não aprendeu nada útil para ele.
+
+**Avaliação night23**, média de J por nível:
+
+| nível | kf4 (48/49) | s23 (48/49) | akf1 (48/49) | akf1b (48/49) |
+|---|---|---|---|---|
+| nominal | 4,8/4,9 | 4,7/4,5 | 4,7/4,9 | 5,0/4,9 |
+| blind | 5,0/5,2 | 14,4/14,2 | 5,1/5,1 | 5,2/5,2 |
+| yaw_scale | 5,8/6,0 | 5,9/5,7 | 5,7/5,8 | 5,9/6,1 |
+| moving_obj | 7,7/7,8 | 18,6/18,8 | **6,8/6,7** | 6,9/6,7 |
+| mid_slip | 5,6/5,6 | 5,1/5,2 | 5,7/5,8 | 5,6/5,7 |
+| clean | 4,6/4,6 | 4,5/4,5 | 4,5/4,6 | 4,7/4,8 |
+| patch | 5,8/6,1 | 5,2/5,1 | 5,7/6,0 | 5,9/6,0 |
+| push | 5,1/5,1 | 4,7/4,8 | 5,0/5,1 | 5,2/5,1 |
+| spin_silent | 5,0/5,2 | 5,2/5,1 | 4,9/5,0 | 5,0/5,1 |
+| person | 4,9/5,0 | 13,3/14,1 | 4,8/4,8 | 5,0/5,0 |
+| **média** | 5,43/5,55 | 8,16/8,20 | **5,29/5,38** | 5,44/5,46 |
+
+* IMU em pacotes (clean/nominal/mid_slip): kf4 5,70; s23 12,63; akf1 5,60; akf1b 5,83.
+* Percurso variado (11 níveis): kf4 4,90; s23 5,63; akf1 5,07; akf1b 5,08. O híbrido piora em mid_slip (7,4/7,6 × 6,3) e um pouco nos níveis normais (+0,3), e melhora em moving_obj (7,3 × 8,1).
+
+**Critério** (média dos 10 níveis nas duas sementes, nenhum nível pior que 0,3): **o akf1 passa**, com 5,29 × 5,43 e 5,38 × 5,55, e pior diferença +0,2 (mid_slip, semente 49). O akf1b não passa (5,44 × 5,43).
+O ganho é pequeno e vem quase só de moving_obj (−0,9 a −1,1). Nos outros níveis fica empatado com o kf4, dentro de ±0,2. No percurso variado ele é pior que o kf4 (5,07 × 4,90), por causa de mid_slip.
+Leitura: a rede aprendeu a desconfiar do GICP quando a inovação é anormal (objeto em movimento), o que o portão fixo do kf4 faz pior. Mas nas duas sementes ela não aprendeu nada além disso, e a escolha
+da semente pesa tanto quanto o ganho. Para o paper, isso é um resultado honesto: a melhor arquitetura híbrida mantém o Kalman em todos os níveis, sem as falhas do s23 sem odometria, e só ganha
+onde o ruído deixa de ser gaussiano. O akf1 pode ir ao robô ao lado do kf4, já que no pior caso empata com ele.
+
+**teacher12** (teacher10 com mais 600 iterações no piso recalibrado), percurso do robô, semente 48, J:
+
+| nível | teacher10 | teacher12 | kf4 |
+|---|---|---|---|
+| clean | 7,1 | 5,1 | 4,6 |
+| nominal | 7,5 | 6,0 | 5,0 |
+| mid_slip | 7,5 | 5,8 | 5,7 |
+| patch | 8,1 | 6,2 | 5,8 |
+| push | 7,6 | 6,1 | 5,1 |
+| moving_obj | 7,7 | **5,9** | 7,7 |
+| média | 7,58 | 5,85 | 5,65 |
+
+O retreino ajudou muito (−1,7 na média) e o professor passou a ganhar do kf4 em moving_obj, mas ainda perde na média e nos níveis normais. O erro final de rumo do professor caiu (lab_square 2,9 → 1,9), mas o de
+posição subiu (1,9 → 2,9). Pela regra decidida antes, não se destila aluno novo dele ainda. Ele é, no entanto, um professor bem melhor que o teacher10, e mais iterações provavelmente continuariam a melhorar.
