@@ -41,7 +41,7 @@ def runs(block, reps, floor):
 def command(tag, c, laps, extra, a):
     plan = "1:0,0,0;" + ";".join([LAP] * laps) + ";4:0,0,0"
     cmd = [sys.executable, "-m", "hwlab.runtime.run", "--controller", dict(ik="ik", kf4="kf").get(c, "student"),
-           "--odom", "optitrack", "--rb-id", str(a.rb_id), "--bounds", str(a.bounds), "--plan", plan, "--tag", tag, *extra]
+           "--odom", "optitrack", "--rb-id", str(a.rb_id), "--bounds", str(a.bounds or (2.1 if a.block == "C" else 1.9)), "--plan", plan, "--tag", tag, *extra]
     if c in KF:
         cmd += ["--kf", f"{M}/classical/{KF[c]}.pt"]
     if c.startswith("s"):
@@ -57,7 +57,7 @@ def main():
     ap.add_argument("--from", dest="first", type=int, default=1)
     ap.add_argument("--calib", default="")
     ap.add_argument("--rb-id", type=int, default=1)
-    ap.add_argument("--bounds", type=float, default=1.9)
+    ap.add_argument("--bounds", type=float, default=0.0, help="[m] default 1.9; block C 2.1 (the students stray up to 50 cm in sim)")
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
     R = runs(a.block, a.reps or (3 if a.block == "gauge" else 5), a.floor)

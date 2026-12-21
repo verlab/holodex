@@ -78,6 +78,7 @@ _Pendente._
 Tudo na Orange Pi: `cd ~/holodex && . .venv/bin/activate`. Uma pessoa fica **com a mão na chave** em toda rodada.
 
 1. **Área livre:** o robô chega a 1,41 m do início. Deixar 2 m para a frente e para a esquerda, e 0,6 m para trás e para a direita.
+   **No bloco C, 2,3 m e 1 m:** no simulador os alunos saem até 50 cm do caminho. Sem esse espaço, não rodar o bloco C.
 2. **Firmware e sensores**, sem movimento: conferir `fw 2.3.5` no `[p4]` e se `ctl` fica abaixo de 20 ms.
    ```bash
    python -m hwlab.runtime.run --controller student --ckpt ~/holodex_models/runs/s25/last.pt --kf ~/holodex_models/runs/classical/kf2.pt \
