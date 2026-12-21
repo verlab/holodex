@@ -13,6 +13,11 @@ Condition "trained" = none of it: the environment every policy was trained in.
 
   python sim/genesis/rl/real_replay.py --kf runs/classical/kf.pt --student s23:runs/s23/last.pt --out runs/real_replay/r.pt
   python sim/genesis/rl/real_replay.py --real robot_data/2026-12-18_tarde/holodex_runs
+
+Lab day (docs/protocolo_lab.md): several --student, --delays/--imu/--robot-only keep only those conditions, a level rrX is
+the evaluation floor with roller rolling friction X [m], --odom obj_v=0.05 is run.py's --odom-bias. The EFF lines (open
+loop: distance really covered / commanded, forward and sideways) place a real floor on the simulated scale; --real prints
+the same for the ik runs.
 """
 import argparse
 import glob
@@ -47,6 +52,19 @@ def metrics(err, yaw, lim, laps):
                 yaw_max=np.abs(y).max(0), yaw_end=y[-1], osc=np.sqrt(2 * Y[band].sum(0)) / len(y),
                 osc_hz=f[band][Y[band].argmax(0)], lim=100 * lim[i0:i1].mean(0), final=100 * err[-1],
                 over=100 * err[i1:i1 + round(0.5 / DT)].max(0))
+
+
+def efficiency(pos, yaw):
+    """Open loop, first lap: body-frame distance covered / commanded, (forward legs, sideways legs), first second of each
+    leg left out. pos: (T, n, 2) [m] in the start frame, yaw: (T, n) [rad]."""
+    d, h = np.diff(pos, axis=0), yaw[:-1]
+    body = np.cos(h) * d[..., 0] + np.sin(h) * d[..., 1], -np.sin(h) * d[..., 0] + np.cos(h) * d[..., 1]
+    out = [[], []]
+    for i, c in enumerate(SIDES):
+        ax = 0 if c[0] else 1
+        a, b = round((T0 + i * LAP / 4 + 1.0) / DT), round((T0 + (i + 1) * LAP / 4) / DT)
+        out[ax].append(body[ax][a:b].sum(0) / (c[ax] * (b - a) * DT))
+    return tuple(np.mean(x, 0) for x in out)
 
 
 def yaw_link(sent, yaw):
@@ -85,6 +103,9 @@ def real(root):
         for n in sorted({laps, 1}, reverse=True):
             m = metrics(err, yaw, lim, n)
             print(f"REAL {os.path.basename(d)} laps {n}: " + " ".join(f"{k} {m[k][0]:.1f}" for k in COLS))
+        if "_ik" in os.path.basename(d):
+            f, s = efficiency(T[:, None, :2], yaw)
+            print(f"EFF {os.path.basename(d)} forward {f[0]:.3f} sideways {s[0]:.3f}")
 
 
 def sim(a):
@@ -95,14 +116,15 @@ def sim(a):
     from odom_stress import LEVELS2
     from train_student import ODOM_PRESETS
     kw = {**ODOM_PRESETS["gicp_v2"], **dict.fromkeys(("drift_pos_m", "drift_yaw_m", "drift_yaw_rad", "degen_p", "reject_p",
-                                                      "lost_p", "lost_w_rate"), 0.0)}   # MocapOdom: rate, delay, noise only
-    name, ck = a.student.split(":")
+                                                      "lost_p", "lost_w_rate"), 0.0), **dict((k, float(v)) for k, v in (x.split("=") for x in a.odom))}   # MocapOdom: rate, delay, noise only
+    studs = [s.split(":") for s in a.student]
+    ds, imus = [int(x) for x in a.delays.split(",")], a.imu.split(",")
     trained = dict(ctl="", imu="none", d=0, lim=1e9, ramp=50.0)
     robot = lambda ctl, imu, d, lim=6.4: dict(ctl=ctl, imu=imu, d=d, lim=lim, ramp=30000 * 2 * math.pi / 6400)  # noqa: E731
-    cond = [robot("ik", "fresh", d) for d in (0, 1, 3, 4, 5)]
-    cond += [dict(robot("ik", "fresh", d), sine=3.0) for d in (0, 1, 3, 4, 5)]     # yaw sine: wheels -> yaw rate, as in lag_real.py
-    for c in ("kf", name):
-        cond += [dict(trained, ctl=c)] + [robot(c, i, d) for i in ("fresh", "batch") for d in (0, 1, 2, 3, 4, 5, 6)]
+    cond = [robot("ik", "fresh", d) for d in ds if d not in (2, 6) or a.robot_only]
+    cond += [] if a.robot_only else [dict(robot("ik", "fresh", d), sine=3.0) for d in ds if d not in (2, 6)]     # yaw sine: wheels -> yaw rate, as in lag_real.py
+    for c in ("kf", *(t for t, _ in studs)):
+        cond += ([] if a.robot_only else [dict(trained, ctl=c)]) + [robot(c, i, d) for i in imus for d in ds]
     G = len(cond)
     env = H.HolodexEnv(G * a.per, H.EnvCfg(dt=0.002, episode_s=1e5, roller_rolling_friction=(5e-3,) * 2, pos_err_max=1e9,
                                          friction_surface=(0.4, 1.2), com_shift_x=(-0.03, 0.03), com_shift_y=(0.0, 0.0),
@@ -110,10 +132,12 @@ def sim(a):
     n, dev = env.n, env.dev
     ar = torch.arange(n, device=dev)
     g = ar % G
-    ctl = ["ik", "kf", name]
+    ctl = ["ik", "kf", *(t for t, _ in studs)]
     acts = [load_policy("", env), classical.load(a.kf, env, kw)]
     assert env.cfg.action_scale == 10.0
-    acts.append(load_policy(ck, env, kw))
+    for _, ck in studs:
+        acts.append(load_policy(ck, env, kw))
+        assert env.cfg.action_scale == 10.0
     scale = env.cfg.action_scale
     assert scale == 10.0
     col = lambda f, t=torch.float32: torch.tensor([f(c) for c in cond], device=dev, dtype=t)[g]  # noqa: E731
@@ -128,7 +152,7 @@ def sim(a):
     res = {}
     print("SIM level ctl imu d limit | " + " ".join(COLS) + " (median [p10 p90] over robots)")
     for lev in a.levels.split(","):
-        ph = LEVELS2[lev][2] if len(LEVELS2[lev]) > 2 else {}
+        ph = dict(roller_rolling_friction=(float(lev[2:]),) * 2) if lev.startswith("rr") else LEVELS2[lev][2] if len(LEVELS2[lev]) > 2 else {}
         for k, v in {**phys0, **ph}.items():
             setattr(env.cfg, k, v)
         env._resample_rolling()
@@ -151,7 +175,7 @@ def sim(a):
         for k, cmd in enumerate(cmds):
             e = priv[:, H.PRIV["pos_err"]].norm(dim=-1)
             q = env.robot.get_pos()[:, :2] - p0
-            P.append(torch.stack([c0 * q[:, 0] + s0 * q[:, 1], -s0 * q[:, 0] + c0 * q[:, 1]], -1)[:8 * G].cpu())
+            P.append(torch.stack([c0 * q[:, 0] + s0 * q[:, 1], -s0 * q[:, 0] + c0 * q[:, 1]], -1).cpu())
             E.append(e.cpu())
             Y.append(priv[:, H.PRIV["heading_err"]][:, 0].cpu())
             # --- what the controller on the robot sees
@@ -187,6 +211,10 @@ def sim(a):
                 q = np.array([yaw_link(res[lev]["sent"][50:, i], Y[50:, i]) for i in range(j, n, G)])
                 print(f"LINK {lev} d {c['d']} wheels -> yaw rate at {SNAKE_HZ} Hz: lag {np.median(q[:, 0]):.0f} ms gain "
                       f"{np.median(q[:, 1]):.2f}", flush=True)
+        for j, c in enumerate(cond):
+            if c["ctl"] == "ik" and "sine" not in c:
+                f, s = (np.percentile(x, (50, 10, 90)) for x in efficiency(res[lev]["pos"][:, j::G], Y[:, j::G]))
+                print(f"EFF {lev} d {c['d']} forward {f[0]:.3f} [{f[1]:.3f} {f[2]:.3f}] sideways {s[0]:.3f} [{s[1]:.3f} {s[2]:.3f}]", flush=True)
         for laps in sorted({a.laps, 1}, reverse=True):
             M = metrics(E, Y, L, laps)
             for j, c in enumerate(cond):
@@ -204,7 +232,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--real", default="", help="folder with the robot's runs: print their numbers and stop")
     ap.add_argument("--kf")
-    ap.add_argument("--student", help="TAG:CKPT")
+    ap.add_argument("--student", action="append", default=[], help="TAG:CKPT, repeatable")
+    ap.add_argument("--delays", default="0,1,2,3,4,5,6", help="motor delays [control steps]; the robot is at ~3.4")
+    ap.add_argument("--imu", default="fresh,batch")
+    ap.add_argument("--robot-only", action="store_true", help="skip the yaw sine and the 'trained' conditions")
+    ap.add_argument("--odom", nargs="*", default=[], metavar="KEY=V", help="odometry fields on top of the OptiTrack-like one")
     ap.add_argument("--levels", default="clean,low_slip")
     ap.add_argument("--per", type=int, default=80, help="robots per condition")
     ap.add_argument("--laps", type=int, default=3)

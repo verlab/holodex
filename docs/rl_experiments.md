@@ -3797,7 +3797,32 @@ Percurso do robô, semente 48. Cada célula: J (posição em cm / rumo em graus)
 * O híbrido (akf1) empata com o kf4 nos níveis fora da faixa: a média é 8,29 contra 8,39, e quase toda a diferença vem de moving_obj (−0,9). Nos outros níveis as diferenças ficam entre −0,2 e +0,3, dentro do ruído de uma semente. Ele perde de leve em mid_slip (+0,3), hi_slip (+0,2) e gicp_noisy (+0,2). Treinado só com 25 episódios, o akf1 não generaliza melhor que o kf4 para condições novas, mas também não quebra.
 * O adaptativo clássico (akfc) é pior que o kf4 em quase tudo (média 9,62). Só empata com o akf1 em moving_obj (6,9), que é o caso que o casamento de covariância deveria resolver: inovações grandes por um tempo. Nos outros níveis, a adaptação lenta de q e R deixa o rumo pior (1,9-2,3° contra 1,7-1,9°). Em hi_slip (+2,5) e gyro_off (+3,2), aumentar q/R pelas inovações não corrige um erro de modelo, e piora. Para o paper: o baseline adaptativo clássico existe, foi ajustado com o mesmo CEM e não ajuda. Isso dá mais peso a qualquer ganho do akf2, mas também é um ponto a declarar: um adaptativo clássico mais elaborado (por exemplo, com estimação de viés) poderia se sair melhor.
 * **Ponto fraco dos três filtros: escala errada do giroscópio.** Com a escala 5% errada (gyro_off), kf4, akf1 e akfc ficam com 8,7-10,7° de rumo no fim do percurso, quase todo no lab_spin (17-21°), contra 2,4° do ik, que não usa o giroscópio. O filtro confia tanto no giroscópio que a correção de rumo do GICP não compensa o erro acumulado no giro. Nem a rede (só muda incertezas) nem a adaptação clássica (idem) consertam um erro de escala, porque o erro não aparece como ruído e sim como viés. No shift_all isso domina: os filtros têm a melhor posição (2,7-2,8 cm contra 11 cm do ik e 12 do professor), mas o rumo 10° faz o J deles ficar acima do ik. Consequência prática: calibrar a escala do giroscópio no robô real antes do teste, e declarar no paper que os filtros dependem dessa calibração. Um estado de escala no filtro é o conserto natural e pode virar trabalho futuro.
+  * **Correção (2026-12-21 19:45):** o filtro **já tem** um estado de escala do giroscópio (`kg` em `classical.Strong`), com desvio inicial fixo de 1,2%, que o CEM não ajusta. Com erro de 5% (mais de 4 desvios) ele aprende devagar demais. Além disso, a escala real já foi medida: −0,9 a −1,7% (2026-12-15 e 2026-12-18), dentro da faixa de treino de ±2%. O `gyro_off` é 3 a 5 vezes pior que o robô, então não deve ser apresentado como a fraqueza principal dos filtros.
 * hi_slip (rolamento 3× acima da faixa) separa bem: ik 18,1 e professor 16,9 (11-12 cm de posição), contra kf4 7,5. Aqui o filtro com GICP vale muito, e o professor, que só viu a faixa de treino, não generaliza.
 * O professor é o pior em quase todos os níveis com motor atrasado (late_motor 12,1, rumo 4,9°). Isso já era conhecido: é sensível a atraso de comando.
 
 **akf2 em andamento** (iteração 150 de 300): na avaliação do treino, com filtros desajustados, 11,32/9,10 contra 11,15/9,06 do filtro sozinho. Até aqui, a rede não está recuperando o desajuste; o veredito fica para as avaliações de desajuste (`eval_n24_detune_*`).
+
+## 2026-12-21 20:00 — direção do artigo, teto do Kalman e fila `lab1`
+
+**Decisão (operador):** o esforço passa do treino para o robô. Protocolo com previsões registradas antes: `docs/protocolo_lab.md`. Tese a testar: atraso e atrito dos roletes pesam mais no resultado
+do que a escolha entre controle aprendido e clássico. Literatura que sustenta o enquadramento: Greenberg et al., NeurIPS 2023 (arXiv 2310.00675: a vantagem da rede sobre o Kalman some quando ele também é
+otimizado); Kunapuli et al., RSS 2025 (arXiv 2506.17832: RL e controle clássico quase empatam em comparação justa, só em simulação); Song et al., Science Robotics 2023 (arXiv 2310.10943: o RL ganha por otimizar
+um objetivo melhor); arXiv 2611.24800 (simulação e hardware pareados em Ackermann, 5 rodadas por condição).
+
+**Teto do kf4** (`ceiling_probe.py`, `runs/eval_ceiling_lab.txt`, percurso do robô, semente 48, ~256 robôs por controlador; parcial). `oracle` = mesmos ganhos, com posição e rumo verdadeiros:
+
+| nível | kf4 | oracle | kf4, desvio inicial da escala do giroscópio 3% / 6% |
+|---|---|---|---|
+| nominal | 4,9 | **1,9** | 5,0 / 5,5 |
+| moving_obj | 7,7 | **1,9** | 7,6 / 8,2 |
+| mid_slip | 5,6 | **1,2** | (ver txt) / 6,2 |
+
+* Há espaço acima do kf4, e ele é de **estimação**: quase todo o ganho no nominal é rumo no giro de 360° (3,0° → 0,3°). É um limite que nenhum sensor do robô atinge, e o híbrido, que atua na estimação, não o reduziu.
+* Hipótese em teste (`runs/eval_ceiling_cal.txt`): a causa é a escala do giroscópio, sorteada em ±2% por robô, que se calibra uma vez. Alargar a incerteza inicial dela no filtro não ajuda.
+
+**Runtime do robô:** `--imu-batch` (IMU em pacotes de 112 ms por software), `--odom-bias` (deriva falsa na pose do OptiTrack; a verdade gravada fica limpa), `lab_block.py` (ordem alternada das rodadas) e uma trava que recusa um aluno com
+o Kalman errado: o s25 foi treinado sobre o kf2 e o padrão do runtime é o kf. Testado sem robô (idade máx. da IMU 100 ms, 90 pacotes em 10 s; viés = v·t na pose e no twist, nos dois rumos). **Não testado na Orange Pi.**
+
+**Fila `lab1`** (bb8, tmux `lab1`, código `rl_v9`, começa depois do `NIGHT24DONE`, termina com `LAB1DONE`): previsões dos blocos A a D para ik, kf4, s23, s24 e s25, dois sorteios. Só avaliação.
+A linha `EFF` (eficiência em malha aberta) confere com o já medido no robô: 0,974-0,978 de lado e 0,996-1,001 à frente em 18/12.

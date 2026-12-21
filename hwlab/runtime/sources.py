@@ -135,6 +135,22 @@ class ImuFrame:
         return [s * v[i] for i, s in self.map]
 
 
+class HeldImu:
+    """The IMU as fw 2.3.4 delivered it, with any firmware: a new packet every 112 ms, held in between (real_replay.py's
+    imu "batch"). latest: function giving kind -> (host time, values). Sample times stay true, so the logs show the age."""
+    PERIOD = 0.112
+
+    def __init__(self, latest, clock=time.time):
+        self.latest, self.clock, self.next_t, self.held = latest, clock, None, None
+
+    def __call__(self):
+        now = self.clock()
+        if self.next_t is None or now >= self.next_t:
+            self.held = self.latest()
+            self.next_t = now + self.PERIOD if self.next_t is None or now - self.next_t > self.PERIOD else self.next_t + self.PERIOD
+        return self.held
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Odometry sources: poll(now) -> list of readings dict(t, x, y, yaw, vx, vy, wz, valid), newest last.
 
@@ -224,13 +240,14 @@ class MocapOdom:
     name = "optitrack"
 
     def __init__(self, server, rb_id, rb_yaw_deg=0.0, hz=20.0, delay_ms=0.0, noise=None, local="0.0.0.0",
-                 multicast="", up="y", version=None, raw_path=None, seed=0, rb_offset=(0.0, 0.0)):
+                 multicast="", up="y", version=None, raw_path=None, seed=0, rb_offset=(0.0, 0.0), bias=(0.0, 0.0)):
         sys.path.insert(0, os.path.join(HERE, ".."))
         from natnet import NatNetClient
         self.rb_id, self.off = rb_id, math.radians(rb_yaw_deg)
         self.fit = PlanarFit(rb_id, up)                  # used once start() has the marker pattern
         self.rb_offset = rb_offset                       # pivot seen from the robot's centre, robot axes (calib_mocap.py)
         self.hz, self.delay, self.noise = hz, delay_ms / 1e3, noise
+        self.bias, self.bias_t0 = bias, None             # [m/s], start frame: false drift, as Odom's obj_v (never in truth())
         self.rng = random.Random(seed)
         self.mc = NatNetClient(server, local, multicast or None, up=up, version=version, raw_path=raw_path)
         self.info = self.mc.connect()
@@ -278,7 +295,13 @@ class MocapOdom:
         dx, dy = s["x"] - x0, s["y"] - y0
         return c * dx + si * dy, -si * dx + c * dy, math.remainder(s["yaw"] - h0, 2 * math.pi)
 
+    def add_bias(self, r):
+        """A false constant drift of the pose since the first poll, and of the measured twist."""
+        T, (bx, by), c, s = max(0.0, r["t"] - self.bias_t0), self.bias, math.cos(r["yaw"]), math.sin(r["yaw"])
+        r.update(x=r["x"] + bx * T, y=r["y"] + by * T, vx=r["vx"] + c * bx + s * by, vy=r["vy"] - s * bx + c * by)
+
     def poll(self, now):
+        self.bias_t0 = now if self.bias_t0 is None else self.bias_t0
         s = self.raw()
         if s is not None and now >= self.next_t and s["t"] != (self.prev or {}).get("t"):
             self.next_t = max(self.next_t + 1.0 / self.hz, now - 0.5 / self.hz)
@@ -293,12 +316,14 @@ class MocapOdom:
                     wz = math.remainder(yaw - self.prev["yaw"], 2 * math.pi) / dt
                 r = dict(t=s["t"], x=x, y=y, yaw=yaw, vx=vx, vy=vy, wz=wz, valid=True)
                 self.prev = dict(t=s["t"], x=x, y=y, yaw=yaw)
+                if any(self.bias):
+                    self.add_bias(r)
                 if self.noise:
                     n, v = self.noise, math.hypot(vx, vy)
                     g = self.rng.gauss
-                    r.update(vx=vx + g(0, n["noise"]), vy=vy + g(0, n["noise"]), wz=wz + g(0, n["noise"]),
-                             x=x + g(0, n["pose_noise"] + n["speed_pos_noise"] * v),
-                             y=y + g(0, n["pose_noise"] + n["speed_pos_noise"] * v),
+                    r.update(vx=r["vx"] + g(0, n["noise"]), vy=r["vy"] + g(0, n["noise"]), wz=r["wz"] + g(0, n["noise"]),
+                             x=r["x"] + g(0, n["pose_noise"] + n["speed_pos_noise"] * v),
+                             y=r["y"] + g(0, n["pose_noise"] + n["speed_pos_noise"] * v),
                              yaw=yaw + g(0, n["yaw_noise"] + n["speed_yaw_noise"] * v))
             else:
                 r = dict(t=s["t"], x=0.0, y=0.0, yaw=0.0, vx=0.0, vy=0.0, wz=0.0, valid=False)

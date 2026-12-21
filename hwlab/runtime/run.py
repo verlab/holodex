@@ -158,6 +158,9 @@ def main():
     ap.add_argument("--mocap-hz", type=float, default=20.0, help="readings per second given to the controller")
     ap.add_argument("--mocap-delay-ms", type=float, default=80.0, help="extra delivery delay (camera-like)")
     ap.add_argument("--mocap-noise", choices=("none", "gicp_v2"), default="gicp_v2")
+    ap.add_argument("--odom-bias", default="0,0", help="[m/s] vx,vy: false drift added to the OptiTrack given to the controller "
+                    "(--odom optitrack only; the truth in the log stays clean)")
+    ap.add_argument("--imu-batch", action="store_true", help="IMU held in packets of 112 ms, as fw 2.3.4 did")
     ap.add_argument("--imu-axes", default="x,y,z", help="robot axes from BNO086 axes, e.g. '-y,x,z'")
     ap.add_argument("--no-imu", action="store_true", help="bench only (needs --dry-run): IMU at rest, level")
     ap.add_argument("--bounds", type=float, default=1.5, help="[m] abort beyond this distance from the start (mocap)")
@@ -175,6 +178,11 @@ def main():
         ap.error("--no-imu only with --dry-run")
     if a.record and a.odom != "gicp":
         ap.error("--record needs --odom gicp")
+    bias = tuple(float(x) for x in a.odom_bias.split(","))
+    if len(bias) != 2 or math.hypot(*bias) > 0.1:
+        ap.error("--odom-bias: two values, at most 0.1 m/s")
+    if any(bias) and a.odom != "optitrack":
+        ap.error("--odom-bias needs --odom optitrack")
     plan = parse_plan(a.plan)
     cal, rb_offset = None, (0.0, 0.0)
     if a.calib:
@@ -252,7 +260,7 @@ def main():
             odom = sources.MocapOdom(a.mocap, a.rb_id, a.rb_yaw_deg, a.mocap_hz, a.mocap_delay_ms,
                                      sources.GICP_V2_NOISE if a.mocap_noise == "gicp_v2" else None,
                                      multicast=a.multicast, up=a.up, version=ver,
-                                     raw_path=os.path.join(run, "natnet.bin"), rb_offset=rb_offset)
+                                     raw_path=os.path.join(run, "natnet.bin"), rb_offset=rb_offset, bias=bias)
             meta["natnet"] = odom.info
         elif a.odom == "gicp":
             odom = sources.GicpOdom(imu_frame=imu_frame)
@@ -293,7 +301,7 @@ def main():
                   f"{math.degrees(math.remainder(h - mh, 2 * math.pi)):+.1f} deg from the mark")
         rest = lambda: {"G": (time.time(), [0.0, 0.0, 0.0]), "A": (time.time(), [0.0, 0.0, 9.81]),  # noqa: E731
                         "Q": (time.time(), [0.0, 0.0, 0.0, 1.0])}
-        imu_now = rest if a.no_imu else p4.imu_latest
+        imu_now = rest if a.no_imu else sources.HeldImu(p4.imu_latest) if a.imu_batch else p4.imu_latest
         yaw0 = sources.quat_yaw(imu_now()["Q"][1])
         with open(os.path.join(run, "meta.json"), "w") as f:
             json.dump(meta, f, indent=1, default=str)

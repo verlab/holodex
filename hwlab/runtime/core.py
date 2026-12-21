@@ -172,6 +172,9 @@ class StudentController:
     def __init__(self, ck_path, kf_path, onnx=False):
         ck = torch.load(ck_path, map_location="cpu", weights_only=False)
         assert ck.get("odom") and not ck.get("motion"), "odometry students only"
+        want = ck["odom"].get("kf")                 # the student corrects THIS Kalman; another one runs, but it is not the trained system
+        if want and os.path.basename(want) != os.path.basename(kf_path):
+            raise ValueError(f"{ck_path} was trained on {os.path.basename(want)}, not {os.path.basename(kf_path)}: pass --kf .../{os.path.basename(want)}")
         self.ck, self.action_scale = ck, ck.get("action_scale", 5.0)
         self.st = Student(ck["arch"], ck["n_obs"], ck["n_act"], ck["hist"], ck.get("d", 128), ck.get("layers", 2),
                           ck.get("std_floor", 0.0), ck.get("residual", False), ck.get("drop", ())).eval()

@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Runs one block of the lab protocol (docs/protocolo_lab.md): the controllers in a fixed, shuffled order, one run.py each.
+
+  python -m hwlab.runtime.lab_block A --list                    # the order, nothing else
+  python -m hwlab.runtime.lab_block A --calib ~/holodex_runs/calib_mocap.json
+  python -m hwlab.runtime.lab_block B --floor eva --calib ...   # --floor names the floor in the run's folder
+  python -m hwlab.runtime.lab_block A --from 7 --calib ...      # go on from run 7
+
+Before every run it waits for Enter (robot back on the mark); run.py then asks again before ENABLE. A run that aborts is
+kept and is NOT repeated by itself: it is a result. Blocks: gauge (open loop, measures the floor), A (IMU delay), B (floor),
+C (false odometry drift), D (weight on one side: same runs as B with the weight on)."""
+import argparse
+import os
+import random
+import shlex
+import subprocess
+import sys
+
+M = os.path.expanduser("~/holodex_models/runs")
+KF = {"kf4": "kf4", "s23": "kf", "s25": "kf2"}                    # each student with the Kalman it was trained on
+LAP = "4:0.25,0,0;4:0,0.25,0;4:-0.25,0,0;4:0,-0.25,0"
+BIAS = ("0.05,0", "0,0.05", "-0.05,0", "0,-0.05", "0.035,0.035")  # block C: one direction per round, the same for all
+
+
+def runs(block, reps, floor):
+    """-> [(tag, controller, laps, extra arguments)]: every round has each condition once, in a new order (fixed seed)"""
+    conds = dict(gauge=[("ik", ())], B=[(c, ()) for c in ("ik", "kf4", "s23", "s25")], C=[(c, ()) for c in ("kf4", "s23", "s25")],
+                 A=[("ik", ())] + [(c, x) for c in ("kf4", "s23", "s25") for x in ((), ("--imu-batch",))])
+    conds["D"] = conds["B"]
+    rng, out = random.Random("holodex " + block + floor), []
+    for r in range(reps):
+        cs = list(conds[block])
+        rng.shuffle(cs)
+        for c, x in cs:
+            x = x + ("--odom-bias=" + BIAS[r % len(BIAS)],) if block == "C" else x
+            mode = "_batch" if "--imu-batch" in x else ""
+            out.append((f"sq{block}_{floor}_{c}{mode}_r{r + 1}", c, 3 if block == "A" else 1, x))
+    return out
+
+
+def command(tag, c, laps, extra, a):
+    plan = "1:0,0,0;" + ";".join([LAP] * laps) + ";4:0,0,0"
+    cmd = [sys.executable, "-m", "hwlab.runtime.run", "--controller", dict(ik="ik", kf4="kf").get(c, "student"),
+           "--odom", "optitrack", "--rb-id", str(a.rb_id), "--bounds", str(a.bounds), "--plan", plan, "--tag", tag, *extra]
+    if c in KF:
+        cmd += ["--kf", f"{M}/classical/{KF[c]}.pt"]
+    if c.startswith("s"):
+        cmd += ["--ckpt", f"{M}/{c}/last.pt"]
+    return cmd + (["--calib", a.calib] if a.calib else [])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("block", choices=("gauge", "A", "B", "C", "D"))
+    ap.add_argument("--floor", default="lab")
+    ap.add_argument("--reps", type=int, default=0, help="rounds; default 5 (gauge: 3)")
+    ap.add_argument("--from", dest="first", type=int, default=1)
+    ap.add_argument("--calib", default="")
+    ap.add_argument("--rb-id", type=int, default=1)
+    ap.add_argument("--bounds", type=float, default=1.9)
+    ap.add_argument("--list", action="store_true")
+    a = ap.parse_args()
+    R = runs(a.block, a.reps or (3 if a.block == "gauge" else 5), a.floor)
+    if a.list:
+        for i, r in enumerate(R, 1):
+            print(f"{i:3d} {r[0]:32s} {shlex.join(command(*r, a)[1:])}")
+        return
+    if not a.calib:
+        ap.error("--calib is needed to run")
+    for i, r in enumerate(R[a.first - 1:], a.first):
+        if input(f"\n[{i}/{len(R)}] {r[0]}: robot on the mark, floor free? Enter = go on, q = stop: ").strip().lower() == "q":
+            return print(f"to go on later: --from {i}")
+        rc = subprocess.run(command(*r, a)).returncode
+        print(f"[{i}/{len(R)}] {r[0]}: " + ("ok" if rc == 0 else f"ABORTED or refused (code {rc}): write down why"))
+
+
+if __name__ == "__main__":
+    main()
