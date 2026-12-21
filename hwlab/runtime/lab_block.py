@@ -8,6 +8,8 @@
 
 Before every run it waits for Enter (robot back on the mark); run.py then asks again before ENABLE. A run that aborts is
 kept and is NOT repeated by itself: it is a result. Blocks: gauge (open loop, measures the floor), A (IMU delay), B (floor),
+G (real GICP in the loop, OptiTrack as truth,
+everything recorded; a new, empty GICP map before every run; needs "source /opt/ros/humble/setup.bash" first),
 C (false odometry drift), D (weight on one side: same runs as B with the weight on)."""
 import argparse
 import os
@@ -26,7 +28,7 @@ def runs(block, reps, floor):
     """-> [(tag, controller, laps, extra arguments)]: every round has each condition once, in a new order (fixed seed)"""
     conds = dict(gauge=[("ik", ())], B=[(c, ()) for c in ("ik", "kf4", "s23", "s25")], C=[(c, ()) for c in ("kf4", "s23", "s25")],
                  A=[("ik", ())] + [(c, x) for c in ("kf4", "s23", "s25") for x in ((), ("--imu-batch",))])
-    conds["D"] = conds["B"]
+    conds["D"], conds["G"] = conds["B"], conds["C"]
     rng, out = random.Random("holodex " + block + floor), []
     for r in range(reps):
         cs = list(conds[block])
@@ -41,7 +43,7 @@ def runs(block, reps, floor):
 def command(tag, c, laps, extra, a):
     plan = "1:0,0,0;" + ";".join([LAP] * laps) + ";4:0,0,0"
     cmd = [sys.executable, "-m", "hwlab.runtime.run", "--controller", dict(ik="ik", kf4="kf").get(c, "student"),
-           "--odom", "optitrack", "--rb-id", str(a.rb_id), "--bounds", str(a.bounds or (2.1 if a.block == "C" else 1.9)), "--plan", plan, "--tag", tag, *extra]
+           *(("--odom", "gicp", "--truth", "optitrack", "--record") if a.block == "G" else ("--odom", "optitrack")), "--rb-id", str(a.rb_id), "--bounds", str(a.bounds or (2.1 if a.block in "CG" else 1.9)), "--plan", plan, "--tag", tag, *extra]
     if c in KF:
         cmd += ["--kf", f"{M}/classical/{KF[c]}.pt"]
     if c.startswith("s"):
@@ -51,13 +53,13 @@ def command(tag, c, laps, extra, a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("block", choices=("gauge", "A", "B", "C", "D"))
+    ap.add_argument("block", choices=("gauge", "A", "B", "G", "C", "D"))
     ap.add_argument("--floor", default="lab")
     ap.add_argument("--reps", type=int, default=0, help="rounds; default 5 (gauge: 3)")
     ap.add_argument("--from", dest="first", type=int, default=1)
     ap.add_argument("--calib", default="")
     ap.add_argument("--rb-id", type=int, default=1)
-    ap.add_argument("--bounds", type=float, default=0.0, help="[m] default 1.9; block C 2.1 (the students stray up to 50 cm in sim)")
+    ap.add_argument("--bounds", type=float, default=0.0, help="[m] default 1.9; blocks G and C 2.1 (the students stray up to 50 cm in sim)")
     ap.add_argument("--auto-home", action="store_true", help="after Enter the robot drives itself back to the mark (go_home.py)")
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
@@ -75,6 +77,8 @@ def main():
         if a.auto_home and subprocess.run([sys.executable, "-m", "hwlab.runtime.go_home", "--calib", a.calib, "--rb-id", str(a.rb_id)]).returncode:
             if input("put the robot on the mark by hand. Enter = go on, q = stop: ").strip().lower() == "q":
                 return print(f"to go on later: --from {i}")
+        if a.block == "G" and subprocess.run(["bash", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gicp_up.sh")]).returncode:
+            return print(f"GICP not up: nothing was run. Fix it and go on with --from {i}")
         rc = subprocess.run(command(*r, a)).returncode
         print(f"[{i}/{len(R)}] {r[0]}: " + ("ok" if rc == 0 else f"ABORTED or refused (code {rc}): write down why"))
 

@@ -115,8 +115,9 @@ def sim(a):
     from check_dt import load_policy
     from odom_stress import LEVELS2
     from train_student import ODOM_PRESETS
-    kw = {**ODOM_PRESETS["gicp_v2"], **dict.fromkeys(("drift_pos_m", "drift_yaw_m", "drift_yaw_rad", "degen_p", "reject_p",
-                                                      "lost_p", "lost_w_rate"), 0.0), **dict((k, float(v)) for k, v in (x.split("=") for x in a.odom))}   # MocapOdom: rate, delay, noise only
+    kw = dict(ODOM_PRESETS[a.gicp]) if a.gicp else {**ODOM_PRESETS["gicp_v2"], **dict.fromkeys(("drift_pos_m", "drift_yaw_m", "drift_yaw_rad", "degen_p", "reject_p",
+                                                      "lost_p", "lost_w_rate"), 0.0)}   # MocapOdom: rate, delay, noise only
+    kw.update((k, float(v)) for k, v in (x.split("=") for x in a.odom))
     studs = [s.split(":") for s in a.student]
     ds, imus = [int(x) for x in a.delays.split(",")], a.imu.split(",")
     trained = dict(ctl="", imu="none", d=0, lim=1e9, ramp=50.0)
@@ -236,6 +237,7 @@ if __name__ == "__main__":
     ap.add_argument("--delays", default="0,1,2,3,4,5,6", help="motor delays [control steps]; the robot is at ~3.4")
     ap.add_argument("--imu", default="fresh,batch")
     ap.add_argument("--robot-only", action="store_true", help="skip the yaw sine and the 'trained' conditions")
+    ap.add_argument("--gicp", default="", help="full odometry model instead of the OptiTrack-like one: gicp_v2, gicp_v3")
     ap.add_argument("--odom", nargs="*", default=[], metavar="KEY=V", help="odometry fields on top of the OptiTrack-like one")
     ap.add_argument("--levels", default="clean,low_slip")
     ap.add_argument("--per", type=int, default=80, help="robots per condition")
