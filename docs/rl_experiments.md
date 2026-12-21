@@ -3829,3 +3829,9 @@ A linha `EFF` (eficiência em malha aberta) confere com o já medido no robô: 0
 
 **Volta automática à marca (ideia do operador):** `hwlab/runtime/go_home.py` e `lab_block.py --auto-home`. Só com o OptiTrack, até 0,12 m/s. Teste com robô simulado (cinemática simples, 400 partidas até 75 cm e 40°, strafe com
 eficiência de 0,6 a 1,0, atraso de 60 a 160 ms): 0 falhas, pior erro final 0,7 cm e 0,5°, pior tempo 11,6 s; de 30 cm, 4,4 s. Para sozinho com OptiTrack perdido e com rodas invertidas. **Não testado no robô.**
+
+**Fila `paper1`** (bb8, tmux `paper1`, código `rl_v10`, começa depois do `LAB2DONE`, termina com `PAPER1DONE`, saída `runs/paper1/`): tabela principal do artigo numa avaliação só, 10 níveis, 3 sorteios (51-53): ik, professor, pid4, kf4,
+s23, s25, s28 e akf1. O `pid4` é o PID reajustado com as mesmas falhas do kf4: o pid3 nunca viu objeto em movimento, e compará-lo com o kf4 em `moving_obj` e `person` era injusto.
+
+**Observação da night22 que faltava registrar:** ao longo do quadrado, nos 5 níveis normais, kf4, s23 e s28 ficam a até 0,6 cm um do outro (3,6-5,0 cm), contra 6,3-12,2 cm da malha aberta. A vantagem do s23 (0,4-0,9 de J) está no ponto final.
+Em `moving_obj` o s28 erra menos no caminho que o kf4 (5,6 × 6,3 cm), mas seu J é maior nos 10 níveis.
