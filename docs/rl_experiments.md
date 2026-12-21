@@ -3816,7 +3816,7 @@ um objetivo melhor); arXiv 2611.24800 (simulação e hardware pareados em Ackerm
 |---|---|---|---|
 | nominal | 4,9 | **1,9** | 5,0 / 5,5 |
 | moving_obj | 7,7 | **1,9** | 7,6 / 8,2 |
-| mid_slip | 5,6 | **1,2** | (ver txt) / 6,2 |
+| mid_slip | 5,6 | **1,2** | 5,6 / 6,2 |
 
 * Há espaço acima do kf4, e ele é de **estimação**: quase todo o ganho no nominal é rumo no giro de 360° (3,0° → 0,3°). É um limite que nenhum sensor do robô atinge, e o híbrido, que atua na estimação, não o reduziu.
 * Hipótese em teste (`runs/eval_ceiling_cal.txt`): a causa é a escala do giroscópio, sorteada em ±2% por robô, que se calibra uma vez. Alargar a incerteza inicial dela no filtro não ajuda.
