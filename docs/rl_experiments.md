@@ -3849,3 +3849,21 @@ Em `moving_obj` o s28 erra menos no caminho que o kf4 (5,6 × 6,3 cm), mas seu J
 * No percurso do robô (`eval_ceiling_lab.txt`, agora completo), o mesmo vale nos outros níveis: patch 5,7 → 2,0, push 5,2 → 2,0, person 4,9 → 1,9. Em `gyro_off` o kf4 vai a 17,1, com 17° de erro no giro.
 * Mesmo com verdade perfeita, o erro ao longo do quadrado variado só cai de 5,2 para 4,4 cm (no percurso do robô, de 3,9 para 2,8): essa parte não é de estimação; vem dos ganhos, dos atrasos e dos limites do controle.
 * Alargar a incerteza inicial da escala continua sem ajudar. Falta a parte com a escala calibrada (`eval_ceiling_cal.txt`), que decide se o rumo se resolve com uma calibração.
+
+**Escala do giroscópio calibrada** (`runs/eval_ceiling_cal.txt`, 21:15; percurso do robô, semente 48, 1536 robôs divididos entre 6 controladores; escala em ±0,3% em vez de ±2%). J, com o rumo final no giro entre parênteses.
+"Sem calibrar": kf4 e oracle da `eval_ceiling_lab`; s23 e akf1 da `eval_n23_lab_48` (mesma semente, outra avaliação):
+
+| | nominal sem | nominal com | moving_obj sem | moving_obj com |
+|---|---|---|---|---|
+| kf4 | 4,9 (3,0°) | **3,1** (0,9°) | 7,7 | **5,9** |
+| akf1 | 4,7 (3,0°) | **3,0** (1,0°) | 6,8 | **4,8** |
+| s23 | 4,7 (2,1°) | 3,8 (1,3°) | 18,6 | 18,5 |
+| oracle | 1,9 (0,3°) | 1,9 (0,3°) | 1,9 | 1,9 |
+
+* **Hipótese confirmada em grande parte:** a calibração sozinha fecha 60% da distância do kf4 à pose verdadeira no nominal (1,8 de 3,0) e leva o giro de 3,0° a 0,9°. O kf4 não chega a 1,9; sobram 0,5° e 0,3 cm na média.
+* **A ordem no nominal se inverte.** Sem calibrar, o s23 ficava 0,1 a 0,5 abaixo do kf4 (n22 e n23, sementes 48 e 49); calibrado, fica 0,7 acima. A vantagem dele vinha de tolerar melhor o erro de escala no giro, não de controlar melhor.
+  Uma semente e dois níveis: falta repetir antes de usar no artigo. Nenhum controlador foi retreinado ou reajustado com a escala calibrada.
+* Em moving_obj o que sobra é posição, e a calibração não a muda. Ali o akf1 mantém a vantagem sobre o kf4 (4,8 × 5,9).
+* **Treino:** não há motivo para treinar um estimador de rumo para o giro; calibrar resolve a maior parte. A folga que resta é a posição com odometria ruim ou escorregamento.
+* **Robô:** o runtime não corrige a escala. O medido em 15 e 18/12 foi −1,4 a −1,7% no giroscópio e −0,9 a −1,0% no quaternion, igual nos dois sentidos. Se ela for estável entre dias, ±0,3% é plausível; isso ainda não foi mostrado.
+  A correção teria de valer para todos os controladores, e as previsões teriam de usar a mesma condição.
