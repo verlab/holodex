@@ -3867,3 +3867,10 @@ Em `moving_obj` o s28 erra menos no caminho que o kf4 (5,6 × 6,3 cm), mas seu J
 * **Treino:** não há motivo para treinar um estimador de rumo para o giro; calibrar resolve a maior parte. A folga que resta é a posição com odometria ruim ou escorregamento.
 * **Robô:** o runtime não corrige a escala. O medido em 15 e 18/12 foi −1,4 a −1,7% no giroscópio e −0,9 a −1,0% no quaternion, igual nos dois sentidos. Se ela for estável entre dias, ±0,3% é plausível; isso ainda não foi mostrado.
   A correção teria de valer para todos os controladores, e as previsões teriam de usar a mesma condição.
+
+**Fila `gyrocal`** (bb8, tmux `gyrocal`, `bb8_queues/run_gyrocal.sh`, código `rl_v10`, começa depois do `PAPER1DONE`, termina com `GYROCALDONE`, saída `runs/gyrocal/`): só avaliação, mesmos sorteios e argumentos das filas originais, muda só a escala do giroscópio.
+* `table_cal_{51,52,53}`: a tabela do `paper1` com escala em ±0,3%. Comparar com `runs/paper1/lab_*`, semente a semente.
+* `*_cal_{51,52,53}`: previsões dos blocos A, B, C, D e G com ±0,3%.
+* `*_meas_{51,52}`: os mesmos blocos com 0,983-0,991, que é o robô como medido em 15 e 18/12, sem correção. É a condição do runtime atual. O simulador usa uma escala só para giroscópio e quaternion, que no robô diferem ~0,5%.
+* **Critério, fixado antes:** a vantagem do s23 no nominal é atribuída à escala se ele tiver J menor que o kf4 sem calibrar e maior calibrado, nas três sementes. Se a ordem variar entre sementes, o texto diz só que os dois empatam.
+* Teste curto (4 robôs por condição, não serve de resultado): roda até o fim; o ik sai idêntico nas duas escalas, como esperado, porque não usa o giroscópio.
