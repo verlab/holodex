@@ -3835,3 +3835,17 @@ s23, s25, s28 e akf1. O `pid4` é o PID reajustado com as mesmas falhas do kf4: 
 
 **Observação da night22 que faltava registrar:** ao longo do quadrado, nos 5 níveis normais, kf4, s23 e s28 ficam a até 0,6 cm um do outro (3,6-5,0 cm), contra 6,3-12,2 cm da malha aberta. A vantagem do s23 (0,4-0,9 de J) está no ponto final.
 Em `moving_obj` o s28 erra menos no caminho que o kf4 (5,6 × 6,3 cm), mas seu J é maior nos 10 níveis.
+
+**Teto do kf4 em percursos variados** (`runs/eval_ceiling_var.txt`, 21:04; posição cm / rumo ° / J, todos os percursos):
+
+| nível | kf4 | oracle | kf4, desvio inicial da escala do giroscópio 3% / 6% (J) |
+|---|---|---|---|
+| nominal | 2,2 / 0,9 / 3,8 | 0,9 / 0,0 / **1,0** | 3,8 / 4,0 |
+| mid_slip | 4,7 / 0,9 / 6,2 | 1,3 / 0,0 / **1,3** | 6,3 / 6,5 |
+| patch | 2,7 / 0,9 / 4,3 | 1,0 / 0,1 / **1,1** | 4,1 / 4,4 |
+
+* A folga também é de estimação, mas aqui boa parte é **posição**, não só rumo: em `mid_slip`, 3,4 cm dos 4,9 de J; o strafe cai de 9,9 para 2,9 cm e a diagonal de 12,3 para 2,7 cm.
+  Portanto a conclusão "quase tudo é rumo no giro" vale para o percurso do robô no nominal, não em geral.
+* No percurso do robô (`eval_ceiling_lab.txt`, agora completo), o mesmo vale nos outros níveis: patch 5,7 → 2,0, push 5,2 → 2,0, person 4,9 → 1,9. Em `gyro_off` o kf4 vai a 17,1, com 17° de erro no giro.
+* Mesmo com verdade perfeita, o erro ao longo do quadrado variado só cai de 5,2 para 4,4 cm (no percurso do robô, de 3,9 para 2,8): essa parte não é de estimação; vem dos ganhos, dos atrasos e dos limites do controle.
+* Alargar a incerteza inicial da escala continua sem ajudar. Falta a parte com a escala calibrada (`eval_ceiling_cal.txt`), que decide se o rumo se resolve com uma calibração.
