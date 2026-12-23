@@ -6,7 +6,7 @@
 Reference: the commands of steps.jsonl integrated as in core.Refs (start frame). Truth: the logged OptiTrack pose.
 Per run: final position [cm] and heading [deg] error, mean/max position error along the run, the same for the
 odometry given to the controller (its error against the truth, only while valid), share of steps with valid odometry.
-Runs are grouped by controller + checkpoint + plan + odometry source + firmware ramp + Kalman file + IMU mode + bias + tag
+Runs are grouped by controller + checkpoint + plan + odometry source + firmware ramp + Kalman file + IMU mode + IMU scale + bias + tag
 (without its _rN). Aborted runs (shorter than the
 plan) are listed and left OUT of the group averages, and counted. Standard library only.
 """
@@ -75,6 +75,7 @@ def analyze(run):
                key=(a["controller"], os.path.basename(os.path.dirname(a["ckpt"])) if a["ckpt"] else "-", a["plan"],
                     a["odom"], str(a.get("fw_acc")), "dry" if a["dry_run"] else "real",
                     os.path.basename(a["kf"]) if a["controller"] == "kf" else "-", "batch" if a.get("imu_batch") else "fresh",
+                    "imu scaled" if meta.get("imu_scale") else "imu raw",
                     "bias " + a.get("odom_bias", "0,0"), re.sub(r"_?r\d+$", "", a.get("tag", ""))),
                truth=1 - stale / max(n, 1), valid=sum(r["msg"][6] > 0.5 for r in rows) / max(n, 1))
     if pe and n - pe[-1][0] <= 25:              # the final error needs truth within the last 0.5 s

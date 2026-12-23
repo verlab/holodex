@@ -96,6 +96,9 @@ Controladores: `ik` (malha aberta, sem correção: a linha `ik` do simulador), `
 Calibração OptiTrack ↔ robô real (trecho reto + giro no lugar + trena): `calib_mocap.py --help`. Depois, trocar
 `--rb-yaw-deg <medido>` por `--calib ~/holodex_runs/calib_mocap.json`.
 
+Escala da IMU (giroscópio e rumo), medida no dia e igual para todos os controladores: `lab_block imu`, depois `imu_scale.py --out ARQ`, e `--imu-scale ARQ`
+em toda rodada. O que valeu fica no `meta.json`.
+
 Percurso do laboratório (o mesmo `lab_square`/`lab_spin` do simulador). O canto oposto do quadrado fica a 1,41 m do
 início: com `--bounds 1.5` o runtime recusa o plano; passar `--bounds 1.8` **só se o piso estiver livre** até lá.
 

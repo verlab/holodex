@@ -62,41 +62,41 @@ Números finais: fila `lab1` do bb8 (`run_lab1.sh`). **A tabela da seção 3.1 t
 
 ### 3.1 Números do simulador
 
-Preenchido em 2026-12-22. **Condição: o robô como medido em dezembro, sem corrigir a escala do giroscópio** (0,983-0,991), que é o que o runtime faz
-hoje. Fonte: `runs/gyrocal/*_meas_{51,52}`. Se a escala passar a ser corrigida, valem os arquivos `*_cal_*`: a maior diferença em relação a esta
-tabela é a oscilação do s23 com 4 passos (0,9-1,2° em vez de 0,8-0,9°); as conclusões não mudam. Cada valor é a faixa das medianas de 80 robôs, entre atraso de
-motor de 3 e 4 passos e entre os dois sorteios. Piso `rr0.0005`, salvo indicação.
+Preenchido em 2026-12-22. **Condição: escala da IMU corrigida, a mesma para todos os controladores** (`--imu-scale`, resíduo de até ±0,3%), decisão do
+operador em 2026-12-22, antes de qualquer rodada. Fonte: `runs/gyrocal/*_cal_{51,52,53}`. A versão sem correção (`*_meas_*`) está no commit bfc93bf; a única
+diferença maior é a oscilação do s23 com 4 passos (0,8-0,9° sem correção). Cada valor é a faixa das medianas de 80 robôs, entre atraso de motor de 3 e
+4 passos e entre os três sorteios. Piso `rr0.0005`, salvo indicação.
 
 | bloco, medida | ik | kf4 | s23 | s25 |
 |---|---|---|---|---|
 | A, IMU na hora: oscilação [°] | 0,0 | 0,1 | 0,1 | 0,1 |
 | A, IMU em pacotes, **3 passos**: oscilação [°] | — | 0,1 | **0,2** | 0,1 |
-| A, IMU em pacotes, **4 passos**: oscilação [°] | — | 0,1 | **0,8-0,9** (robôs: 0,3 a 1,4) | 0,1 |
-| A, IMU na hora: caminho [cm], 3 voltas | 7,1-7,7 | 3,2-3,5 | 2,6-2,9 | 2,8-3,0 |
-| A, IMU em pacotes: caminho [cm], 3 voltas | — | 3,2-3,5 | 2,7-3,9 | 2,7-3,1 |
-| G, GICP simulado: caminho [cm], 1 volta | 7,2-7,7 | 3,6-4,1 | 3,1-3,7 | 3,1-3,6 |
-| C, viés de 5 cm/s: caminho [cm] | 7,2-7,7 | 6,1-7,0 | 13,1-14,6 | 12,8-16,7 |
-| C, viés de 5 cm/s: erro final [cm] | 3,2-3,7 | 12,1-12,5 | 39,0-41,3 | 30,1-31,1 |
-| D, peso lateral: caminho [cm] | 7,1-7,7 | 3,5-3,6 | 2,7-3,1 | 2,8-3,1 |
-| D, sabão (só se houver lona): caminho [cm] | 11,4-12,7 | 7,7-8,5 | 7,3-8,8 | 7,7-8,7 |
+| A, IMU em pacotes, **4 passos**: oscilação [°] | — | 0,1 | **0,9-1,2** (robôs: 0,4 a 1,5) | 0,1 |
+| A, IMU na hora: caminho [cm], 3 voltas | 7,1-7,7 | 3,2-3,6 | 2,6-3,1 | 2,8-3,0 |
+| A, IMU em pacotes: caminho [cm], 3 voltas | — | 3,2-3,4 | 2,7-4,2 | 2,7-3,1 |
+| G, GICP simulado: caminho [cm], 1 volta | 7,2-7,7 | 3,5-4,2 | 3,1-3,7 | 3,1-3,6 |
+| C, viés de 5 cm/s: caminho [cm] | 7,2-7,7 | 5,9-7,0 | 13,6-15,1 | 12,9-17,6 |
+| C, viés de 5 cm/s: erro final [cm] | 3,2-3,9 | 12,0-12,5 | 38,5-41,9 | 29,5-32,7 |
+| D, peso lateral: caminho [cm] | 7,1-7,7 | 3,4-3,6 | 2,7-3,1 | 2,8-3,1 |
+| D, sabão (só se houver lona): caminho [cm] | 11,4-12,7 | 7,6-8,9 | 6,9-9,2 | 7,4-8,9 |
 
 **Curva do bloco B** (caminho [cm], 1 volta, contra a eficiência do strafe medida pela régua):
 
 | eficiência do strafe | ik | kf4 | s23 | s25 |
 |---|---|---|---|---|
-| 0,94 (piso ideal) | 6,3-6,8 | 3,0-3,2 | 2,3-2,6 | 2,6-2,9 |
-| 0,92 | 7,2-7,7 | 3,3-3,5 | 2,6-3,0 | 2,8-3,0 |
-| 0,89 | 8,3-8,8 | 3,5-3,6 | 2,7-3,1 | 2,8-3,1 |
-| 0,80 | 11,9-12,6 | 4,1-4,5 | 3,4-4,0 | 3,3-3,7 |
-| 0,71 | 16,5-18,2 | 8,5-8,8 | 5,6-6,5 | 5,2-5,8 |
-| 0,62 | 21,3-23,7 | 14,2-14,7 | 9,4-10,1 | 9,5-10,6 |
-| 0,54 | 26,0-27,8 | 19,4-19,9 | 15,0-15,6 | 15,3-16,8 |
+| 0,94 (piso ideal) | 6,3-6,8 | 3,0-3,2 | 2,3-2,7 | 2,6-2,9 |
+| 0,92 | 7,2-7,7 | 3,2-3,4 | 2,6-3,0 | 2,8-3,0 |
+| 0,89 | 8,3-8,8 | 3,4-3,7 | 2,7-3,1 | 2,8-3,1 |
+| 0,80 | 11,9-12,6 | 4,1-4,5 | 3,3-4,1 | 3,3-3,6 |
+| 0,71 | 16,5-18,2 | 8,4-8,9 | 5,7-6,5 | 5,4-6,0 |
+| 0,62 | 21,3-23,7 | 14,1-14,6 | 9,5-10,3 | 9,6-10,7 |
+| 0,54 | 25,7-27,8 | 19,3-20,0 | 15,0-15,9 | 15,3-16,3 |
 
 Ressalvas, escritas antes do dia:
 
 - **O simulador não alcança o piso de 18/12.** Lá o robô fez 0,974-0,978 de lado; o piso ideal simulado faz 0,94 (em 15/12 o robô chegou a 0,88). Se a
   régua der acima de 0,94, usar a linha de 0,94 e declarar que é extrapolação.
-- **A1 pode falhar pelo próprio simulador:** com 4 passos a mediana é 0,8-0,9°, abaixo do limiar de 1° da previsão A1, e com 3 passos é 0,2°. O limiar vem da
+- **A1 pode falhar pelo próprio simulador:** com 4 passos a mediana é 0,9-1,2°, em cima do limiar de 1° da previsão A1, e com 3 passos é 0,2°. O limiar vem da
   rodada de 18/12 (2,2°), não desta tabela. A previsão A1 não foi alterada.
 - **A vantagem dos alunos abaixo de 0,75 não prova que aprender ajuda:** s23 e s25 treinaram com rolamento de 1e-4 a 7e-3, e o kf4 foi ajustado só de 1e-4 a 2e-3.
   A fila `rhi` mede o kf2, ajustado na faixa larga.
@@ -115,7 +115,7 @@ Ressalvas, escritas antes do dia:
   ```
 - [ ] Previsões da seção 3.1 commitadas.
 - [ ] Para o bloco G: conversor novo aprovado sem reinício da P4 (câmera e GICP ligados 10 min, robô parado) e 10 GB livres na Orange Pi.
-- [ ] **Autorização do responsável para os movimentos novos:** 3 voltas com IMU em pacotes, viés de odometria, piso macio, peso lateral e **volta sozinho à marca** (`--auto-home`) e GICP real no laço.
+- [ ] **Autorização do responsável para os movimentos novos:** 3 voltas com IMU em pacotes, viés de odometria, piso macio, peso lateral e **volta sozinho à marca** (`--auto-home`), GICP real no laço e **3 voltas seguidas no lugar a 0,5 rad/s** (escala da IMU).
 
 ## 5. No dia
 
@@ -132,6 +132,13 @@ Tudo na Orange Pi: `cd ~/holodex && . .venv/bin/activate`. Uma pessoa fica **com
      --odom optitrack --imu-batch --dry-run --plan "5:0,0,0"
    ```
 3. **Calibração do OptiTrack**, com o robô na marca: seguir `python -m hwlab.runtime.calib_mocap --help`. Refazer se um marcador se mexer.
+   **Escala da IMU**, logo depois: o robô **gira no lugar**, 3 voltas para cada lado, duas vezes (4 rodadas de 44 s, ~8 min). Deixar 0,6 m livre em volta.
+   ```bash
+   python -m hwlab.runtime.lab_block imu --calib ~/holodex_runs/calib_mocap.json
+   python -m hwlab.runtime.imu_scale ~/holodex_runs/*_imu_*w_r* --out ~/holodex_runs/imu_scale.json
+   ```
+   Ele recusa se as rodadas discordarem mais de 0,3%. Não usar valores de outro dia. **Repetir no fim do dia** e comparar: é o que
+   mostra que a escala ficou estável. Os blocos A, B, G, C e D não rodam sem `--imu-scale`.
 4. **Régua do piso:**
    ```bash
    python -m hwlab.runtime.lab_block gauge --floor lab --calib ~/holodex_runs/calib_mocap.json
@@ -139,14 +146,15 @@ Tudo na Orange Pi: `cd ~/holodex && . .venv/bin/activate`. Uma pessoa fica **com
 5. **Blocos.** A ordem alternada já está pronta; `--list` só mostra. Antes de cada rodada, pôr o robô na marca (o programa diz a quantos
    cm e graus ele está; aceitar até 2 cm e 1°).
    ```bash
-   python -m hwlab.runtime.lab_block A --floor lab --calib ~/holodex_runs/calib_mocap.json
-   python -m hwlab.runtime.lab_block B --floor lab --calib ~/holodex_runs/calib_mocap.json   # piso normal, 1 volta
-   python -m hwlab.runtime.lab_block B --floor eva --calib ~/holodex_runs/calib_mocap.json   # régua antes e depois
+   S=~/holodex_runs/imu_scale.json
+   python -m hwlab.runtime.lab_block A --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S
+   python -m hwlab.runtime.lab_block B --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S   # piso normal, 1 volta
+   python -m hwlab.runtime.lab_block B --floor eva --calib ~/holodex_runs/calib_mocap.json --imu-scale $S   # régua antes e depois
    source /opt/ros/humble/setup.bash && bash hwlab/runtime/gicp_up.sh                        # só para o G; a câmera fica ligada até o fim dele
-   python -m hwlab.runtime.lab_block G --floor lab --calib ~/holodex_runs/calib_mocap.json
+   python -m hwlab.runtime.lab_block G --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S
    tmux kill-session -t gicp                                                                # desliga a câmera antes de C e D
-   python -m hwlab.runtime.lab_block C --floor lab --calib ~/holodex_runs/calib_mocap.json
-   python -m hwlab.runtime.lab_block D --floor lab --calib ~/holodex_runs/calib_mocap.json   # com o peso preso
+   python -m hwlab.runtime.lab_block C --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S
+   python -m hwlab.runtime.lab_block D --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S   # com o peso preso
    ```
    Para continuar de onde parou: `--from N`.
    **Volta automática à marca:** com `--auto-home`, depois do Enter o robô anda sozinho até a marca (até 0,12 m/s, só com o OptiTrack) e
@@ -185,5 +193,6 @@ python sim/genesis/rl/real_replay.py --real ~/holodex_runs         # mesmas mét
 ## 8. O que declarar no artigo
 
 - Nos blocos A a D, a odometria do controlador é o **OptiTrack degradado** (20 Hz, 80 ms, ruído). Só o bloco G usa o GICP.
+- A escala do giroscópio e do rumo da IMU é corrigida para todos os controladores, com fatores medidos no mesmo dia. O nó do GICP continua recebendo o giroscópio sem correção.
 - O atraso da IMU no bloco A é reproduzido por software, com o tempo do firmware 2.3.4. O viés do bloco C é sintético.
 - Tudo a 0,25 m/s, com um robô e um tipo de roda.

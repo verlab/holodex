@@ -135,6 +135,27 @@ class ImuFrame:
         return [s * v[i] for i, s in self.map]
 
 
+class ImuScale:
+    """Multiplies the gyro (robot z) and the yaw by the factors of imu_scale.py; every controller gets the corrected values.
+    The yaw is scaled by its increments, so it also holds over many turns. None = as measured."""
+
+    def __init__(self, cal=None):
+        self.gz, self.ky = (cal["gyro_z"], cal["yaw"]) if cal else (1.0, 1.0)
+        if not (0.95 < self.gz < 1.05 and 0.95 < self.ky < 1.05):
+            raise ValueError("IMU scale more than 5% off: wrong file?")
+        self.prev = None
+
+    def gyro(self, g):
+        """robot axes"""
+        return [g[0], g[1], g[2] * self.gz]
+
+    def yaw(self, raw):
+        """raw yaw [rad] -> corrected yaw since the first call, in -pi..pi"""
+        self.total = 0.0 if self.prev is None else self.total + self.ky * math.remainder(raw - self.prev, 2 * math.pi)
+        self.prev = raw
+        return math.remainder(self.total, 2 * math.pi)
+
+
 class HeldImu:
     """The IMU as fw 2.3.4 delivered it, with any firmware: a new packet every 112 ms, held in between (real_replay.py's
     imu "batch"). latest: function giving kind -> (host time, values). Sample times stay true, so the logs show the age."""

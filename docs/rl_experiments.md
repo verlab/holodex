@@ -3865,7 +3865,7 @@ Em `moving_obj` o s28 erra menos no caminho que o kf4 (5,6 × 6,3 cm), mas seu J
   Uma semente e dois níveis: falta repetir antes de usar no artigo. Nenhum controlador foi retreinado ou reajustado com a escala calibrada.
 * Em moving_obj o que sobra é posição, e a calibração não a muda. Ali o akf1 mantém a vantagem sobre o kf4 (4,8 × 5,9).
 * **Treino:** não há motivo para treinar um estimador de rumo para o giro; calibrar resolve a maior parte. A folga que resta é a posição com odometria ruim ou escorregamento.
-* **Robô:** o runtime não corrige a escala. O medido em 15 e 18/12 foi −1,4 a −1,7% no giroscópio e −0,9 a −1,0% no quaternion, igual nos dois sentidos. Se ela for estável entre dias, ±0,3% é plausível; isso ainda não foi mostrado.
+* **Robô** (correção de 2026-12-22: estes números são só de 15/12; ver a entrada das 23:15): o runtime não corrige a escala. O medido em 15 e 18/12 foi −1,4 a −1,7% no giroscópio e −0,9 a −1,0% no quaternion, igual nos dois sentidos. Se ela for estável entre dias, ±0,3% é plausível; isso ainda não foi mostrado.
   A correção teria de valer para todos os controladores, e as previsões teriam de usar a mesma condição.
 
 **Fila `gyrocal`** (bb8, tmux `gyrocal`, `bb8_queues/run_gyrocal.sh`, código `rl_v10`, começa depois do `PAPER1DONE`, termina com `GYROCALDONE`, saída `runs/gyrocal/`): só avaliação, mesmos sorteios e argumentos das filas originais, muda só a escala do giroscópio.
@@ -3927,3 +3927,29 @@ mas eles treinaram com rolamento até 7e-3 e o kf4 só até 2e-3, então a compa
 * **Critério, fixado antes dos resultados:** o kf4 está mal ajustado se alguma variante tiver J médio nos percursos variados (11 níveis) pelo menos 0,3 menor nas duas sementes. Se ela só ganhar no percurso do robô, é especialização: o texto declara a troca e o
   kf4 continua. O teste curto (~28 robôs por controlador) já mostrou o rhi pior no strafe variado (7 × 4 cm), o que aponta para especialização.
 * A vantagem dos alunos em piso escorregadio é atribuída à faixa de treino se o kf2 fechar pelo menos metade da distância entre kf4 e s23 na eficiência de 0,62.
+
+## 2026-12-22 23:15 — escala da IMU corrigida no runtime, igual para todos os controladores
+
+Decisão do operador: todos os controladores usam a mesma escala. As previsões de `docs/protocolo_lab.md` 3.1 passaram para a condição calibrada (`*_cal_*`), antes de qualquer rodada.
+
+* `run.py --imu-scale ARQ` multiplica o giroscópio (z do robô) e o rumo da IMU (por incrementos) antes de qualquer controlador ler; os fatores ficam no `meta.json`. Sem a opção, nada muda.
+* `imu_scale.py` mede os dois fatores em giros no lugar com OptiTrack (`lab_block imu`: 3 voltas para cada lado, 2 vezes). Recusa um sentido só, rodadas com mais de 0,3% de diferença ou amostras faltando.
+  O `lab_block` não roda os blocos A, B, G, C e D sem o arquivo.
+* **Correção do registro:** "15 e 18/12" estava errado: −1,4 a −1,7% (giroscópio) e −0,9 a −1,0% (quaternion) são **só de 15/12**. A rodada `ik_calspin` de 18/12 (uma volta, horária) dá quaternion ×1,0070, contra ×1,0093-1,0101 em 15/12: 0,2 a 0,3% de
+  diferença entre dias. O giroscópio dela não serve (IMU em pacotes, 1 amostra em ~11 no log, incerteza de ~1%). Por isso os fatores são medidos no próprio dia. A condição `meas` da `gyrocal` representa só 15/12.
+* Testes sem robô: giros sintéticos com ruído, vibração, amostra corrompida e virada do relógio (erro de até 0,05%); laço completo do `run.py` com P4 falsa, `--dry-run`, para ik, kf4 e s23 com IMU em pacotes: os três recebem os mesmos valores. **Não testado na Orange Pi.**
+* O nó do GICP continua com o giroscópio sem correção, como nas gravações usadas para ajustá-lo.
+
+**Fila `rhi`, parte do piso** (sorteios 51 e 52, escala em ±2%): caminho do kf2, do rhi e, da `lab1`, do kf4 e do s23:
+
+| eficiência | kf4 | kf2 | rhi | s23 |
+|---|---|---|---|---|
+| 0,94 | 3,0-3,2 | 2,4-2,4 | 5,0-5,3 | 2,3-2,6 |
+| 0,92 | 3,3-3,5 | 2,5-2,7 | 4,4-4,8 | 2,6-2,9 |
+| 0,89 | 3,3-3,7 | 2,6-2,8 | 3,8-4,1 | 2,7-3,1 |
+| 0,80 | 4,0-4,5 | 3,2-3,5 | 5,4-5,6 | 3,3-4,1 |
+| 0,71 | 8,5-8,8 | 5,8-6,2 | 10,4-10,9 | 5,5-6,4 |
+| 0,62 | 14,0-14,6 | 10,4-10,5 | 16,0-16,3 | 9,4-10,1 |
+| 0,54 | 19,3-19,8 | 16,3-16,7 | 21,2-21,7 | 15,0-15,3 |
+**Critério do piso cumprido:** a 0,62, o kf2 fecha ~85% da distância entre kf4 e s23, e até 0,89 empata com o s23. A vantagem do s23 sobre o kf4 no caminho vem da faixa de piso em que cada um foi preparado, não do aprendizado.
+O kf2 só não acompanha o s23 em 0,54 (16,3-16,7 × 15,0-15,3). O rhi é o pior Kalman no caminho em todos os pisos. O kf2 nunca viu objeto em movimento no ajuste; falta vê-lo em `moving_obj` e `person` (`lab_61/62`).

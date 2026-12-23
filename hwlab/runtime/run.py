@@ -162,6 +162,7 @@ def main():
                     "(--odom optitrack only; the truth in the log stays clean)")
     ap.add_argument("--imu-batch", action="store_true", help="IMU held in packets of 112 ms, as fw 2.3.4 did")
     ap.add_argument("--imu-axes", default="x,y,z", help="robot axes from BNO086 axes, e.g. '-y,x,z'")
+    ap.add_argument("--imu-scale", default="", help="imu_scale.py's json: corrects the scale of the gyro and of the IMU yaw")
     ap.add_argument("--no-imu", action="store_true", help="bench only (needs --dry-run): IMU at rest, level")
     ap.add_argument("--bounds", type=float, default=1.5, help="[m] abort beyond this distance from the start (mocap)")
     ap.add_argument("--odom-lost-s", type=float, default=None,
@@ -193,6 +194,11 @@ def main():
         if cal["rb_id"] != a.rb_id:
             ap.error(f"{a.calib} is for rigid body {cal['rb_id']}")
         a.rb_yaw_deg, rb_offset = cal["rb_yaw_deg"], tuple(cal["rb_offset"])
+    scale = None
+    if a.imu_scale:
+        with open(os.path.expanduser(a.imu_scale)) as f:
+            scale = json.load(f)
+    imu_scale = sources.ImuScale(scale)
     total = sum(d for d, _ in plan)
     reach = plan_reach(plan)
     if reach + 0.3 > a.bounds:
@@ -228,7 +234,7 @@ def main():
     os.makedirs(run, exist_ok=False)
     meta = dict(args=vars(a), plan=plan, t0=time.time(), kf_md5=md5(a.kf),
                 ckpt_md5=md5(os.path.expanduser(a.ckpt)) if a.ckpt else None, motor_map=sources.MOTOR_MAP,
-                torch=torch.__version__)
+                torch=torch.__version__, imu_scale=scale)
     p4 = sources.P4(a.port, os.path.join(run, "link.csv"), a.dry_run)
     imu_frame = sources.ImuFrame(a.imu_axes)
     odom = truth_src = bag = None
@@ -302,7 +308,7 @@ def main():
         rest = lambda: {"G": (time.time(), [0.0, 0.0, 0.0]), "A": (time.time(), [0.0, 0.0, 9.81]),  # noqa: E731
                         "Q": (time.time(), [0.0, 0.0, 0.0, 1.0])}
         imu_now = rest if a.no_imu else sources.HeldImu(p4.imu_latest) if a.imu_batch else p4.imu_latest
-        yaw0 = sources.quat_yaw(imu_now()["Q"][1])
+        imu_scale.yaw(sources.quat_yaw(imu_now()["Q"][1]))      # zero of the yaw
         with open(os.path.join(run, "meta.json"), "w") as f:
             json.dump(meta, f, indent=1, default=str)
 
@@ -358,8 +364,8 @@ def main():
                 wheel = eng.wheel_target[0].tolist()
             else:
                 wheel = sources.fw_to_wheels([h / sources.HZ_PER_RAD_S for h in st["act_hz"]])
-            sens = dict(gyro=imu_frame(imu["G"][1]), accel=imu_frame(imu["A"][1]) if "A" in imu else [0.0, 0.0, 9.81],
-                        gravity=grav, wheel_vel=wheel, yaw_est=math.remainder(sources.quat_yaw(q) - yaw0, 2 * math.pi))
+            sens = dict(gyro=imu_scale.gyro(imu_frame(imu["G"][1])), accel=imu_frame(imu["A"][1]) if "A" in imu else [0.0, 0.0, 9.81],
+                        gravity=grav, wheel_vel=wheel, yaw_est=imu_scale.yaw(sources.quat_yaw(q)))
             # --- odometry
             readings = odom.poll(now)
             for r in readings[-1:]:
