@@ -3986,3 +3986,34 @@ Este achado não estava previsto.
 * kf2 nos blocos A, B, G, C e D, sorteios da `gyrocal`, para ter previsão se ele entrar no bloco B do laboratório.
 * `var_cal_*`: kf4, kf2, s23 e s25 nos percursos variados. **Critério, fixado antes:** "o s23 cobre as duas faixas de piso" só se sustenta se, nos dois sorteios, o J dele ficar no máximo 0,3 acima do melhor Kalman em nominal, clean e mid_slip.
 * `table_cal_*`: kf4, m2, rhi, kf2 e s23 no percurso do robô: a vantagem do rhi sobre o kf4 existe com o giroscópio calibrado? (descritivo, não muda a escolha.)
+
+## 2026-12-23 (madrugada) — por que o s23 vai bem nos dois tipos de piso? Fila `whys23`; kf2 no bloco B
+
+**Decisão do operador:** o kf2 entra no bloco B do laboratório (`lab_block B`: 25 rodadas por piso). D não muda.
+Também pediu para explorar o caso em que o s23 ganha e entender o motivo.
+
+**O que os dados da `rhi` já mostram** (`var_61/62`, média dos dois sorteios, erro final em cm; giroscópio sem calibrar):
+
+| piso, percurso | kf4 | kf2 | s23 |
+|---|---|---|---|
+| nominal, strafe esq. / dir. | 3,4 / 3,5 | 6,0 / 6,2 | 3,4 / 2,9 |
+| nominal, diagonal | 3,5 | 4,8 | 3,3 |
+| mid_slip, strafe esq. / dir. | 8,8 / 9,9 | 5,9 / 5,8 | 5,7 / 9,1 |
+| mid_slip, diagonal | 13,1 | 4,6 | 6,3 |
+
+A diferença está quase toda no movimento lateral e na diagonal. Em giro o s23 ganha no rumo (1,6-1,7° × 3,0-3,2°), mas essa parte some com o giroscópio calibrado (`gyrocal`), e no strafe à direita em `mid_slip` ele perde do kf2.
+Portanto "cobre os dois pisos" vale para a média, não para todo percurso.
+
+**Hipótese, lida nos ganhos dos filtros:** a eficiência lateral inicial e a incerteza dela são 0,88 ± 0,04 no kf4, 0,78 ± 0,14 no kf2 e 0,75 ± 0,21 no kf (base do s23). O kf4 quase fixa o piso: ótimo no piso em que foi ajustado e lento para corrigir em outro.
+O kf2 parte de um meio-termo e paga por isso no piso bom. Um filtro com ganhos fixos tem de escolher; a rede pode ler o piso no começo do movimento e corrigir.
+
+**Fila `whys23`** (bb8, tmux `whys23`, `bb8_queues/run_whys23.sh`, código `rl_v11`, começa após a `kfcal`, termina com `WHYS23DONE`), giroscópio calibrado:
+1. `why_*` (`why_floor.py`): erro no tempo, estimativa de eficiência contra a verdadeira, o que a rede acrescenta ao comando, e kf4+/kf2+ = o mesmo filtro informado da eficiência real de cada robô.
+2. `kfw`, `kfwb`: Kalman ajustado na faixa larga de piso **e** com objetos em movimento, duas sementes de busca. É a referência que faltava.
+3. `floor_*`: seis pisos e três falhas de odometria, 9 percursos, dois sorteios, as três sementes de treino do s23.
+
+**Critérios, fixados antes dos resultados** (J médio dos percursos variados; pisos = clean, nominal, fl1, mid_slip, fl4, hi_slip):
+* **O ganho existe** se, nos dois sorteios, a média das três sementes do s23 ficar no máximo 0,3 acima do melhor Kalman em cada um dos seis pisos, e pelo menos 0,5 abaixo de cada Kalman, tomado sozinho, na média dos seis.
+* **É do ajuste, não do aprendizado**, se o kfw ou o kfwb ficar a até 0,3 do s23 (média das sementes) na média dos seis pisos, nos dois sorteios.
+* **É conhecer o piso** se o kf4+ fechar pelo menos metade da distância entre kf4 e s23 no erro médio de caminho em strafe e diagonal, com rolamento de 2e-3 ou mais. Senão, está na lei de controle.
+* `hi_slip` (6e-3) está dentro da faixa de treino do s23 (até 7e-3): isto não testa extrapolação.

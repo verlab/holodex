@@ -11,7 +11,7 @@ kept and is NOT repeated by itself: it is a result. Blocks: imu (open loop, 3 tu
 see imu_scale.py; every other block but gauge then needs --imu-scale), gauge (open loop, measures the floor), A (IMU delay), B (floor),
 G (real GICP in the loop, OptiTrack as truth,
 everything recorded; a new, empty GICP map before every run; needs "source /opt/ros/humble/setup.bash" first),
-C (false odometry drift), D (weight on one side: same runs as B with the weight on)."""
+C (false odometry drift), D (weight on one side, without kf2). kf2, the Kalman tuned on slippery floors, runs only in B."""
 import argparse
 import os
 import random
@@ -20,7 +20,7 @@ import subprocess
 import sys
 
 M = os.path.expanduser("~/holodex_models/runs")
-KF = {"kf4": "kf4", "s23": "kf", "s25": "kf2"}                    # each student with the Kalman it was trained on
+KF = {"kf4": "kf4", "kf2": "kf2", "s23": "kf", "s25": "kf2"}      # each student with the Kalman it was trained on
 LAP = "4:0.25,0,0;4:0,0.25,0;4:-0.25,0,0;4:0,-0.25,0"
 TURN = {"ccw": "2:0,0,0;37.7:0,0,0.5;4:0,0,0", "cw": "2:0,0,0;37.7:0,0,-0.5;4:0,0,0"}   # block imu: 3 turns
 BIAS = ("0.05,0", "0,0.05", "-0.05,0", "0,-0.05", "0.035,0.035")  # block C: one direction per round, the same for all
@@ -30,9 +30,9 @@ def runs(block, reps, floor):
     """-> [(tag, controller, laps, extra arguments)]: every round has each condition once, in a new order (fixed seed)"""
     if block == "imu":
         return [(f"imu_{d}_r{r + 1}", "ik", 0, ()) for r in range(reps) for d in TURN]
-    conds = dict(gauge=[("ik", ())], B=[(c, ()) for c in ("ik", "kf4", "s23", "s25")], C=[(c, ()) for c in ("kf4", "s23", "s25")],
+    conds = dict(gauge=[("ik", ())], B=[(c, ()) for c in ("ik", "kf4", "kf2", "s23", "s25")], C=[(c, ()) for c in ("kf4", "s23", "s25")],
                  A=[("ik", ())] + [(c, x) for c in ("kf4", "s23", "s25") for x in ((), ("--imu-batch",))])
-    conds["D"], conds["G"] = conds["B"], conds["C"]
+    conds["D"], conds["G"] = [x for x in conds["B"] if x[0] != "kf2"], conds["C"]   # kf2: only the floor question
     rng, out = random.Random("holodex " + block + floor), []
     for r in range(reps):
         cs = list(conds[block])
@@ -46,7 +46,7 @@ def runs(block, reps, floor):
 
 def command(tag, c, laps, extra, a):
     plan = TURN[tag.split("_")[1]] if a.block == "imu" else "1:0,0,0;" + ";".join([LAP] * laps) + ";4:0,0,0"
-    cmd = [sys.executable, "-m", "hwlab.runtime.run", "--controller", dict(ik="ik", kf4="kf").get(c, "student"),
+    cmd = [sys.executable, "-m", "hwlab.runtime.run", "--controller", dict(ik="ik", kf4="kf", kf2="kf").get(c, "student"),
            *(("--odom", "gicp", "--truth", "optitrack", "--record") if a.block == "G" else ("--odom", "optitrack")), "--rb-id", str(a.rb_id), "--bounds", str(a.bounds or (2.1 if a.block in "CG" else 1.9)), "--plan", plan, "--tag", tag, *extra]
     if c in KF:
         cmd += ["--kf", f"{M}/classical/{KF[c]}.pt"]

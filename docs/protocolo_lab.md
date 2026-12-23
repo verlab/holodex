@@ -11,6 +11,7 @@ dele, só se acrescentam resultados.
 |---|---|---|
 | `ik` | malha aberta | — |
 | `kf4` | Kalman ajustado com os atrasos do robô | `classical/kf4.pt` |
+| `kf2` | Kalman ajustado com os atrasos na faixa larga de piso (rolamento 1e-4 a 7e-3), sem objetos em movimento; **só no bloco B** | `classical/kf2.pt` |
 | `s23` | aluno treinado **sem** atrasos | `s23/last.pt` + `classical/kf.pt` |
 | `s25` | aluno treinado **com** atrasos | `s25/last.pt` + `classical/kf2.pt` |
 
@@ -28,12 +29,13 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 |---|---|---|---|---|
 | régua | nada: `ik`, mede o piso | 1 | 3 antes e 3 depois de cada piso | 10 min cada |
 | **A. Atraso** | IMU na hora × em pacotes de 112 ms; 3 voltas | ik; kf4, s23 e s25 nos dois modos | 5 de cada = 35 | 2 h |
-| **B. Piso** | piso macio (EVA firme ou carpete fino); 1 volta | ik, kf4, s23, s25 | 5 de cada = 20, **em cada piso** | 50 min por piso |
+| **B. Piso** | piso macio (EVA firme ou carpete fino); 1 volta | ik, kf4, kf2, s23, s25 | 5 de cada = 25, **em cada piso** | ~1 h por piso |
 | **G. GICP real** | câmera e GICP no laço, OptiTrack só como verdade; 1 volta; mapa vazio a cada rodada; tudo gravado | kf4, s23, s25 | 5 de cada = 15 | 1 h |
 | **C. Odometria com viés** | a pose dada ao controlador deriva 5 cm/s; 1 volta | kf4, s23, s25 | 5 de cada = 15, uma direção por rodada | 40 min |
 | **D. Peso** | 3-4 kg presos a ~11 cm do centro, à esquerda | ik, kf4, s23, s25 | 5 de cada = 20 | 50 min |
-| E. Sabão | lona fosca com água e detergente, só depois de tudo | como B | 20 | 1 h + limpeza |
+| E. Sabão | lona fosca com água e detergente, só depois de tudo | como B | 25 | 1 h 15 + limpeza |
 
+- O kf2 entra no B porque s23 e s25 treinaram na mesma faixa larga: sem ele, uma vantagem dos alunos em piso escorregadio poderia ser só a faixa de preparo. Incluído em 2026-12-23, antes de qualquer rodada.
 - O bloco B também roda no **piso normal**, com 1 volta: é a comparação dele, e a de G, C e D.
 - Os blocos A e B rodam com a **câmera desligada**: ela e o GICP pesam no processador e misturariam outro atraso ao que se quer medir.
 - C é a versão sintética de G. Se G mostrar falhas de odometria em número suficiente, C é dispensável.
@@ -100,6 +102,7 @@ Ressalvas, escritas antes do dia:
   rodada de 18/12 (2,2°), não desta tabela. A previsão A1 não foi alterada.
 - **A vantagem dos alunos abaixo de 0,75 não prova que aprender ajuda:** s23 e s25 treinaram com rolamento de 1e-4 a 7e-3, e o kf4 foi ajustado só de 1e-4 a 2e-3.
   O kf2, ajustado na faixa larga, fecha ~85% dessa distância a 0,62 (`rhi`, 2026-12-23), mas falha com odometria ruim.
+- **Falta a coluna do kf2 na curva do bloco B** com a IMU corrigida: vem da fila `kfcal` e tem de entrar aqui antes da primeira rodada.
 - No C, a malha aberta termina mais perto que todos, porque não usa a odometria.
 
 ## 4. Antes do dia

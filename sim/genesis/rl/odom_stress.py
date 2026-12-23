@@ -81,6 +81,8 @@ LEVELS2.update(gicp_noisy=("gicp_v2", NOISY), gicp_slow=("gicp_v2", dict(hz=7.0,
                hi_slip=("gicp_v2", {}, dict(roller_rolling_friction=(6e-3, 6e-3))),
                late_imu=("gicp_v2", {}, dict(imu_age=(0.05, 0.07))), late_motor=("gicp_v2", {}, dict(motor_delay=(7, 8))),
                gyro_off=("gicp_v2", {}, dict(gyro_scale=(0.95, 0.95))), shift_all=("gicp_v2", NOISY, SHIFT))
+# 2026-12-23: more points on the floor axis (with --env roller_rolling_friction=5e-4,5e-4: nominal 5e-4, mid_slip 2e-3, hi_slip 6e-3)
+LEVELS2.update(fl1=("gicp_v2", {}, dict(roller_rolling_friction=(1e-3, 1e-3))), fl4=("gicp_v2", {}, dict(roller_rolling_friction=(4e-3, 4e-3))))
 # 2026-12-18: the course run on the real robot (OptiTrack room), for the sim-vs-real table: 1 m legs at 0.25 m/s
 # (forward, left, back, right) and one 360 deg spin at 0.5 rad/s, each followed by 1 s at rest. Opt-in (--scen):
 # adding them to the default set would change every "all" average.
