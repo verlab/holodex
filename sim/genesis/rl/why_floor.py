@@ -98,6 +98,8 @@ def main():
             for f in acts:
                 f.reset()
             E, L, S, R, V = [], [], [], [], []
+            sat = torch.zeros(n, device=dev)                         # share of the 2nd half with a wheel at the robot's limit
+            ct, cw = torch.zeros(n, 3, device=dev), torch.zeros(n, 3, device=dev)      # closed loop: body twist, wheel twist
             with torch.no_grad():
                 for t in range(T):
                     al = [f(obs, priv) for f in acts]
@@ -114,6 +116,10 @@ def main():
                     S.append((torch.stack(s, 1)[ar, grp] * d.abs()).sum(-1) / d.abs().sum(-1))
                     R.append(torch.stack(r, 1)[ar, grp])
                     obs, priv, *_ = env.step(act)
+                    if t >= T // 2:
+                        sat += (env.fw.abs().amax(-1) > 0.98 * env.cfg.wheel_lim).float() / (T - T // 2)
+                        ct += priv[:, PRIV["twist"]][:, :3] / (T - T // 2)
+                        cw += (obs[:, 12:16] @ FK.T)[:, :3] / (T - T // 2)
                     e = priv[:, PRIV["pos_err"]]
                     E.append(100 * e.norm(dim=-1))
                     L.append(100 * (e * d).sum(-1))
@@ -121,6 +127,11 @@ def main():
             E, L, S, R, V = (torch.stack(q).cpu() for q in (E, L, S, R, V))
             true = ((eff * d.abs()).sum(-1) / d.abs().sum(-1)).cpu()
             for i, t in enumerate(names):
+                q = grp == i
+                ce = (ct / cw)[q, :2].median(0).values
+                oe = eff[q]
+                print(f"AXES {fl:5s} {course:8s} {t:6s} open loop x {oe[:, 0].mean():.3f} sd {oe[:, 0].std():.3f} y {oe[:, 1].mean():.3f} "
+                      f"sd {oe[:, 1].std():.3f} | at wheel limit {sat[q].mean():.2f} | closed x {ce[0]:.3f} y {ce[1]:.3f} | wheel twist {cw[q].mean(0).tolist()} body {ct[q].mean(0).tolist()}")
                 g = grp.cpu() == i
                 w = lambda q, lo, hi: q[int(lo * 50):int(hi * 50), g].mean().item()  # noqa: E731
                 at = lambda q, s: q[min(int(s * 50), T - 1), g].mean().item()  # noqa: E731

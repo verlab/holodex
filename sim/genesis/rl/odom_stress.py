@@ -82,6 +82,7 @@ LEVELS2.update(gicp_noisy=("gicp_v2", NOISY), gicp_slow=("gicp_v2", dict(hz=7.0,
                late_imu=("gicp_v2", {}, dict(imu_age=(0.05, 0.07))), late_motor=("gicp_v2", {}, dict(motor_delay=(7, 8))),
                gyro_off=("gicp_v2", {}, dict(gyro_scale=(0.95, 0.95))), shift_all=("gicp_v2", NOISY, SHIFT))
 # 2026-12-23: more points on the floor axis (with --env roller_rolling_friction=5e-4,5e-4: nominal 5e-4, mid_slip 2e-3, hi_slip 6e-3)
+LEVELS2.update(fl25=("gicp_v2", {}, dict(roller_rolling_friction=(2.5e-3, 2.5e-3))), fl3=("gicp_v2", {}, dict(roller_rolling_friction=(3e-3, 3e-3))))
 LEVELS2.update(fl1=("gicp_v2", {}, dict(roller_rolling_friction=(1e-3, 1e-3))), fl4=("gicp_v2", {}, dict(roller_rolling_friction=(4e-3, 4e-3))))
 # 2026-12-18: the course run on the real robot (OptiTrack room), for the sim-vs-real table: 1 m legs at 0.25 m/s
 # (forward, left, back, right) and one 360 deg spin at 0.5 rad/s, each followed by 1 s at rest. Opt-in (--scen):
@@ -89,6 +90,10 @@ LEVELS2.update(fl1=("gicp_v2", {}, dict(roller_rolling_friction=(1e-3, 1e-3))), 
 LAB_SCEN = dict(lab_square=[(4.0, (0.25, 0.0, 0.0)), (4.0, (0.0, 0.25, 0.0)), (4.0, (-0.25, 0.0, 0.0)),
                             (4.0, (0.0, -0.25, 0.0)), (1.0, (0.0, 0.0, 0.0))],
                 lab_spin=[(12.566, (0.0, 0.0, 0.5)), (1.0, (0.0, 0.0, 0.0))])
+# floor calibration before the run (--policy TAG:ctl@FILE+cal, or +cal2e-3: calibrated on another floor): left, right, forward, 0.75 m each. The filter itself, with a
+# wide prior and nominal odometry, estimates the slip; the run then starts from that estimate. No ground truth is used.
+CAL_LEGS = [(3.0, (0.0, 0.25, 0.0)), (3.0, (0.0, -0.25, 0.0)), (3.0, (0.25, 0.0, 0.0))]
+CAL_SD, CAL_SD_AFTER = 0.25, 0.04                         # slip std: during the calibration; at the start of the run (at most)
 ALL_SCEN = {**pb.SCEN, **LAB_SCEN}
 SCEN = list(pb.SCEN)
 
@@ -110,12 +115,36 @@ def run(a):
     g = pb.sample_gains(256, env.dev)
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
 
+    def calibrate(seed, cals):
+        """Slip efficiency (x, y) of every robot of this seed, [n, 2], estimated by the first +cal filter while it drives."""
+        torch.manual_seed(seed)
+        env.reset_idx(ar)                                  # same robots as the run that follows ...
+        torch.manual_seed(10 ** 8 + seed)                  # ... but other sensor noise
+        env.cmd_steps = 10 ** 9
+        f = cals[0]
+        keep, kw0 = dict(f.p), f.odom_kw
+        f.p["p_s"], f.odom_kw = torch.full_like(f.p["p_s"], CAL_SD), params("gicp_v2", {})
+        f.reset()
+        obs, priv = env.observe()
+        est, k1 = [], int(1.0 / env.cfg.ctrl_dt)
+        with torch.no_grad():
+            for sec, cmd in CAL_LEGS:
+                env.cmd[:] = env.fit_cmd(torch.tensor([cmd], device=env.dev))
+                xs = []
+                for _ in range(int(sec / env.cfg.ctrl_dt)):
+                    obs, priv, *_ = env.step(f(obs, priv))
+                    xs.append(f.x[:, 2:].clone())
+                est.append(torch.stack(xs[-k1:]).mean(0))
+        f.p, f.odom_kw = keep, kw0
+        return torch.stack([est[2][:, 0], est[1][:, 1]], -1)
+
     def roll(act, base):
         """-> {scenario: (|e| cm, |head| deg, fell, path mean |e| cm, path max |e| cm, yaw oscillation deg rms in 0.5-3 Hz)}
         per robot; e, head at the end."""
         out = {}
         for i, name in enumerate(SCEN):
             legs = ALL_SCEN[name] if isinstance(ALL_SCEN[name], list) else [(10.0, ALL_SCEN[name])]
+            cal_all(act, 1000 * base + i)
             torch.manual_seed(1000 * base + i)
             env.reset_idx(ar)
             env.cmd_steps = 10 ** 9
@@ -140,6 +169,69 @@ def run(a):
             out[name] = (100 * priv[:, PRIV["pos_err"]].norm(dim=-1).cpu(),
                          57.2958 * priv[:, PRIV["heading_err"]][:, 0].abs().cpu(), fell.cpu(),
                          100 * esum.cpu() / k, 100 * emax.cpu(), osc.cpu())
+        return out
+
+    def cal_all(act, seed):
+        cal_of = {}
+        for f in getattr(act, "acts", []):
+            if getattr(f, "cal", None) is not None:
+                cal_of.setdefault(f.cal, []).append(f)
+        for fl, cals in cal_of.items():
+            roll0 = env.cfg.roller_rolling_friction
+            if fl > 0:
+                env.cfg.roller_rolling_friction = (fl, fl)
+                env._resample_rolling()
+            sl = calibrate(seed, cals)
+            if fl > 0:
+                env.cfg.roller_rolling_friction = roll0
+                env._resample_rolling()
+            print(f"CAL floor {fl if fl > 0 else roll0[0]} sx {sl[:, 0].mean():.3f} sy {sl[:, 1].mean():.3f} "
+                  f"sd {sl[:, 0].std():.3f} {sl[:, 1].std():.3f}", flush=True)
+            for f in cals:
+                f.p["s0x"], f.p["s0y"] = sl[:, 0], sl[:, 1]
+                f.p["p_s"] = f.p["p_s"].clamp(max=CAL_SD_AFTER)
+
+    def roll_batch(act, base):
+        """Same output as roll(), every course at once on different robots: 9x fewer steps. Robot i: controller i % G,
+        course (i // G) % S; the robots left over are not used. Each course is read at its own end."""
+        G, S, dt = len(act.acts), len(SCEN), env.cfg.ctrl_dt
+        m = n // (G * S)
+        assert m > 0, "more robots, or fewer controllers"
+        scen = (ar // G) % S
+        cmds, ends = [], []
+        for name in SCEN:
+            legs = ALL_SCEN[name] if isinstance(ALL_SCEN[name], list) else [(10.0, ALL_SCEN[name])]
+            c = torch.cat([env.fit_cmd(torch.tensor([cmd], device=env.dev)).expand(int(sec / dt), 3) for sec, cmd in legs])
+            cmds.append(c)
+            ends.append(len(c))
+        T = max(ends)
+        cmds = torch.stack([torch.cat([c, c[-1:].expand(T - len(c), 3)]) for c in cmds], 1)          # [T, S, 3]
+        cal_all(act, 1000 * base)
+        torch.manual_seed(1000 * base)
+        env.reset_idx(ar)
+        env.cmd_steps = 10 ** 9
+        env.cmd[:] = cmds[0, scen]
+        act.reset()
+        obs, priv = env.observe()
+        fell, E, H, F = torch.zeros(n, dtype=torch.bool, device=env.dev), [], [], []
+        for t in range(T):
+            env.cmd[:] = cmds[t, scen]
+            obs[:, :3] = env.cmd
+            with torch.no_grad():
+                obs, priv, _, _, info = env.step(act(obs, priv))
+            fell |= info["fell"]
+            E.append(priv[:, PRIV["pos_err"]].norm(dim=-1))
+            H.append(priv[:, PRIV["heading_err"]][:, 0].clone())
+            F.append(fell.clone())
+        E, H, F, out = torch.stack(E), torch.stack(H), torch.stack(F), {}
+        for i, name in enumerate(SCEN):
+            g, k = (scen == i) & (ar < G * S * m), ends[i]
+            e, y = 100 * E[:k, g], 57.2958 * H[:k, g]
+            h = y[-1].abs()
+            y = y - (y[:1] + (y[-1:] - y[:1]) * torch.linspace(0, 1, k, device=env.dev)[:, None])
+            f = torch.fft.rfftfreq(k, dt, device=env.dev)
+            osc = (2 * torch.fft.rfft(y, dim=0)[(f >= 0.5) & (f <= 3.0)].abs().square().sum(0)).sqrt() / k
+            out[name] = tuple(x.cpu() for x in (e[-1], h, F[k - 1, g], e.mean(0), e.amax(0), osc))
         return out
 
     def pid(gid, kw):
@@ -189,12 +281,19 @@ def run(a):
             for k, v in {**phys0, **{k: v for k, v in (phys[0] if phys else {}).items() if k != "tilt"}}.items():
                 setattr(env.cfg, k, v)
             env._resample_rolling()
-            tags, acts, scales = ["ik", "teacher"], [load_policy("", env), load_policy(a.teacher, env)], []
-            scales.append(env.cfg.action_scale)
+            tags, acts, scales = ["ik"], [load_policy("", env)], []
+            if a.teacher:
+                tags.append("teacher")
+                acts.append(load_policy(a.teacher, env))
+                scales.append(env.cfg.action_scale)
+            n_priv = len(acts)
             for p in a.policy:
                 tag, ck = p.split(":")
                 tags.append(tag)
+                ck, _, cal = ck.partition("+cal")          # +cal: on the floor of the run; +cal2e-3: on another floor
+                cal = None if "+cal" not in p else float(cal or -1)
                 acts.append(classical.load(ck[4:], env, kw) if ck.startswith("ctl@") else load_policy(ck, env, kw))
+                acts[-1].cal = cal
                 scales.append(env.cfg.action_scale)
             assert len(set(scales)) == 1, scales
             group = ar % len(acts)
@@ -204,14 +303,14 @@ def run(a):
 
             def act(obs, priv):
                 o = tilt[0](obs) if deg else obs    # students only; the teacher is the clean upper bound
-                return torch.stack([f(o if i > 1 else obs, priv) for i, f in enumerate(acts)], 1)[ar, group]
+                return torch.stack([f(o if i >= n_priv else obs, priv) for i, f in enumerate(acts)], 1)[ar, group]
 
             def reset():
                 tilt[0] = Tilt(env, deg, exact=True)
                 for f in acts:
                     f.reset()
-            act.reset = reset
-            r = roll(act, a.seed_base)
+            act.reset, act.acts = reset, acts
+            r = (roll_batch if a.batch else roll)(act, a.seed_base)
             for i, tag in enumerate(tags):
                 res[lev, tag] = {s: tuple(x[i::len(acts)] for x in v) for s, v in r.items()}
                 show(lev, tag, res[lev, tag])
@@ -246,6 +345,7 @@ if __name__ == "__main__":
     ap.add_argument("--policy", action="append", default=[], metavar="TAG:CKPT",
                     help="student checkpoint, or ctl@FILE saved by classical.py (with --policies-only)")
     ap.add_argument("--policies-only", action="store_true", help="no PID; adds the LEVELS2 conditions")
+    ap.add_argument("--batch", action="store_true", help="--policies-only: all courses at once, on different robots")
     ap.add_argument("--scen", default="", help="comma list of scenarios instead of the default set (e.g. "
                     "lab_square,lab_spin: the real-robot course)")
     ap.add_argument("--levels", default="", help="comma-separated subset")

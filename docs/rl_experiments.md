@@ -4074,3 +4074,26 @@ J médio dos seis pisos (61 / 62): kf4 11,7 / 11,9; kf2 9,9 / 10,0; **kfw 9,8 / 
 * Nenhum ajuste ganha em tudo: em moving_obj, kf4 7,2 / 7,0, s23 13,2 / 13,1 e kfw 17,3 / 17,5.
 * A média dos seis pisos é dominada pelos dois mais escorregadios (J de 12 a 36). Nos quatro primeiros, kf4 3,4 / 3,6, kfw 3,7 / 3,6 e s23 3,8 / 3,8.
 * O kfw tem uma só busca e uma só avaliação com três falhas; não substitui o kf4 no artigo nem entra no protocolo.
+
+## 2026-12-23 (noite) — melhorar o Kalman ao máximo. Fila `kfbest`
+
+**Decisão do operador:** não treinar mais alunos; o esforço em simulação passa a ser melhorar o Kalman.
+
+**Lido nos dados da `whys23`, antes da fila:**
+* Em strafe com rolamento de 4e-3 e 6e-3 (eficiência 0,62 e 0,48), kf4+, kf2, kf e s23 param todos em roda/comando de 1,3 a 1,43, abaixo do necessário (1,6 e 2,1). Hipótese: é o limite de roda do robô (6,4 rad/s), com parte da margem gasta no rumo.
+  Se for, nenhum controlador acompanha o strafe nesses pisos, e o J médio dos seis pisos (e o próprio ajuste na faixa larga) é dominado por casos sem solução.
+* Diagonal: o kf4 estima bem na média, mas com desvio de 0,07 entre robôs (0,02 em strafe), e o kf4+ erra 40-60 cm. Hipótese: em malha aberta o robô gira, e a eficiência por eixo medida assim não vale em malha fechada.
+
+**Fila `kfbest`** (bb8, tmux `kfcalx`, `kftune0`, `kftune1`, `kffront`; `bb8_queues/run_kfbest.sh`; código `rl_v12`; saída `runs/kfbest/`; giroscópio calibrado nas avaliações):
+1. `axes`: eficiência por eixo na diagonal, em malha aberta e fechada, e tempo com roda no limite.
+2. `cal_61/62`: **calibração do piso sem gabarito.** O robô anda 0,75 m para a esquerda, para a direita e para a frente (9 s); o próprio filtro, com incerteza inicial larga e odometria nominal, estima a eficiência, e a rodada parte desse valor com desvio de no máximo 0,04.
+   `kf4c`, `kf2c`, `kfwc` = calibrados no piso da rodada. `kf4c5` e `kf4c20` = kf4 calibrado em 5e-4 e em 2e-3 e usado em outros pisos: o custo de a calibração ficar velha.
+3. `tune0/1`: Kalman ajustado com objetos em movimento em cinco faixas de piso (1e-4 até 2e-3, 2,5e-3, 3e-3, 4e-3 e 7e-3), duas buscas por faixa (semente 0 a partir do kf2, semente 1 a partir do kf4).
+4. `front_61/62`: os dez filtros nos mesmos níveis.
+
+O avaliador ganhou `--batch`: os nove percursos rodam ao mesmo tempo em robôs diferentes. Validação: kf4 e kf2 têm de repetir o J de `floor_61/62` a até 0,4 nos pisos até 2e-3.
+
+**Critérios, fixados antes dos resultados.** Pisos viáveis = clean, nominal, fl1, mid_slip e fl25 (2,5e-3):
+* **A calibração serve** se, nos dois sorteios, o kf4c ficar pelo menos 0,5 de J abaixo do kf4 na média dos viáveis, no máximo 0,3 acima dele em cada um, e no máximo 0,3 acima em `moving_obj`.
+* **O s23 está fora do alcance do Kalman** se nenhum dos dez filtros, nos dois sorteios, ficar a até 0,3 dele ao mesmo tempo na média dos seis pisos (9,9 / 10,0) e em `moving_obj` (13,2 / 13,1). Relatar também com a média só dos viáveis.
+* **Substitui o kf4** o filtro que, nos dois sorteios, tiver média dos viáveis pelo menos 0,3 menor, sem piorar mais de 0,3 em nenhum viável, `moving_obj`, `person` ou `blind`. Escolha pelos sorteios 61/62, confirmação em sorteios novos (63/64).
