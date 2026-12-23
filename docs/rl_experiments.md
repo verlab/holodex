@@ -4063,3 +4063,14 @@ O kf4+ fecha mais de 100% da distância entre kf4 e s23 a partir de 2e-3. O s23 
 O critério "do ajuste" pedia o kfw **ou** o kfwb, então continua avaliável com uma busca só.
 
 **5. Protocolo:** coluna do kf2 na curva do bloco B preenchida. No bloco C o kf2 faz 20,8 cm de caminho e termina a 39,8 cm: falha como os alunos.
+
+### Fechamento da `whys23` (13h20, sorteio 62 completo, sem erros)
+
+J médio dos seis pisos (61 / 62): kf4 11,7 / 11,9; kf2 9,9 / 10,0; **kfw 9,8 / 9,7**; s23, média das três sementes, 9,9 / 10,0. Caminho: 6,9 / 7,0; 5,7 / 5,8; 5,6 / 5,6; 5,6 / 5,7 cm.
+
+* **O ganho não existe** pelo critério: falha nos dois sorteios. Em nominal o s23 fica 0,6-0,7 acima do kf4, e na média dos seis empata com kf2 e kfw.
+* **É do ajuste, não do aprendizado**: critério atendido nos dois sorteios (kfw 0,1 e 0,3 melhor que o s23).
+* **É conhecer o piso**: atendido em strafe; na diagonal, não avaliável.
+* Nenhum ajuste ganha em tudo: em moving_obj, kf4 7,2 / 7,0, s23 13,2 / 13,1 e kfw 17,3 / 17,5.
+* A média dos seis pisos é dominada pelos dois mais escorregadios (J de 12 a 36). Nos quatro primeiros, kf4 3,4 / 3,6, kfw 3,7 / 3,6 e s23 3,8 / 3,8.
+* O kfw tem uma só busca e uma só avaliação com três falhas; não substitui o kf4 no artigo nem entra no protocolo.
