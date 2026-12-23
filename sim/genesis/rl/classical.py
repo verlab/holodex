@@ -318,7 +318,7 @@ def main():
     def score(k, seed):
         """Mean J (cm + 100 rad at the end, as odom_stress) of each gain set, [len(k)]. Robots are redrawn per call."""
         G = len(k)
-        torch.manual_seed(seed)
+        torch.manual_seed(seed + 10 ** 7 * a.seed)           # without a.seed every --seed ran the same search
         scen = ar % S
         gid = (ar // S) % G
         env.reset_idx(ar)

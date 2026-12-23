@@ -84,15 +84,15 @@ diferença maior é a oscilação do s23 com 4 passos (0,8-0,9° sem correção)
 
 **Curva do bloco B** (caminho [cm], 1 volta, contra a eficiência do strafe medida pela régua):
 
-| eficiência do strafe | ik | kf4 | s23 | s25 |
-|---|---|---|---|---|
-| 0,94 (piso ideal) | 6,3-6,8 | 3,0-3,2 | 2,3-2,7 | 2,6-2,9 |
-| 0,92 | 7,2-7,7 | 3,2-3,4 | 2,6-3,0 | 2,8-3,0 |
-| 0,89 | 8,3-8,8 | 3,4-3,7 | 2,7-3,1 | 2,8-3,1 |
-| 0,80 | 11,9-12,6 | 4,1-4,5 | 3,3-4,1 | 3,3-3,6 |
-| 0,71 | 16,5-18,2 | 8,4-8,9 | 5,7-6,5 | 5,4-6,0 |
-| 0,62 | 21,3-23,7 | 14,1-14,6 | 9,5-10,3 | 9,6-10,7 |
-| 0,54 | 25,7-27,8 | 19,3-20,0 | 15,0-15,9 | 15,3-16,3 |
+| eficiência do strafe | ik | kf4 | kf2 | s23 | s25 |
+|---|---|---|---|---|---|
+| 0,94 (piso ideal) | 6,3-6,8 | 3,0-3,2 | 2,3-2,4 | 2,3-2,7 | 2,6-2,9 |
+| 0,92 | 7,2-7,7 | 3,2-3,4 | 2,5-2,7 | 2,6-3,0 | 2,8-3,0 |
+| 0,89 | 8,3-8,8 | 3,4-3,7 | 2,6-2,8 | 2,7-3,1 | 2,8-3,1 |
+| 0,80 | 11,9-12,6 | 4,1-4,5 | 3,2-3,5 | 3,3-4,1 | 3,3-3,6 |
+| 0,71 | 16,5-18,2 | 8,4-8,9 | 5,9-6,3 | 5,7-6,5 | 5,4-6,0 |
+| 0,62 | 21,3-23,7 | 14,1-14,6 | 10,2-10,8 | 9,5-10,3 | 9,6-10,7 |
+| 0,54 | 25,7-27,8 | 19,3-20,0 | 16,4-16,9 | 15,0-15,9 | 15,3-16,3 |
 
 Ressalvas, escritas antes do dia:
 
@@ -102,7 +102,8 @@ Ressalvas, escritas antes do dia:
   rodada de 18/12 (2,2°), não desta tabela. A previsão A1 não foi alterada.
 - **A vantagem dos alunos abaixo de 0,75 não prova que aprender ajuda:** s23 e s25 treinaram com rolamento de 1e-4 a 7e-3, e o kf4 foi ajustado só de 1e-4 a 2e-3.
   O kf2, ajustado na faixa larga, fecha ~85% dessa distância a 0,62 (`rhi`, 2026-12-23), mas falha com odometria ruim.
-- **Falta a coluna do kf2 na curva do bloco B** com a IMU corrigida: vem da fila `kfcal` e tem de entrar aqui antes da primeira rodada.
+- A coluna do kf2 veio da fila `kfcal` (3 sorteios, atrasos de 3 e 4 passos, IMU corrigida) e entrou em 2026-12-23, antes de qualquer rodada.
+- **Previsão para o B: a diferença entre os alunos e o kf2 deve ser pequena.** Na simulação, abaixo de 0,75, a vantagem deles sobre o kf2 é de no máximo ~1,5 cm (a 0,54). Uma vantagem só contra o kf4 mede a faixa de ajuste.
 - No C, a malha aberta termina mais perto que todos, porque não usa a odometria.
 
 ## 4. Antes do dia

@@ -4017,3 +4017,49 @@ O kf2 parte de um meio-termo e paga por isso no piso bom. Um filtro com ganhos f
 * **É do ajuste, não do aprendizado**, se o kfw ou o kfwb ficar a até 0,3 do s23 (média das sementes) na média dos seis pisos, nos dois sorteios.
 * **É conhecer o piso** se o kf4+ fechar pelo menos metade da distância entre kf4 e s23 no erro médio de caminho em strafe e diagonal, com rolamento de 2e-3 ou mais. Senão, está na lei de controle.
 * `hi_slip` (6e-3) está dentro da faixa de treino do s23 (até 7e-3): isto não testa extrapolação.
+
+## 2026-12-23 (tarde) — `kfcal` completa e `whys23` parcial: o ganho do s23 nos dois pisos não se sustenta
+
+`kfcal` terminou sem erro às 07h21. Da `whys23` falta parte do sorteio 62 de `floor_*`. Giroscópio em ±0,3%.
+
+**1. `var_cal`, critério não atendido.** O s23 podia ficar no máximo 0,3 de J acima do melhor Kalman nos três níveis e nos dois sorteios (61 / 62):
+
+| nível | kf4 | kf2 | s23 | s25 |
+|---|---|---|---|---|
+| nominal | 2,8 / 2,9 | 4,4 / 4,3 | 3,2 / 3,3 | 3,7 / 3,7 |
+| clean | 3,0 / 3,1 | 4,2 / 4,2 | 3,0 / 3,1 | 3,7 / 3,7 |
+| mid_slip | 5,4 / 5,4 | 4,5 / 4,3 | 4,5 / 4,7 | 4,6 / 4,7 |
+
+Falha por pouco: 0,4 em nominal nos dois sorteios e 0,4 em mid_slip no 62. Parte da vantagem vista na `rhi` vinha do giroscópio sem calibrar.
+
+**2. `floor_61`: o ganho não existe pelo critério fixado, que exigia os dois sorteios.** J, s23 = média das três sementes de treino:
+
+| nível | kf4 | kf2 | kfw | s23 |
+|---|---|---|---|---|
+| clean | 2,9 | 4,0 | 3,6 | 3,2 |
+| nominal | 2,8 | 4,2 | 3,6 | 3,5 |
+| fl1 | 2,8 | 4,2 | 3,6 | 3,8 |
+| mid_slip | 5,2 | 4,3 | 3,9 | 4,6 |
+| fl4 | 20,1 | 11,5 | 12,3 | 12,7 |
+| hi_slip | 36,2 | 30,9 | 31,6 | 31,4 |
+| média dos seis | 11,7 | 9,9 | 9,8 | 9,9 |
+
+O kfw, um Kalman só reajustado, empata com o s23. A semente 1 do s23 é a melhor das três nos pisos bons (nominal 3,1 × 3,8 e 3,5).
+Nas falhas de odometria o kf4 é o melhor de todos (moving_obj 7,2 × 12,1-13,9 do s23 e 17,3 do kfw). Ajustar com objetos em movimento na faixa larga não deu ao kfw a robustez do kf4.
+
+**3. `why_*`: em strafe, a questão é conhecer o piso.** Erro médio no tempo [cm], média dos sorteios e dos dois lados (s23 = três sementes):
+
+| rolamento | kf4 | kf4+ | kf2 | kf | s23 |
+|---|---|---|---|---|---|
+| 5e-4 | 2,3 | 1,8 | 4,3 | 3,3 | 2,4 |
+| 2e-3 | 7,3 | 3,2 | 4,3 | 3,5 | 5,1 |
+| 4e-3 | 33,6 | 21,5 | 21,9 | 21,6 | 22,8 |
+| 6e-3 | 60,5 | 55,4 | 56,0 | 55,4 | 56,0 |
+
+O kf4+ fecha mais de 100% da distância entre kf4 e s23 a partir de 2e-3. O s23 também não melhora o próprio Kalman de base (kf) em strafe escorregadio: a cobertura do piso ruim vem da incerteza inicial larga do kf, e a rede ajuda no piso bom.
+**A parte da diagonal do critério não pode ser avaliada:** ali o kf4+ e o kf2+ erram 28-39 cm, até no piso bom. A eficiência medida em malha aberta não serve de referência na diagonal; causa ainda não isolada. Não usar esses números.
+
+**4. O kfwb não é uma segunda semente.** `classical.py` fixava a semente dentro de `score()`, e `--seed` não mudava a busca: os ganhos do kfw e do kfwb são idênticos. A diferença entre os dois (até ~0,4 de J) é só sorteio de robôs. Corrigido; com `--seed 0` a busca é a mesma de antes.
+O critério "do ajuste" pedia o kfw **ou** o kfwb, então continua avaliável com uma busca só.
+
+**5. Protocolo:** coluna do kf2 na curva do bloco B preenchida. No bloco C o kf2 faz 20,8 cm de caminho e termina a 39,8 cm: falha como os alunos.
