@@ -99,7 +99,7 @@ Ressalvas, escritas antes do dia:
 - **A1 pode falhar pelo próprio simulador:** com 4 passos a mediana é 0,9-1,2°, em cima do limiar de 1° da previsão A1, e com 3 passos é 0,2°. O limiar vem da
   rodada de 18/12 (2,2°), não desta tabela. A previsão A1 não foi alterada.
 - **A vantagem dos alunos abaixo de 0,75 não prova que aprender ajuda:** s23 e s25 treinaram com rolamento de 1e-4 a 7e-3, e o kf4 foi ajustado só de 1e-4 a 2e-3.
-  A fila `rhi` mede o kf2, ajustado na faixa larga.
+  O kf2, ajustado na faixa larga, fecha ~85% dessa distância a 0,62 (`rhi`, 2026-12-23), mas falha com odometria ruim.
 - No C, a malha aberta termina mais perto que todos, porque não usa a odometria.
 
 ## 4. Antes do dia

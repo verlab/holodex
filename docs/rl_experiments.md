@@ -3953,3 +3953,36 @@ Decisão do operador: todos os controladores usam a mesma escala. As previsões 
 | 0,54 | 19,3-19,8 | 16,3-16,7 | 21,2-21,7 | 15,0-15,3 |
 **Critério do piso cumprido:** a 0,62, o kf2 fecha ~85% da distância entre kf4 e s23, e até 0,89 empata com o s23. A vantagem do s23 sobre o kf4 no caminho vem da faixa de piso em que cada um foi preparado, não do aprendizado.
 O kf2 só não acompanha o s23 em 0,54 (16,3-16,7 × 15,0-15,3). O rhi é o pior Kalman no caminho em todos os pisos. O kf2 nunca viu objeto em movimento no ajuste; falta vê-lo em `moving_obj` e `person` (`lab_61/62`).
+
+## 2026-12-23 — fila `rhi` completa: o kf4 fica; o kf2 é bom em piso escorregadio e quebra com odometria ruim
+
+`lab_{61,62}` e `var_{61,62}` terminaram sem erro às 03h32. Dois sorteios, escala do giroscópio em ±2%, sem calibrar. Pares = sorteio 61 / 62.
+
+| média | kf4 | m2 | rhi | m8 | kf2 | s23 |
+|---|---|---|---|---|---|---|
+| J, percursos variados (11 níveis) | 4,95 / 4,83 | 4,88 / 4,86 | 5,46 / 5,53 | 5,72 / 5,70 | 8,75 / 8,85 | 5,65 / 5,65 |
+| J, percurso do robô (10 níveis) | 5,66 / 5,51 | 4,89 / 4,85 | 4,21 / 4,20 | 4,10 / 4,06 | 8,88 / 9,03 | 8,29 / 8,13 |
+| caminho no quadrado do robô [cm] | 4,45 / 4,44 | 4,43 / 4,43 | 4,71 / 4,66 | 4,76 / 4,75 | 7,56 / 7,79 | 6,43 / 6,35 |
+
+**Critério (fixado em 22/12): o kf4 não está mal ajustado.** Precisava de uma variante com J médio variado pelo menos 0,3 menor nos dois sorteios. O m2 empata (−0,07 / +0,03); rhi e m8 são 0,5 a 0,9 piores.
+A vantagem do rhi e do m8 no percurso do robô (J 1,3 a 1,6 menor) é especialização: eles perdem no strafe variado (nominal 6,9 e 7,8 × 3,4 cm) e em `mid_slip` (J 9,6-10,1 × 6,1-6,3).
+**O m2 não substitui o kf4:** ele ganha 0,7 a 0,8 de J no percurso do robô e em `moving_obj`, mas perde em `mid_slip` (8,0 × 6,1-6,3), e escolhê-lo por causa do percurso do robô seria ajustar no teste.
+
+**O kf2 não serve de Kalman único.** Ele nunca viu odometria arrastada: J no percurso do robô de 18,7-19,0 em `moving_obj` e 13,1-13,3 em `person` (kf4: 7,9 e 4,9-5,0), e caminho de 9,8 cm sem odometria (kf4: 4,5).
+Nesses casos ele falha como o s23 (19,1 e 13,3-14,2). Logo a falha do s23 em `moving_obj` também não é própria do aprendizado: um Kalman que não viu a falha erra igual.
+
+**O que sobra a favor do aprendizado:** nos percursos variados o s23 acompanha o melhor Kalman nas duas pontas do piso, e cada Kalman só é bom em uma. J (61 / 62):
+
+| nível | kf4 | kf2 | s23 |
+|---|---|---|---|
+| nominal | 3,8 / 3,7 | 4,7 / 4,9 | 3,3 / 3,3 |
+| clean | 3,9 / 3,9 | 4,5 / 4,8 | 3,3 / 3,3 |
+| mid_slip | 6,3 / 6,1 | 4,7 / 4,9 | 4,8 / 4,7 |
+
+No caminho médio vale o mesmo: nominal 1,8 / 2,6-2,7 / 1,9 e mid_slip 3,7 / 2,7 / 2,8. Ressalvas: uma semente de treino; giroscópio sem calibrar, condição que favorece o s23 em J (`gyrocal`); não há Kalman ajustado ao mesmo tempo no piso largo e com objetos em movimento.
+Este achado não estava previsto.
+
+**Fila `kfcal`** (bb8, tmux `kfcal`, `bb8_queues/run_kfcal.sh`, só avaliação, saída `runs/kfcal/`, termina com `KFCALDONE`), tudo com escala em ±0,3%:
+* kf2 nos blocos A, B, G, C e D, sorteios da `gyrocal`, para ter previsão se ele entrar no bloco B do laboratório.
+* `var_cal_*`: kf4, kf2, s23 e s25 nos percursos variados. **Critério, fixado antes:** "o s23 cobre as duas faixas de piso" só se sustenta se, nos dois sorteios, o J dele ficar no máximo 0,3 acima do melhor Kalman em nominal, clean e mid_slip.
+* `table_cal_*`: kf4, m2, rhi, kf2 e s23 no percurso do robô: a vantagem do rhi sobre o kf4 existe com o giroscópio calibrado? (descritivo, não muda a escolha.)
