@@ -3874,3 +3874,56 @@ Em `moving_obj` o s28 erra menos no caminho que o kf4 (5,6 × 6,3 cm), mas seu J
 * `*_meas_{51,52}`: os mesmos blocos com 0,983-0,991, que é o robô como medido em 15 e 18/12, sem correção. É a condição do runtime atual. O simulador usa uma escala só para giroscópio e quaternion, que no robô diferem ~0,5%.
 * **Critério, fixado antes:** a vantagem do s23 no nominal é atribuída à escala se ele tiver J menor que o kf4 sem calibrar e maior calibrado, nas três sementes. Se a ordem variar entre sementes, o texto diz só que os dois empatam.
 * Teste curto (4 robôs por condição, não serve de resultado): roda até o fim; o ik sai idêntico nas duas escalas, como esperado, porque não usa o giroscópio.
+
+## 2026-12-22 22:30 — resultados de `night24`, `lab1`, `lab2`, `paper1` e `gyrocal`; fila `rhi`
+
+Todas as filas terminaram sem erro (gyrocal às 12h23). Cópia dos `.txt` no notebook em `~/holodex/modelos/res_2212/`.
+
+**1. Tabela principal (`paper1`, 3 sorteios, percurso do robô, escala do giroscópio em ±2%).** Caminho no quadrado [cm] / J, média dos três sorteios:
+
+| nível | ik | pid4 | kf4 | s23 (RES) | s25 (RES-D) | s28 (RES-F) | akf1 |
+|---|---|---|---|---|---|---|---|
+| clean | 6,4 / 5,0 | 6,1 / 9,9 | 3,9 / 4,8 | 3,7 / **4,3** | 3,8 / 6,5 | 4,2 / 5,6 | 3,9 / 4,5 |
+| nominal | 7,3 / 6,0 | 6,4 / 9,7 | 3,9 / 5,1 | 3,9 / **4,4** | 3,9 / 6,6 | 3,9 / 6,1 | 3,9 / 4,9 |
+| mid_slip | 12,1 / 6,7 | 8,1 / 10,5 | 5,0 / 5,8 | 4,8 / **5,0** | 4,6 / 7,1 | 4,9 / 7,1 | 5,2 / 5,9 |
+| patch | 8,7 / 9,1 | 6,7 / 9,9 | 4,7 / 5,9 | 4,3 / **4,8** | 4,6 / 7,3 | 4,6 / 6,8 | 4,6 / 5,9 |
+| push | 7,3 / 6,4 | 6,3 / 9,7 | 3,9 / 5,2 | 3,8 / **4,5** | 3,9 / 6,6 | 3,9 / 6,1 | 4,0 / 5,0 |
+| blind | 7,3 / 6,0 | 8,0 / 6,2 | 4,5 / 5,2 | 6,2 / 14,4 | 5,6 / 15,9 | 4,6 / 7,2 | 4,5 / **5,1** |
+| spin_silent | 7,3 / 6,0 | 6,7 / 32,9 | 4,0 / 5,2 | 4,0 / **5,0** | 4,0 / 7,1 | 3,9 / 6,2 | 3,8 / **5,0** |
+| yaw_scale | 7,3 / 6,0 | 6,5 / 113,3 | 3,9 / 6,0 | 3,8 / 5,9 | 3,9 / 9,8 | 3,9 / 7,6 | 3,9 / **5,7** |
+| person | 7,3 / 6,0 | 37,8 / 66,1 | 4,3 / 5,2 | 13,5 / 13,3 | 11,9 / 13,4 | 4,1 / 6,0 | 4,2 / **4,9** |
+| moving_obj | 7,3 / **6,0** | 38,3 / 71,1 | 6,3 / 7,8 | 15,3 / 19,0 | 13,7 / 17,4 | 5,6 / 7,7 | 5,6 / 6,9 |
+| média | 7,8 / 6,3 | 13,1 / 33,9 | 4,4 / 5,6 | 6,3 / 8,1 | 6,0 / 9,8 | 4,4 / 6,6 | 4,4 / **5,4** |
+
+* Nos 5 níveis normais, kf4, s23, s25 e s28 ficam a até 0,5 cm um do outro no caminho; a malha aberta fica 2,4 a 7,1 cm atrás do kf4. O s23 tem J 0,5 a 1,1 abaixo do kf4.
+* O reajuste com objetos em movimento não salvou o PID: 38 cm em `person` e `moving_obj`. Ele não tem estimador que rejeite a pose errada.
+* O s28 ganha do kf4 em J só em `moving_obj`, por 0,1; nos outros 9 níveis perde por 0,8 a 2,0.
+
+**2. Escala calibrada (`gyrocal`): critério cumprido.** J no nominal, sorteios 51/52/53: sem calibrar, kf4 5,0/5,2/5,1 e s23 4,4/4,5/4,3; calibrado, kf4 3,2/3,3/3,2 e s23 4,0/3,9/3,9. A ordem se inverte nos
+três. Portanto a vantagem do s23 no nominal vem de tolerar o erro de escala. Calibrado, o s23 fica 0,2 a 0,7 atrás nos 5 níveis normais (média 4,0 × 3,5) e o akf1 0,2 à frente do kf4 (3,3 × 3,5).
+O erro no caminho não muda (até 0,1 cm): a calibração só mexe no ponto final, pelo rumo no giro (kf4 3,1° → 1,1°).
+
+**3. Adaptabilidade (`night24`): critério reprovado; a ideia sai do artigo.** J, desajuste `rlo` (confia demais no GICP):
+
+| | nominal | mid_slip | moving_obj |
+|---|---|---|---|
+| kf4 ajustado | 5,0 | 5,7 | 7,6 |
+| kf4 desajustado | 6,3 | 7,0 | 15,4 |
+| akf2 / akf2b sobre ele | 7,1 / 7,5 | 7,3 / 8,0 | 25,9 / 28,4 |
+| akfc sobre ele | 7,0 | 8,0 | 14,4 |
+
+A rede piora o filtro desajustado nas duas sementes. Com o filtro certo, o akf2 também perde do kf4 em `moving_obj` (8,8 × 7,7; akf2b 10,8).
+
+**4. Achado não planejado: o desajuste `rhi` é melhor que o kf4 neste percurso.** `rhi` = kf4 com ruído de medição ×4 e de processo ×0,25. J, `rhi` × kf4: nominal 3,4 × 5,0; clean 3,2 × 4,7; mid_slip 3,4 × 5,7; patch 4,6 × 6,0;
+moving_obj 3,4 × 7,6. No caminho ele é um pouco pior no nominal (4,4 × 3,9 cm) e no clean (5,0 × 3,9), e melhor em `moving_obj` (4,5 × 6,3). Uma semente de avaliação. **Ele é melhor que o s23 no nominal mesmo sem calibrar** (3,4 × ~4,4, avaliações diferentes).
+Consequência: "Kalman bem ajustado" não pode ser dito do kf4 sem ressalva. Hipótese: o CEM otimizou a média de 9 percursos e o `rhi` troca strafe por giro.
+
+**5. Previsões do laboratório** preenchidas em `docs/protocolo_lab.md`, seção 3.1, para o robô como medido, sem correção. Em piso com eficiência de strafe abaixo de ~0,75, s23 e s25 ficam 2 a 5 cm à frente do kf4;
+mas eles treinaram com rolamento até 7e-3 e o kf4 só até 2e-3, então a comparação não é justa ali.
+
+**Fila `rhi`** (bb8, tmux `rhi`, `bb8_queues/run_rhi.sh`, código `rl_v10`, começou às 22h21, termina com `RHIDONE`, saída `runs/rhi/`; só avaliação, sorteios novos 61 e 62):
+* `lab_*` e `var_*`: kf4, m2 (×2, ×0,5), rhi (×4, ×0,25), m8 (×8, ×0,125), kf2 e s23, no percurso do robô e nos 9 percursos variados.
+* `floor_{kf2,rhi}_{51,52}`: a curva de piso do bloco B, mesmos sorteios da `lab1`, para o kf2 (ajustado na faixa larga de piso) e o rhi.
+* **Critério, fixado antes dos resultados:** o kf4 está mal ajustado se alguma variante tiver J médio nos percursos variados (11 níveis) pelo menos 0,3 menor nas duas sementes. Se ela só ganhar no percurso do robô, é especialização: o texto declara a troca e o
+  kf4 continua. O teste curto (~28 robôs por controlador) já mostrou o rhi pior no strafe variado (7 × 4 cm), o que aponta para especialização.
+* A vantagem dos alunos em piso escorregadio é atribuída à faixa de treino se o kf2 fechar pelo menos metade da distância entre kf4 e s23 na eficiência de 0,62.

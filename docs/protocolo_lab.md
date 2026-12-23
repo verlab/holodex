@@ -50,19 +50,57 @@ Números finais: fila `lab1` do bb8 (`run_lab1.sh`). **A tabela da seção 3.1 t
 | A1 | s23 com IMU em pacotes oscila (yaw rms de 0,5-3 Hz **acima de 1°**, perto de 1,2 Hz) em pelo menos 4 de 5 rodadas | 1 ou nenhuma em 5 |
 | A2 | s23 com IMU na hora, kf4 e s25 nos dois modos ficam abaixo de 0,5° | qualquer um acima de 1° em 2 ou mais |
 | A3 | com IMU na hora, kf4, s23 e s25 ficam próximos (caminho médio a menos de 1 cm entre si) | diferença maior, repetida |
-| B | a diferença entre s23 e kf4 depende da eficiência do strafe do piso, seguindo a curva de 3.1 | ordem diferente da curva, na eficiência medida |
-| G | a preencher com a fila `lab2`; o modelo de falhas do simulador é **mais otimista** que o GICP real, então o erro real deve ser maior | ordem dos controladores diferente da prevista |
+| B | a diferença entre s23 e kf4 depende da eficiência do strafe do piso, seguindo a curva de 3.1: menos de 1 cm até 0,80 e o kf4 2-5 cm pior de 0,71 para baixo | ordem diferente da curva, na eficiência medida |
+| G | com o GICP no laço, os três ficam a menos de 1 cm entre si no caminho (3-4 cm) e abaixo da malha aberta (7-8). O modelo de falhas do simulador é **mais otimista** que o GICP real, então o erro real deve ser maior; nenhuma ordem entre os três é prevista | um dos três pior que a malha aberta, ou diferença acima de 1 cm, repetida |
 | C | com viés, o s23 se perde muito mais que o kf4 | s23 igual ou melhor |
-| D | a preencher com a fila `lab1` | |
+| D | peso lateral quase não muda nada: cada controlador a menos de 0,5 cm do seu valor sem peso, em 3.1 | mudança acima de 1 cm, repetida |
 
 - **A1 é a mais arriscada:** no simulador a oscilação não aparece com 3 passos de atraso (0,2°) e aparece com 4 (1,6°, mas com
   variação grande entre robôs). O robô está entre os dois. Em 18/12 ela apareceu em uma rodada (2,2°).
 - **B não exige adivinhar o piso:** a régua mede a eficiência do strafe (linha `EFF`) e a previsão é lida na curva naquele ponto.
 - Já se sabe que a malha aberta do robô gira 2-3° por volta e a do simulador quase nada. Não é previsão, é uma diferença declarada.
 
-### 3.1 Números do simulador (preencher com `runs/lab1/`)
+### 3.1 Números do simulador
 
-_Pendente._
+Preenchido em 2026-12-22. **Condição: o robô como medido em dezembro, sem corrigir a escala do giroscópio** (0,983-0,991), que é o que o runtime faz
+hoje. Fonte: `runs/gyrocal/*_meas_{51,52}`. Se a escala passar a ser corrigida, valem os arquivos `*_cal_*`: a maior diferença em relação a esta
+tabela é a oscilação do s23 com 4 passos (0,9-1,2° em vez de 0,8-0,9°); as conclusões não mudam. Cada valor é a faixa das medianas de 80 robôs, entre atraso de
+motor de 3 e 4 passos e entre os dois sorteios. Piso `rr0.0005`, salvo indicação.
+
+| bloco, medida | ik | kf4 | s23 | s25 |
+|---|---|---|---|---|
+| A, IMU na hora: oscilação [°] | 0,0 | 0,1 | 0,1 | 0,1 |
+| A, IMU em pacotes, **3 passos**: oscilação [°] | — | 0,1 | **0,2** | 0,1 |
+| A, IMU em pacotes, **4 passos**: oscilação [°] | — | 0,1 | **0,8-0,9** (robôs: 0,3 a 1,4) | 0,1 |
+| A, IMU na hora: caminho [cm], 3 voltas | 7,1-7,7 | 3,2-3,5 | 2,6-2,9 | 2,8-3,0 |
+| A, IMU em pacotes: caminho [cm], 3 voltas | — | 3,2-3,5 | 2,7-3,9 | 2,7-3,1 |
+| G, GICP simulado: caminho [cm], 1 volta | 7,2-7,7 | 3,6-4,1 | 3,1-3,7 | 3,1-3,6 |
+| C, viés de 5 cm/s: caminho [cm] | 7,2-7,7 | 6,1-7,0 | 13,1-14,6 | 12,8-16,7 |
+| C, viés de 5 cm/s: erro final [cm] | 3,2-3,7 | 12,1-12,5 | 39,0-41,3 | 30,1-31,1 |
+| D, peso lateral: caminho [cm] | 7,1-7,7 | 3,5-3,6 | 2,7-3,1 | 2,8-3,1 |
+| D, sabão (só se houver lona): caminho [cm] | 11,4-12,7 | 7,7-8,5 | 7,3-8,8 | 7,7-8,7 |
+
+**Curva do bloco B** (caminho [cm], 1 volta, contra a eficiência do strafe medida pela régua):
+
+| eficiência do strafe | ik | kf4 | s23 | s25 |
+|---|---|---|---|---|
+| 0,94 (piso ideal) | 6,3-6,8 | 3,0-3,2 | 2,3-2,6 | 2,6-2,9 |
+| 0,92 | 7,2-7,7 | 3,3-3,5 | 2,6-3,0 | 2,8-3,0 |
+| 0,89 | 8,3-8,8 | 3,5-3,6 | 2,7-3,1 | 2,8-3,1 |
+| 0,80 | 11,9-12,6 | 4,1-4,5 | 3,4-4,0 | 3,3-3,7 |
+| 0,71 | 16,5-18,2 | 8,5-8,8 | 5,6-6,5 | 5,2-5,8 |
+| 0,62 | 21,3-23,7 | 14,2-14,7 | 9,4-10,1 | 9,5-10,6 |
+| 0,54 | 26,0-27,8 | 19,4-19,9 | 15,0-15,6 | 15,3-16,8 |
+
+Ressalvas, escritas antes do dia:
+
+- **O simulador não alcança o piso de 18/12.** Lá o robô fez 0,974-0,978 de lado; o piso ideal simulado faz 0,94 (em 15/12 o robô chegou a 0,88). Se a
+  régua der acima de 0,94, usar a linha de 0,94 e declarar que é extrapolação.
+- **A1 pode falhar pelo próprio simulador:** com 4 passos a mediana é 0,8-0,9°, abaixo do limiar de 1° da previsão A1, e com 3 passos é 0,2°. O limiar vem da
+  rodada de 18/12 (2,2°), não desta tabela. A previsão A1 não foi alterada.
+- **A vantagem dos alunos abaixo de 0,75 não prova que aprender ajuda:** s23 e s25 treinaram com rolamento de 1e-4 a 7e-3, e o kf4 foi ajustado só de 1e-4 a 2e-3.
+  A fila `rhi` mede o kf2, ajustado na faixa larga.
+- No C, a malha aberta termina mais perto que todos, porque não usa a odometria.
 
 ## 4. Antes do dia
 
