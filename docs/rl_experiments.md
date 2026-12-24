@@ -4147,3 +4147,22 @@ Em geral, quanto mais larga a faixa de piso do ajuste, melhor nos pisos escorreg
 Hipótese nova, não testada: a 45° duas rodas ficam com comando zero, e o ponto é singular. O modelo de eficiência independente por eixo não vale ali; os números de kf4+/kf2+ na diagonal continuam sem uso.
 
 **Decisão:** o kf4 continua como Kalman principal e nada muda no protocolo nem no artigo por causa desta fila. A confirmação em 63/64 não roda, porque nenhum filtro passou.
+
+## 2026-12-24 (noite) — última rodada do Kalman: calibração do piso corrigida. Fila `kfcal2`
+
+Critérios escritos antes dos resultados (só o teste curto tinha rodado). Se não passar, a simulação do Kalman para aqui.
+
+**O que muda na calibração** (`floor_cal.py`, usado igual na avaliação e na busca): o erro de posição acumulado na partida de cada trecho é esquecido; o escorregamento é tratado como constante durante a manobra; sy pode ser a média dos dois strafes. O módulo mede também a eficiência verdadeira nos mesmos trechos, só para pontuar.
+
+**Fila** (bb8, tmux `kfcal2`, `bb8_queues/run_kfcal2.sh`, código `rl_v13`, saída `runs/kfcal2/`, fim `KFCAL2DONE`):
+1. `vars`: cinco variantes da manobra (`old` = a da `kfbest`; quatro de 9 s, uma de 18 s) contra a eficiência verdadeira, pisos 5e-4 e 2e-3, sorteios 71/72. Regra automática: a primeira da lista (as mais curtas vêm antes) a até 0,003 do menor pior-caso de erro rms.
+2. `kfc_*`: quatro filtros ajustados já partindo da calibração, com objetos em movimento; piso de 1e-4 até 2,5e-3 e até 4e-3, buscas a partir do kf4 (s1) e do kf2 (s0). O kf4 dirige a calibração em todos os casos.
+3. `ev_63/64`: kf4, kf4c, kfwc e os quatro, em sorteios novos, 112 robôs por percurso e controlador (na `cal_*` da `kfbest` eram 64).
+
+**Critério.** Viáveis = clean, nominal, fl1, mid_slip, fl25. Um filtro calibrado **passa** se:
+* a média dos viáveis ficar pelo menos 0,5 de J abaixo do kf4 em cada um dos dois sorteios; e
+* na média dos dois sorteios, ficar no máximo 0,3 acima do kf4 em cada viável, em moving_obj, em person e em blind.
+
+Os limites por nível passam a usar a média dos sorteios porque o próprio kf4 varia 0,8 entre sorteios em moving_obj. É mais frouxo que o da `kfbest`, e a calibração antiga continuaria reprovada por ele (fl1 +0,4, moving_obj +0,5, person +0,6, blind +0,6).
+Com cinco ou mais candidatos, um pode passar por sorte: o de menor média dos viáveis entre os que passarem é repetido em 65/66, com o mesmo critério, e só então conta.
+Mesmo passando, vale apenas para calibração feita no piso da rodada, com odometria boa durante a manobra.

@@ -25,6 +25,7 @@ import time
 import torch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import floor_cal  # noqa: E402
 import pid_baseline as pb  # noqa: E402
 
 RING = 12                                                   # [control steps] history kept for delayed readings
@@ -270,7 +271,9 @@ def load(path, env, odom_kw):
     if d["kind"] == "akf":                                  # Kalman with learned noise scaling, hybrid_kf.py
         from hybrid_kf import load_adaptive
         return load_adaptive(d, env, odom_kw)
-    return make(env, d["kind"], d["k"].to(env.dev).expand(env.n, -1), odom_kw)
+    f = make(env, d["kind"], d["k"].to(env.dev).expand(env.n, -1), odom_kw)
+    f.tuned_cal = d.get("cal")                              # tuned to start from a floor calibration with this spec
+    return f
 
 
 def main():
@@ -286,8 +289,11 @@ def main():
     ap.add_argument("--init", default="", help="start the search from these gains instead of the defaults")
     ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]", help="EnvCfg fields, e.g. robot_chain=1")
     ap.add_argument("--odom-mix-v", type=int, default=2, choices=(2, 3, 4), help="as in train_student.py")
+    ap.add_argument("--cal", default="", help="every run starts from a floor calibration, spec as in floor_cal.py")
+    ap.add_argument("--cal-ctl", default="", help="controller that drives the calibration (the same for every gain set)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    assert not a.cal or (a.cal_ctl and a.kind == "kf"), "--cal needs --cal-ctl and --kind kf"
     from holodex_env import PRIV, EnvCfg, HolodexEnv
     from train_student import ODOM_PRESETS
     cfg = EnvCfg(dt=0.005, roller_rolling_friction=tuple(a.rolling), rolling_per_env=True,
@@ -297,6 +303,7 @@ def main():
     env.cmd_steps = 10 ** 9
     n, dev, ar = env.n, env.dev, torch.arange(env.n, device=env.dev)
     odom_kw = dict(ODOM_PRESETS["gicp_v2"], mix=True, mix_v=a.odom_mix_v)
+    calf = load(a.cal_ctl, env, ODOM_PRESETS["gicp_v2"]) if a.cal else None
     spec = PARAMS[{"pid": "pid", "akfc": "akfc"}.get(a.kind, "strong")]
     mu = torch.tensor([math.log(v) for v, _ in spec.values()], device=dev)
     if a.init:                                          # a shorter set (kf -> akfc) keeps the defaults of the rest
@@ -318,11 +325,18 @@ def main():
     def score(k, seed):
         """Mean J (cm + 100 rad at the end, as odom_stress) of each gain set, [len(k)]. Robots are redrawn per call."""
         G = len(k)
-        torch.manual_seed(seed + 10 ** 7 * a.seed)           # without a.seed every --seed ran the same search
+        seed = seed + 10 ** 7 * a.seed                       # without a.seed every --seed ran the same search
+        if calf:
+            sl, tr = floor_cal.calibrate(env, calf, ODOM_PRESETS["gicp_v2"], seed, a.cal)
+            print(f"CAL bias {(sl - tr).mean(0).tolist()} sd {(sl - tr).std(0).tolist()}", flush=True)
+        torch.manual_seed(seed)
         scen = ar % S
         gid = (ar // S) % G
         env.reset_idx(ar)
         act = make(env, a.kind, k[gid], odom_kw)
+        if calf:
+            act.p["s0x"], act.p["s0y"] = sl[:, 0], sl[:, 1]
+            act.reset()
         env.cmd[:] = cmds[0, scen]
         obs, priv = env.observe()
         fell = torch.zeros(n, dtype=torch.bool, device=dev)
@@ -358,7 +372,7 @@ def main():
     best = int(J.argmin())
     final = score(cand[best].exp()[None], 6000)[0]             # reported on robots that did not choose it
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
-    torch.save(dict(kind=a.kind, k=cand[best].exp().cpu(), names=list(spec), J=final.mean().item()), a.out)
+    torch.save(dict(kind=a.kind, k=cand[best].exp().cpu(), names=list(spec), J=final.mean().item(), cal=a.cal or None), a.out)
     print(f"CEM {a.kind} done, candidate {best} J {final.mean():.1f} | "
           + " ".join(f"{s}:{v:.1f}" for s, v in zip(pb.SCEN, final.tolist())))
     print("GAINS " + " ".join(f"{q}={v:.3g}" for q, v in zip(spec, cand[best].exp().tolist())))
