@@ -4097,3 +4097,53 @@ O avaliador ganhou `--batch`: os nove percursos rodam ao mesmo tempo em robôs d
 * **A calibração serve** se, nos dois sorteios, o kf4c ficar pelo menos 0,5 de J abaixo do kf4 na média dos viáveis, no máximo 0,3 acima dele em cada um, e no máximo 0,3 acima em `moving_obj`.
 * **O s23 está fora do alcance do Kalman** se nenhum dos dez filtros, nos dois sorteios, ficar a até 0,3 dele ao mesmo tempo na média dos seis pisos (9,9 / 10,0) e em `moving_obj` (13,2 / 13,1). Relatar também com a média só dos viáveis.
 * **Substitui o kf4** o filtro que, nos dois sorteios, tiver média dos viáveis pelo menos 0,3 menor, sem piorar mais de 0,3 em nenhum viável, `moving_obj`, `person` ou `blind`. Escolha pelos sorteios 61/62, confirmação em sorteios novos (63/64).
+
+## 2026-12-24 — `kfbest` completa: nenhum Kalman substitui o kf4; a calibração do piso ajuda onde escorrega, mas não passa no critério
+
+A fila terminou às 00h38 de 24/12, sem erros e sem quedas. J nos sorteios 61 / 62; viáveis = média de clean, nominal, fl1, mid_slip e fl25; seis = média de clean, nominal, fl1, mid_slip, fl4 e hi_slip.
+
+**1. O avaliador `--batch` é válido, no limite.** kf4 e kf2 repetem `floor_61/62` a até 0,4 em todos os pisos até 2e-3 (valores arredondados; o kf2 chega a 0,4 em clean e nominal). Diferenças menores que isso entre filas diferentes não significam nada; comparar dentro da mesma fila.
+
+**2. Calibração do piso: critério não atendido.**
+
+| filtro | viáveis | clean | nominal | fl1 | mid_slip | fl25 | seis | moving_obj | person | blind |
+|---|---|---|---|---|---|---|---|---|---|---|
+| kf4 | 4,2 / 4,5 | 2,9 / 3,2 | 2,7 / 2,9 | 2,7 / 2,8 | 5,1 / 5,4 | 7,7 / 8,3 | 11,6 / 11,8 | 7,7 / 6,9 | 3,3 / 3,4 | 4,3 / 4,3 |
+| kf4c | 3,5 / 3,5 | 3,0 / 2,7 | 3,1 / 3,0 | 3,2 / 3,1 | 3,8 / 3,8 | 4,5 / 4,9 | 9,4 / 9,5 | 7,7 / 7,8 | 4,1 / 3,8 | 4,9 / 4,8 |
+| kf4c5 | 4,9 / 4,9 | 3,1 / 2,9 | 3,2 / 3,1 | 3,4 / 3,3 | 6,0 / 6,2 | 9,0 / 9,0 | 12,2 / 12,2 | 7,6 / 7,9 | 4,1 / 3,7 | 4,9 / 4,6 |
+| kf4c20 | 4,7 / 4,8 | 5,2 / 5,1 | 5,2 / 5,3 | 4,2 / 4,3 | 3,7 / 4,0 | 5,1 / 5,2 | 11,4 / 11,5 | 10,3 / 9,9 | 6,8 / 6,8 | 12,3 / 11,9 |
+| kf2c | 3,6 / 3,5 | 3,4 / 3,3 | 3,4 / 3,2 | 3,6 / 3,6 | 3,7 / 3,6 | 3,9 / 4,0 | 9,4 / 9,3 | 15,8 / 16,1 | 5,5 / 5,5 | 4,5 / 4,7 |
+| kfwc | 3,4 / 3,5 | 3,1 / 3,1 | 3,2 / 3,2 | 3,2 / 3,2 | 3,6 / 3,7 | 4,0 / 4,3 | 9,2 / 9,4 | 12,6 / 12,3 | 4,7 / 4,9 | 4,3 / 4,4 |
+
+* A média dos viáveis passa (0,7 e 1,0 abaixo do kf4). Falham os limites por nível: no 61, +0,4 em nominal e +0,5 em fl1; no 62, +0,9 em moving_obj.
+* O ganho está em mid_slip e fl25 (strafe e diagonal); nos pisos bons há perda pequena. Em `forward` o kf4c muda para pior, de 0,4 a 1,3 cm, conforme piso e sorteio.
+* Calibração velha custa caro: medida em 2e-3 e usada em piso bom, J vai de 2,7-2,9 para 5,2-5,3 (blind, de 4,3 para 12). Medida em 5e-4 e usada em 2e-3, fica pior que sem calibrar.
+* **Causa provável da perda no piso bom (hipótese):** a estimativa sai enviesada em cerca de -0,02 no piso 5e-4 (x 0,974 contra 0,995; y 0,896 contra 0,916 medidos em malha aberta) e espalha 0,032 entre robôs em y, contra 0,012 de variação real. O viés pode ser a partida do robô (atraso de motor) lida como escorregamento em trechos de só 3 s. Não testado.
+
+**3. Os dez filtros: nenhum substitui o kf4.**
+
+| filtro (faixa, semente) | viáveis | seis | moving_obj | person | blind |
+|---|---|---|---|---|---|
+| kf4 | 4,4 / 4,2 | 11,7 / 11,4 | 7,7 / 7,3 | 3,6 / 3,6 | 4,3 / 4,4 |
+| 2e-3 s0 | 4,4 / 4,3 | 11,5 / 11,5 | 8,7 / 8,7 | 3,4 / 3,4 | 3,9 / 3,9 |
+| 2e-3 s1 | 5,1 / 5,0 | 12,5 / 12,5 | 6,4 / 6,2 | 3,5 / 3,7 | 4,7 / 4,7 |
+| 2,5e-3 s0 | 3,7 / 3,8 | 10,5 / 10,5 | 10,6 / 9,9 | 3,7 / 3,7 | 6,2 / 6,1 |
+| 2,5e-3 s1 | 4,1 / 4,3 | 11,6 / 11,6 | 7,5 / 7,4 | 3,7 / 3,7 | 5,2 / 5,3 |
+| 3e-3 s0 | 3,9 / 4,0 | 10,6 / 10,7 | 10,8 / 10,8 | 3,8 / 3,8 | 6,2 / 6,2 |
+| 3e-3 s1 | 3,8 / 3,8 | 10,7 / 11,1 | 9,5 / 8,8 | 3,9 / 4,1 | 5,9 / 5,8 |
+| 4e-3 s0 | 3,6 / 3,6 | 9,8 / 9,7 | 14,5 / 14,5 | 4,9 / 4,8 | 7,6 / 7,6 |
+| 4e-3 s1 | 3,7 / 3,8 | 10,2 / 10,2 | 11,2 / 11,3 | 4,4 / 4,6 | 8,0 / 8,1 |
+| 7e-3 s0 | 3,4 / 3,8 | 9,4 / 9,8 | 16,7 / 17,5 | 5,7 / 6,2 | 8,9 / 9,0 |
+| 7e-3 s1 | 3,4 / 3,4 | 9,2 / 9,5 | 13,1 / 14,0 | 5,3 / 5,6 | 11,7 / 11,6 |
+
+Em geral, quanto mais larga a faixa de piso do ajuste, melhor nos pisos escorregadios e pior quando a odometria mente. Todo filtro que melhora os viáveis em 0,3 ou mais nos dois sorteios piora `moving_obj` e `blind` além do limite. Uma busca só não basta: as duas sementes diferem até 3,6 em moving_obj na mesma faixa.
+
+**4. s23 contra os dez filtros (referência da `whys23`, média das três sementes).**
+* O critério "a até 0,3 nos seis pisos e em moving_obj" fica no limite: o 4e-3 s1 dá 10,20 / 10,23 contra 9,88 / 9,97 (diferença de 0,32 e 0,26) e 11,2 / 11,3 contra 13,2 / 13,1. Com as referências arredondadas do critério (9,9 / 10,0) ele passa; sem arredondar, perde por 0,02. É empate, não vantagem do s23.
+* Nos quatro pisos viáveis em que há s23 (sem fl25), 3,8 / 3,8 contra 3,4 / 3,6 desse filtro. Em person, 9,4 / 9,2 contra 4,4 / 4,6; em blind, empate (7,9 / 8,0 contra 8,0 / 8,1).
+* Com calibração, o kfwc fica melhor que o s23 na média dos seis pisos e nas três falhas, mas usa uma manobra de 9 s que o s23 não teve.
+
+**5. Diagonal: a hipótese do giro não explica.** Em malha aberta o rumo final erra só 1,6°, e mesmo assim a eficiência é 1,25 em x e 0,61 em y (5e-4). Em malha fechada, com comando de roda só 14% maior em y, é 1,01 e 0,88. A resposta na diagonal muda muito com pequena mudança do comando, e x e y ficam acoplados.
+Hipótese nova, não testada: a 45° duas rodas ficam com comando zero, e o ponto é singular. O modelo de eficiência independente por eixo não vale ali; os números de kf4+/kf2+ na diagonal continuam sem uso.
+
+**Decisão:** o kf4 continua como Kalman principal e nada muda no protocolo nem no artigo por causa desta fila. A confirmação em 63/64 não roda, porque nenhum filtro passou.
