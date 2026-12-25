@@ -4190,3 +4190,24 @@ J menos J do kf4, robô a robô, sem arredondar (viáveis: cada sorteio; demais:
 * Reajustar os ganhos partindo da calibração não ajudou: os ganhos do kf4 com o valor calibrado são os melhores. O 4e-3 s1 é o melhor com objetos em movimento (5,8 contra 7,2-7,6 do kf4), mas falha em fl1.
 
 **Repetição em andamento:** `run_kfcal2_confirm.sh` (tmux `kfconf`, `ev_65/66`, 160 robôs por percurso e controlador, fim `CONFIRMDONE`), mesmo critério. Inclui o kf4 calibrado em 5e-4 e em 2e-3 e usado nos outros pisos, só como informação.
+
+### Repetição em 65/66: o kf4 calibrado NÃO passa, por 0,04 em fl1. O padrão de ganhos e custos se repete
+
+Terminou às 04h32 de 25/12, sem erros e sem quedas; 160 robôs por percurso e controlador. Mesmo critério, sem arredondar.
+
+J menos J do kf4 (viáveis: cada sorteio; demais: média dos dois). kf4c5 e kf4c20 = calibrado em 5e-4 e em 2e-3 e usado em todos os pisos, só informação.
+
+| filtro | viáveis | clean | nominal | fl1 | mid_slip | fl25 | moving_obj | person | blind | critério |
+|---|---|---|---|---|---|---|---|---|---|---|
+| kf4c, 63/64 | -1,00 / -0,90 | -0,38 | -0,03 | +0,25 | -1,32 | -3,29 | -0,15 | -0,05 | -0,63 | passa |
+| **kf4c, 65/66** | -0,95 / -1,05 | -0,41 | +0,07 | **+0,34** | -1,49 | -3,50 | +0,02 | +0,03 | -0,26 | **não** |
+| kf4c5, 65/66 | +0,70 / +0,61 | -0,50 | +0,04 | +0,60 | +1,33 | +1,79 | -0,01 | -0,02 | -0,43 | não |
+| kf4c20, 65/66 | +0,07 / +0,08 | +1,46 | +1,83 | +1,18 | -1,51 | -2,59 | +2,05 | +2,38 | +6,10 | não |
+
+* **Decisão:** pela regra escrita antes, a calibração não substitui o kf4 como padrão. O limite não muda depois do resultado. A simulação do Kalman para aqui.
+* A reprova vem só de fl1: +0,34 (erro-padrão 0,06, limite 0,30). O valor é compatível com o +0,25 do primeiro par; o custo real nesse piso está perto do limite.
+* O que se repetiu nos quatro sorteios: J dos viáveis de 4,2-4,4 para 3,3; caminho de 2,8-2,9 para 2,1-2,2 cm. O ganho vem quase todo de mid_slip e fl25 (J de 5,0-5,3 para 3,7 e de 7,4-8,0 para 4,4). Em nominal, moving_obj e person, empate.
+* Em fl4 (20,4 / 20,5 para 12,1 / 11,9) e hi_slip (36,3 / 36,4 para 30,9 / 30,7) também melhora, mas o erro continua grande.
+* **Calibração velha é pior que nenhuma quando o piso muda.** Medida em 2e-3 e usada em 5e-4: J de 2,8 para 4,6; em blind, de 4,2 para 10,3. Medida em 5e-4 e usada em 2,5e-3: de 7,9 para 9,7.
+* Leitura: a calibração serve para piso escorregadio conhecido e estável, medida no próprio piso; no piso 1e-3, onde o valor inicial do kf4 já serve, ela só acrescenta erro de medida. Isto descreve quando ela ajuda; não é um filtro melhor em tudo.
+* Só simulação. A manobra (18 s, trechos de 1,5 m) não está no código do robô.
