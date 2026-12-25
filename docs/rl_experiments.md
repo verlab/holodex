@@ -4166,3 +4166,27 @@ Critérios escritos antes dos resultados (só o teste curto tinha rodado). Se n�
 Os limites por nível passam a usar a média dos sorteios porque o próprio kf4 varia 0,8 entre sorteios em moving_obj. É mais frouxo que o da `kfbest`, e a calibração antiga continuaria reprovada por ele (fl1 +0,4, moving_obj +0,5, person +0,6, blind +0,6).
 Com cinco ou mais candidatos, um pode passar por sorte: o de menor média dos viáveis entre os que passarem é repetido em 65/66, com o mesmo critério, e só então conta.
 Mesmo passando, vale apenas para calibração feita no piso da rodada, com odometria boa durante a manobra.
+
+### Resultado de `kfcal2` em 63/64: o kf4 calibrado passa; os quatro reajustados não. Falta a repetição em 65/66
+
+A fila terminou às 00h35 de 25/12, sem erros e sem quedas.
+
+**Manobra escolhida pela regra: `long`** (três trechos de 6 s, 1,5 m cada, 18 s). Pior rms entre pisos e sorteios: old 0,042, settle 0,037, hold 0,037, both 0,034, long 0,029. O viés em y no piso 5e-4 cai de -0,028 para -0,006, o que apoia a hipótese da partida lida como escorregamento. O erro ainda espalha 0,027-0,029 entre robôs, contra 0,008-0,013 de variação real.
+Em 6e-3 a estimativa volta a ter viés (+0,05), já perto do limite de roda.
+
+J menos J do kf4, robô a robô, sem arredondar (viáveis: cada sorteio; demais: média dos dois sorteios; erro-padrão 0,06-0,09 nos pisos bons, 0,12-0,22 em mid_slip, fl25 e moving_obj):
+
+| filtro | viáveis 63 / 64 | clean | nominal | fl1 | mid_slip | fl25 | moving_obj | person | blind | critério |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **kf4c** | -1,00 / -0,91 | -0,38 | -0,03 | +0,25 | -1,32 | -3,29 | -0,15 | -0,05 | -0,63 | **passa** |
+| kfwc | -1,02 / -0,87 | -0,04 | +0,14 | +0,37 | -1,51 | -3,69 | +5,25 | +1,07 | -0,59 | não |
+| 2,5e-3 s1 | -0,89 / -0,88 | -0,26 | +0,08 | +0,36 | -1,34 | -3,26 | +0,68 | +0,30 | -0,44 | não |
+| 4e-3 s1 | -0,73 / -0,72 | -0,28 | +0,10 | +0,39 | -1,04 | -2,80 | -1,59 | -0,06 | -0,52 | não |
+| 2,5e-3 s0 | -0,51 / -0,35 | -0,12 | +0,44 | +0,75 | -0,63 | -2,58 | -0,73 | +0,09 | -0,23 | não |
+| 4e-3 s0 | -0,64 / -0,42 | -0,25 | +0,37 | +0,67 | -0,76 | -2,67 | -0,31 | -0,06 | -0,54 | não |
+
+* J do kf4c nos viáveis: 3,3 / 3,3 contra 4,3 / 4,2 do kf4. Caminho: 2,2 / 2,1 contra 2,8 / 2,8 cm. Fora dos viáveis (fl4 e hi_slip) também melhora: 11,4 / 11,5 contra 20,1 / 19,9 e 29,9 / 30,1 contra 36,1 / 35,6.
+* A folga em fl1 é pequena (+0,25, limite 0,30, erro-padrão 0,07): no piso 1e-3 a calibração custa um pouco, porque o valor inicial do kf4 já está certo ali.
+* Reajustar os ganhos partindo da calibração não ajudou: os ganhos do kf4 com o valor calibrado são os melhores. O 4e-3 s1 é o melhor com objetos em movimento (5,8 contra 7,2-7,6 do kf4), mas falha em fl1.
+
+**Repetição em andamento:** `run_kfcal2_confirm.sh` (tmux `kfconf`, `ev_65/66`, 160 robôs por percurso e controlador, fim `CONFIRMDONE`), mesmo critério. Inclui o kf4 calibrado em 5e-4 e em 2e-3 e usado nos outros pisos, só como informação.
