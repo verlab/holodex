@@ -90,7 +90,9 @@ LEVELS2.update(fl1=("gicp_v2", {}, dict(roller_rolling_friction=(1e-3, 1e-3))), 
 # adding them to the default set would change every "all" average.
 LAB_SCEN = dict(lab_square=[(4.0, (0.25, 0.0, 0.0)), (4.0, (0.0, 0.25, 0.0)), (4.0, (-0.25, 0.0, 0.0)),
                             (4.0, (0.0, -0.25, 0.0)), (1.0, (0.0, 0.0, 0.0))],
-                lab_spin=[(12.566, (0.0, 0.0, 0.5)), (1.0, (0.0, 0.0, 0.0))])
+                lab_spin=[(12.566, (0.0, 0.0, 0.5)), (1.0, (0.0, 0.0, 0.0))],
+                # block F of docs/protocolo_lab.md: 1.5 m to the left and back
+                lab_strafe=[(6.0, (0.0, 0.25, 0.0)), (6.0, (0.0, -0.25, 0.0)), (1.0, (0.0, 0.0, 0.0))])
 # floor calibration before the run: --policy TAG:ctl@FILE+cal, or +cal2e-3 (calibrated on another floor); see floor_cal.py
 ALL_SCEN = {**pb.SCEN, **LAB_SCEN}
 SCEN = list(pb.SCEN)

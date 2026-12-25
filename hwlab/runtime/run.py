@@ -30,7 +30,7 @@ import torch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", ".."))
-from hwlab.runtime import core, sources  # noqa: E402
+from hwlab.runtime import core, floor_slip, sources  # noqa: E402
 
 MAX_V, MAX_WZ = 0.25, 0.8                       # conservative (2026-12-18): tile joints shake the robot when fast
 
@@ -137,7 +137,11 @@ def main():
     ap.add_argument("--aux-cpu", type=int, default=6, help="core of the helper threads (serial, ROS, NatNet); -1 = same as --cpu")
     ap.add_argument("--kf", default=os.path.expanduser("~/holodex_models/runs/classical/kf.pt"))
     ap.add_argument("--port", default="/dev/holodex-p4")
-    ap.add_argument("--plan", required=True)
+    ap.add_argument("--plan", default=None, help="required, except with --measure-floor")
+    ap.add_argument("--measure-floor", default="", metavar="NAME", help="THE ROBOT MOVES 1.5 m left, back, 1.5 m forward: measures how "
+                    "much this floor slips and writes <run>/floor_slip.json (floor_slip.py); --controller kf only")
+    ap.add_argument("--measure-back", action="store_true", help="with --measure-floor: drive back to the start at the end (not measured)")
+    ap.add_argument("--slip", default="", help="floor_slip.json: the Kalman starts from the slip measured there (any floor); --controller kf only")
     ap.add_argument("--dry-run", action="store_true", help="never send ENABLE/W/ACC; wheel speeds = the ramped target")
     ap.add_argument("--fw-acc", type=int, default=sources.FW_MAX_ACC,
                     help="firmware ramp [step Hz/s]: 30000 = 29.5 rad/s^2 (tested), 51000 = the sim's 50 rad/s^2 (untested)")
@@ -184,6 +188,26 @@ def main():
         ap.error("--odom-bias: two values, at most 0.1 m/s")
     if any(bias) and a.odom != "optitrack":
         ap.error("--odom-bias needs --odom optitrack")
+    if bool(a.plan) == bool(a.measure_floor):
+        ap.error("--plan is required (and not used with --measure-floor)")
+    if (a.measure_floor or a.slip) and a.controller != "kf":
+        ap.error("--measure-floor and --slip only with --controller kf")
+    if a.measure_back and not a.measure_floor:
+        ap.error("--measure-back needs --measure-floor")
+    slip = None
+    if a.measure_floor:
+        if a.slip or any(bias) or (a.odom == "none" and not a.dry_run):
+            ap.error("--measure-floor: not with --slip, --odom-bias or --odom none")
+        try:
+            floor_slip.label(a.measure_floor)
+        except ValueError as e:
+            ap.error(str(e))
+        a.plan = ";".join(f"{d:g}:" + ",".join(f"{v:g}" for v in c) for d, c in floor_slip.plan(a.measure_back))
+    elif a.slip:
+        try:
+            slip = floor_slip.load(a.slip)
+        except (OSError, ValueError) as e:
+            ap.error(f"--slip: {e}")
     plan = parse_plan(a.plan)
     cal, rb_offset = None, (0.0, 0.0)
     if a.calib:
@@ -215,7 +239,8 @@ def main():
     def make_ctl():
         if a.controller == "student":
             return core.StudentController(os.path.expanduser(a.ckpt), a.kf, onnx=not a.torch_net)
-        return core.IKController() if a.controller == "ik" else core.KFController(a.kf)
+        return core.IKController() if a.controller == "ik" else core.KFController(
+            a.kf, (slip["sx"], slip["sy"]) if slip else None, bool(a.measure_floor))
 
     if a.odom_lost_s is None:
         a.odom_lost_s = 8.0 if (a.odom == "gicp" and a.truth == "optitrack") else 3.0
@@ -234,7 +259,19 @@ def main():
     os.makedirs(run, exist_ok=False)
     meta = dict(args=vars(a), plan=plan, t0=time.time(), kf_md5=md5(a.kf),
                 ckpt_md5=md5(os.path.expanduser(a.ckpt)) if a.ckpt else None, motor_map=sources.MOTOR_MAP,
-                torch=torch.__version__, imu_scale=scale)
+                torch=torch.__version__, imu_scale=scale,
+                floor_slip=dict(slip, file=os.path.abspath(os.path.expanduser(a.slip)), md5=md5(os.path.expanduser(a.slip))) if slip else None)
+    pose_source = dict(gicp="GICP", none="none").get(a.odom, "OptiTrack standing in for the GICP "
+                                                     f"({a.mocap_hz:g} Hz, {a.mocap_delay_ms:g} ms, noise {a.mocap_noise})")
+    if slip:
+        print(f"[slip] the Kalman starts from floor '{slip['floor']}', measured {slip['made']} with {slip['pose_source']}: "
+              f"forward {slip['sx']:.3f}, strafe {slip['sy']:.3f}")
+        if slip.get("kf_md5") != meta["kf_md5"]:
+            print("[slip] measured with another Kalman file than the one of this run")
+    if a.measure_floor:
+        meta["measure_floor"] = dict(floor=a.measure_floor, pose_source=pose_source, spec=floor_slip.SPEC)
+        print(f"[slip] measuring floor '{a.measure_floor}', pose from {pose_source}")
+    meter = floor_slip.Meter(ctl.filt) if a.measure_floor else None
     p4 = sources.P4(a.port, os.path.join(run, "link.csv"), a.dry_run)
     imu_frame = sources.ImuFrame(a.imu_axes)
     odom = truth_src = bag = None
@@ -383,7 +420,11 @@ def main():
                 raise Abort(f"out of bounds: ({truth['x']:+.2f}, {truth['y']:+.2f}) m from the start")
             # --- control
             t0 = time.perf_counter()
+            if meter:
+                meter.before(k, now, readings)
             out = eng.step(sens, cmd)
+            if meter:
+                meter.after(k)
             t_ctl = time.perf_counter() - t0
             w_fw = sources.wheels_to_fw(out["wheel_target"][0].tolist())
             peak = max(abs(w) for w in w_fw)
@@ -407,6 +448,17 @@ def main():
             k += 1
         if n_lim:
             print(f"[limit] --wheel-max {a.wheel_max} rad/s held the wheels back in {n_lim} of {k} steps")
+        if meter:
+            res = meter.result()
+            if a.dry_run:
+                print("[slip] dry run: the robot did not move, nothing measured or written")
+            else:
+                path = floor_slip.save(run, res, floor=a.measure_floor, pose_source=pose_source, odom=a.odom, kf=os.path.basename(a.kf),
+                                       kf_md5=meta["kf_md5"], imu_scale=scale, wheel_limited_steps=n_lim)
+                if not res["ok"]:
+                    raise Abort("floor calibration refused: " + "; ".join(res["problems"]) + f" ({path})")
+                print(f"[slip] floor '{a.measure_floor}': forward {res['sx']:.3f} (sd {res['sd_x']:.3f}), strafe {res['sy']:.3f} "
+                      f"(sd {res['sd_y']:.3f}; left {res['sy_left']:.3f}, right {res['sy_right']:.3f})\n[slip] {path}")
     except (Abort, RuntimeError) as e:          # RuntimeError: a source could not start (no frames, dry guard)
         print(f"[abort] {e}")
         rc = 2

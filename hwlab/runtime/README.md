@@ -18,6 +18,7 @@ equivalência com uma gravação do simulador.
 | `run.py` | o laço de 50 Hz, segurança, logs |
 | `record_sim.py` | grava no simulador (bb8, docker, `--backend cpu`) o que entra e sai dos controladores |
 | `replay_check.py` | reproduz a gravação na Orange Pi e mede diferenças e tempo por passo |
+| `floor_slip.py`, `floor_slip_check.py` | calibração do piso (`--measure-floor`, `--slip`) e seus testes |
 | `simstub.py` | constantes do robô e o stub do `holodex_env` |
 
 ## Um passo de controle (20 ms), na ordem do simulador
@@ -98,6 +99,20 @@ Calibração OptiTrack ↔ robô real (trecho reto + giro no lugar + trena): `ca
 
 Escala da IMU (giroscópio e rumo), medida no dia e igual para todos os controladores: `lab_block imu`, depois `imu_scale.py --out ARQ`, e `--imu-scale ARQ`
 em toda rodada. O que valeu fica no `meta.json`.
+
+Calibração do piso (opcional, `floor_slip.py`; só com `--controller kf`). **O robô anda** 1,5 m para a esquerda, volta e 1,5 m para a frente, com o mesmo
+`y` e as mesmas paradas de qualquer rodada, e o Kalman mede quanto o piso escorrega. Sem `--slip` nada muda.
+
+```bash
+python -m hwlab.runtime.run --controller kf --kf ~/holodex_models/runs/classical/kf4.pt --odom optitrack --calib ... --imu-scale ... --bounds 1.9 \
+    --measure-floor lab --measure-back                                  # grava <rodada>/floor_slip.json (com GICP: --odom gicp --truth optitrack)
+python -m hwlab.runtime.run --controller kf --kf ... --slip ~/holodex_runs/<rodada>/floor_slip.json --plan ...   # parte dessa medida
+python -m hwlab.runtime.floor_slip_check --kf ... --loop                # testes sem robô: P4 e odometria falsas
+```
+
+O arquivo diz o piso, a hora, as eficiências, o desvio, a fonte da pose (e se o OptiTrack ficou no lugar do GICP) e o md5 do Kalman; o `meta.json` de cada
+rodada diz qual foi usado (`floor_slip`, `null` = nenhum). Recusa a medida se a pose faltar por mais de 0,5 s, saltar mais de 10 cm, os dois strafes
+discordarem mais de 0,15 ou o valor for impossível.
 
 Percurso do laboratório (o mesmo `lab_square`/`lab_spin` do simulador). O canto oposto do quadrado fica a 1,41 m do
 início: com `--bounds 1.5` o runtime recusa o plano; passar `--bounds 1.8` **só se o piso estiver livre** até lá.

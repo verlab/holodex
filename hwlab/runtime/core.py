@@ -20,6 +20,7 @@ import torch
 from . import simstub
 
 simstub.install()
+import floor_cal  # noqa: E402  (sim/genesis/rl)
 from classical import W_ACT, Strong  # noqa: E402
 from train_student import Hist, Student  # noqa: E402
 
@@ -68,15 +69,25 @@ def make_msg(x, y, yaw, twist, h_ref, p_ref, valid=True):
     return torch.cat([twist, wrap(yaw_t - h_ref)[:, None], pos_err, torch.ones(1, 1)], -1)
 
 
-def _kf_filter(kf_path):
+def _kf_filter(kf_path, slip=None, measure=False):
     d = torch.load(kf_path, map_location="cpu", weights_only=False)
     robot = NS(n=1, dev=torch.device("cpu"), IK=IK.clone(), cfg=NS(ctrl_dt=CTRL_DT, action_scale=W_ACT))
     f = Strong(robot, d["k"].float().expand(1, -1), None, online=d["kind"] == "kf")
+    if slip or measure:                       # floor calibration (floor_slip.py); without it the filter is as tuned
+        if d["kind"] != "kf":
+            raise ValueError(f"{kf_path}: a floor calibration needs a filter that estimates the slip")
+        p = f.p
+        if measure:                           # as floor_cal.calibrate: wide prior, slip nearly constant
+            p["p_s"], p["q_s"] = torch.full_like(p["p_s"], floor_cal.SD), torch.full_like(p["q_s"], float(floor_cal.VARIANTS["long"].split(",")[2]))
+        else:                                 # as odom_stress.cal_all
+            p["s0x"], p["s0y"] = torch.tensor([float(slip[0])]), torch.tensor([float(slip[1])])
+            p["p_s"] = p["p_s"].clamp(max=floor_cal.SD_AFTER)
+        f.reset()
     f.odom = NS(delay=4)                      # Strong._past reads odom.delay: the age of the newest reading
     return f
 
 
-_TRACED = {}                                     # kf.pt path -> compiled filter step (shared by every controller)
+_TRACED = {}                                     # kf.pt path (and floor calibration) -> compiled filter step (shared by every controller)
 
 
 class FastFilter:
@@ -84,11 +95,24 @@ class FastFilter:
     inputs and outputs. Same arithmetic, but no Python (and no GIL) between its ~300 small operations, which compete
     with the serial and ROS threads on the Orange Pi. The first step runs in Python (it creates the history)."""
 
-    def __init__(self, kf_path, jit=True):
-        self.filt, self.key, self.jit = _kf_filter(kf_path), kf_path, jit
+    def __init__(self, kf_path, jit=True, slip=None, measure=False):
+        """slip: (forward, strafe) efficiency to start from, instead of the tuned one; measure: settings of the maneuver
+        that measures it. Both are constants of the compiled step, hence part of the key."""
+        assert not (slip and measure)
+        self.filt, self.jit = _kf_filter(kf_path, slip, measure), jit
+        self.key = (kf_path, tuple(slip) if slip else None, measure) if slip or measure else kf_path
         self.filt.online = int(self.filt.online)         # the tracer has no Tensor * bool
         self.names = [*self.filt.start, "hist", "last", "fresh"]
         self.state = None
+
+    def get(self, name):
+        return self.state[self.names.index(name)]
+
+    def forget(self):
+        """Position error and slip uncertain again, as floor_cal.calibrate does after the start of each leg."""
+        sd = floor_cal.SD
+        self.filt.P = torch.diag(torch.tensor([0.05 ** 2, 0.05 ** 2, 0.2 * sd ** 2, sd ** 2])).expand(1, 4, 4).clone()
+        self.state[self.names.index("P")] = self.filt.P.clone()
 
     def _python(self, obs, held, delay):
         self.filt.odom.delay = delay
@@ -148,8 +172,8 @@ class KFController:
     """classical.py's tuned Kalman controller (runs/classical/kf.pt): the baseline."""
     action_scale = W_ACT
 
-    def __init__(self, kf_path):
-        self.filt = FastFilter(kf_path)
+    def __init__(self, kf_path, slip=None, measure=False):
+        self.filt = FastFilter(kf_path, slip=slip, measure=measure)
 
     def __call__(self, obs, held, delay):
         a = self.filt(obs, held, delay)[0]

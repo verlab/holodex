@@ -42,6 +42,36 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 - O bloco A usa o firmware 2.3.5 nos dois modos. `--imu-batch` segura a IMU por software, e assim **só o atraso muda**.
 - Não usar óleo: contamina os roletes e estraga as rodadas seguintes.
 
+### 2.1 Bloco opcional F: calibração do piso (incluído em 2026-12-25, antes de qualquer rodada)
+
+**Só roda se A, B, G, C e D terminarem**, e antes do E, que molha o piso. Não muda a ordem nem as condições dos outros blocos.
+
+**Pergunta:** medir o escorregamento do piso antes da rodada ajuda o Kalman, e quanto atrapalha usar a medida de outro piso?
+
+| condição | o que é |
+|---|---|
+| `kf4` | parte do valor ajustado, como em todos os blocos |
+| `kf4_cal-own` | parte do escorregamento medido **neste** piso |
+| `kf4_cal-other` | parte do escorregamento medido no **outro** piso, de propósito |
+
+- **Medida (`lab_block slip`):** o próprio Kalman dirige 1,5 m para a esquerda, volta, 1,5 m para a frente e volta, 6 s por trecho a 0,25 m/s (o último trecho só traz o robô de volta, não entra na conta). Três medidas por piso; a rodada n usa a medida n.
+- **Percurso:** 1,5 m para a esquerda e volta, igual nas três condições, 5 rodadas de cada, intercaladas, em cada piso = 30 rodadas. O quadrado não foi escolhido porque separa menos as condições na simulação.
+- **Área:** o robô vai a 1,5 m do início para a esquerda (medida e percurso) e para a frente (só a medida). Deixar 2,2 m livres nesses dois lados e 0,6 m atrás e à direita. O piso macio de 2,5 × 2,5 m é justo: marca a 0,5 m das duas bordas; com 2,7 m sobra folga. O programa aborta a 1,9 m do início.
+- **Tempo: ~1 h 40.** Conta: 36 min por piso para as 15 rodadas, no ritmo previsto para o bloco B (25 rodadas em 1 h), ~8 min por piso para as três medidas e ~10 min para trocar o piso. É estimativa; nada disso foi cronometrado no robô.
+- **Autorização:** a manobra de medida e o percurso de 1,5 m são movimentos novos. Precisam de autorização do responsável **no dia**; sem ela o bloco não roda.
+- **Odometria:** OptiTrack degradado no lugar do GICP, como em A a D. Fica escrito no arquivo da medida e no `meta.json` de cada rodada.
+
+**Previsão do simulador** (caminho [cm], sorteios 81 / 82, 160 robôs por condição; "outro" é a medida feita em 2e-3 para o piso 5e-4, e em 5e-4 para os demais):
+
+| piso simulado (eficiência do strafe) | kf4 | cal-own | cal-other |
+|---|---|---|---|
+| 5e-4 (0,92) | 3,7 / 3,6 | 3,4 / 3,3 | 6,3 / 7,1 |
+| 2e-3 (0,81) | 5,5 / 5,7 | 4,5 / 4,7 | 6,7 / 7,3 |
+| 2,5e-3 (0,76) | 8,2 / 8,6 | 5,9 / 5,8 | 10,2 / 10,9 |
+
+- No piso bom não se espera diferença entre `kf4` e `cal-own`; no escorregadio, 1 a 2,5 cm a favor da medida. A medida do outro piso deve ser a pior nos dois. Se o piso macio tiver eficiência acima de ~0,85, o bloco não tem o que mostrar: conferir na régua (`EFF`) antes de começar.
+- **Ressalva:** na simulação, a calibração **não passou** no critério fixado antes para substituir o kf4: perdeu 0,34 no piso 1e-3, com limite de 0,30. Por isso o kf4 continua sendo o Kalman do artigo, e este bloco só descreve quando medir ajuda ou atrapalha.
+
 ## 3. Previsões registradas
 
 Simulador com a cadeia do robô e atraso de motor de 3 e 4 passos (o robô está em ~3,4).
@@ -120,6 +150,8 @@ Ressalvas, escritas antes do dia:
 - [ ] Previsões da seção 3.1 commitadas.
 - [ ] Para o bloco G: conversor novo aprovado sem reinício da P4 (câmera e GICP ligados 10 min, robô parado) e 10 GB livres na Orange Pi.
 - [ ] **Autorização do responsável para os movimentos novos:** 3 voltas com IMU em pacotes, viés de odometria, piso macio, peso lateral e **volta sozinho à marca** (`--auto-home`), GICP real no laço e **3 voltas seguidas no lugar a 0,5 rad/s** (escala da IMU).
+      Se houver tempo para o bloco F: **medida do piso** (1,5 m para a esquerda, volta, 1,5 m para a frente, volta) e percurso de 1,5 m de lado.
+- [ ] Para o bloco F, sem movimento: `python -m hwlab.runtime.floor_slip_check --kf ~/holodex_models/runs/classical/kf4.pt --loop` na Orange Pi (~1 min, P4 e odometria falsas) termina em `FLOORSLIPOK`.
 
 ## 5. No dia
 
@@ -161,6 +193,15 @@ Tudo na Orange Pi: `cd ~/holodex && . .venv/bin/activate`. Uma pessoa fica **com
    python -m hwlab.runtime.lab_block D --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S   # com o peso preso
    ```
    Para continuar de onde parou: `--from N`.
+   **Bloco opcional F** (seção 2.1), com autorização. Medir os dois pisos primeiro, para trocar o piso uma vez a mais só:
+   ```bash
+   C="--calib $HOME/holodex_runs/calib_mocap.json --imu-scale $S"; R=~/holodex_runs
+   python -m hwlab.runtime.lab_block slip --floor lab $C                                     # piso normal: O ROBÔ ANDA
+   python -m hwlab.runtime.lab_block slip --floor eva $C                                     # depois de pôr o piso macio
+   python -m hwlab.runtime.lab_block F --floor eva $C --slip-own $R/*_slip_eva_r*/floor_slip.json --slip-other $R/*_slip_lab_r*/floor_slip.json
+   python -m hwlab.runtime.lab_block F --floor lab $C --slip-own $R/*_slip_lab_r*/floor_slip.json --slip-other $R/*_slip_eva_r*/floor_slip.json   # sem o piso macio
+   ```
+   Uma medida recusada (pose perdida, salto, valor impossível) grava só `floor_slip_refused.json`, que nenhuma rodada aceita. Repetir a medida é permitido; anotar.
    **Volta automática à marca:** com `--auto-home`, depois do Enter o robô anda sozinho até a marca (até 0,12 m/s, só com o OptiTrack) e
    a rodada seguinte ainda pede o `y`. Recusa se estiver a mais de 80 cm ou 45°; se parar no meio, pôr à mão. Usar só depois deste teste:
    ```bash
@@ -189,14 +230,14 @@ python -m hwlab.runtime.analyze_runs ~/holodex_runs/*_sq*          # erro final 
 python sim/genesis/rl/real_replay.py --real ~/holodex_runs         # mesmas métricas do simulador: osc, corner, lim, EFF
 ```
 
-- Métricas principais: **A**, oscilação (`osc`); **B, G, C e D**, erro médio no caminho (`mean`). As outras são secundárias.
+- Métricas principais: **A**, oscilação (`osc`); **B, G, C, D e F**, erro médio no caminho (`mean`). As outras são secundárias.
 - Mostrar todas as rodadas em pontos, não só a média. Com 5 por condição, só se separam diferenças de ~2 desvios-padrão: diferença menor
   que isso é escrita como "não distinguível", e não como empate comprovado.
 - As rodadas são de **um** robô: a variação medida é entre rodadas, não entre robôs.
 
 ## 8. O que declarar no artigo
 
-- Nos blocos A a D, a odometria do controlador é o **OptiTrack degradado** (20 Hz, 80 ms, ruído). Só o bloco G usa o GICP.
+- Nos blocos A a D e no F, a odometria do controlador é o **OptiTrack degradado** (20 Hz, 80 ms, ruído). Só o bloco G usa o GICP.
 - A escala do giroscópio e do rumo da IMU é corrigida para todos os controladores, com fatores medidos no mesmo dia. O nó do GICP continua recebendo o giroscópio sem correção.
 - O atraso da IMU no bloco A é reproduzido por software, com o tempo do firmware 2.3.4. O viés do bloco C é sintético.
 - Tudo a 0,25 m/s, com um robô e um tipo de roda.

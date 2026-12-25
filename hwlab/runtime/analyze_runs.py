@@ -76,7 +76,8 @@ def analyze(run):
                     a["odom"], str(a.get("fw_acc")), "dry" if a["dry_run"] else "real",
                     os.path.basename(a["kf"]) if a["controller"] == "kf" else "-", "batch" if a.get("imu_batch") else "fresh",
                     "imu scaled" if meta.get("imu_scale") else "imu raw",
-                    "bias " + a.get("odom_bias", "0,0"), re.sub(r"_?r\d+$", "", a.get("tag", ""))),
+                    "bias " + a.get("odom_bias", "0,0"), re.sub(r"_?r\d+$", "", a.get("tag", "")),
+                    *(["slip of " + meta["floor_slip"]["floor"]] if meta.get("floor_slip") else [])),
                truth=1 - stale / max(n, 1), valid=sum(r["msg"][6] > 0.5 for r in rows) / max(n, 1))
     if pe and n - pe[-1][0] <= 25:              # the final error needs truth within the last 0.5 s
         out.update(pos=pe[-1][1], head=he[-1][1])

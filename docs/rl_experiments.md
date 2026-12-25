@@ -4211,3 +4211,29 @@ J menos J do kf4 (viáveis: cada sorteio; demais: média dos dois). kf4c5 e kf4c
 * **Calibração velha é pior que nenhuma quando o piso muda.** Medida em 2e-3 e usada em 5e-4: J de 2,8 para 4,6; em blind, de 4,2 para 10,3. Medida em 5e-4 e usada em 2,5e-3: de 7,9 para 9,7.
 * Leitura: a calibração serve para piso escorregadio conhecido e estável, medida no próprio piso; no piso 1e-3, onde o valor inicial do kf4 já serve, ela só acrescenta erro de medida. Isto descreve quando ela ajuda; não é um filtro melhor em tudo.
 * Só simulação. A manobra (18 s, trechos de 1,5 m) não está no código do robô.
+
+## 2026-12-25 — calibração do piso no código do robô e bloco opcional F
+
+**O que entrou** (`hwlab/runtime`): `run.py --measure-floor NOME` faz a manobra `long` do `floor_cal.py` (6 s por trecho, 0,25 m/s, erro de posição esquecido 1 s depois do início de cada trecho, ruído do escorregamento 0,003, sy = média dos dois strafes) dentro do laço de sempre, com o mesmo `y` e as mesmas paradas; grava `floor_slip.json`. `run.py --slip ARQUIVO` parte dessa medida, com desvio de no máximo 0,04. As duas opções só valem com `--controller kf` e vêm desligadas. `floor_calib.py`, mais antigo, é outra coisa: escolhe o piso do simulador que escorrega como o robô; não foi mexido.
+
+**Testes, sem robô e sem Genesis** (`floor_slip_check.py`; planta de brinquedo com escorregamento conhecido):
+* Mesma sequência de observações no `floor_cal.py` e no código do robô: diferença máxima de 9e-8 na estimativa, com o filtro compilado (torch 2.11, docker da bb8) e em Python (notebook, cujo torch 2.16 não tem mais `torch.jit.trace`).
+* Rodada partindo de uma medida: ação idêntica à do código do simulador.
+* `replay_check` na gravação do s23, antes e depois da mudança: mesmas diferenças em tudo (Kalman 7e-7, aluno 3e-6). As listas dos blocos imu, gauge, A, B, G, C e D não mudaram.
+* `run.py` inteiro com P4 e odometria falsas: medida, rodada com e sem `--slip`, operador diz não (nenhum ENABLE), pose perdida de vez (com GICP e OptiTrack como verdade, para 8 s depois) e pose perdida por 2 s (medida recusada).
+* **Não testado:** Orange Pi, P4 e GICP reais, tempo do laço lá, e o robô andando.
+
+**Recusa por pose perdida:** o ruído `gicp_v2` tem perdas de 0,7 a 2,5 s, e as avaliações na simulação usaram as medidas feitas durante elas. No robô, mais de 0,5 s sem pose recusa a medida: é mais rígido que na simulação. A reancoragem do próprio filtro não serve de sinal de salto, porque com o kf4 ela acontece o tempo todo (gate de 0,28); o código olha o salto da pose crua.
+
+**Previsão para o bloco F** (`run_labf.sh`, código `rl_v14`, sorteios 81/82, 160 robôs por percurso e condição, sem erros nem quedas; cópia em `res_2512/labf`). Caminho [cm]:
+
+| piso | percurso | ik | kf4 | medido no piso | medido em 5e-4 | medido em 2e-3 |
+|---|---|---|---|---|---|---|
+| 5e-4 | quadrado 1 m | 7,3 / 7,3 | 3,8 / 3,9 | 3,8 / 3,7 | 3,8 / 3,9 | 6,2 / 5,9 |
+| 5e-4 | strafe 1,5 m e volta | 6,9 / 7,1 | 3,7 / 3,6 | 3,4 / 3,3 | 3,3 / 3,5 | 6,3 / 7,1 |
+| 2e-3 | quadrado 1 m | 12,4 / 12,2 | 4,8 / 4,9 | 4,6 / 4,5 | 5,6 / 5,7 | 4,6 / 4,4 |
+| 2e-3 | strafe 1,5 m e volta | 14,1 / 14,4 | 5,5 / 5,7 | 4,5 / 4,7 | 6,7 / 7,3 | 4,5 / 4,6 |
+| 2,5e-3 | quadrado 1 m | 15,0 / 14,9 | 6,6 / 6,7 | 5,2 / 5,3 | 7,8 / 8,0 | 5,4 / 5,3 |
+| 2,5e-3 | strafe 1,5 m e volta | 17,5 / 17,8 | 8,2 / 8,6 | 5,9 / 5,8 | 10,2 / 10,9 | 6,0 / 6,0 |
+
+O strafe separa mais as condições que o quadrado (em 2e-3, 1,0 cm contra 0,2-0,4 cm entre kf4 e a medida do próprio piso), e por isso é o percurso do bloco. Em piso bom não se espera ganho; a medida errada custa 2,6 a 3,5 cm no strafe. O protocolo (seção 2.1) traz condições, área, tempo e autorização. A calibração continua reprovada no critério da `kfcal2` por 0,04 em 1e-3.
