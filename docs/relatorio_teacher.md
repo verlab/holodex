@@ -1,0 +1,64 @@
+# Por que o professor privilegiado perde do Kalman? (madrugada de 2026-12-28)
+
+**Pergunta.** O professor vê o estado verdadeiro e, mesmo assim, fica atrás do kf4 no percurso do artigo (J 7,6 × 5,1 no nominal, `paper1`). Um revisor pode dizer que o RL só não ganhou porque o professor era ruim.
+Objetivos: (1) explicar a causa com medidas; (2) tentar um professor melhor; (3) se ele passar no critério, refazer o aluno com a mesma receita.
+
+## 1. O que já dá para afirmar sem experimento novo
+- **Não se pode dizer que o professor é quase ótimo.** O kf4 com a pose verdadeira e os mesmos ganhos faz 1,9 no nominal (escala do giroscópio em ±2%, sorteio 48); o professor, 7,5.
+- O professor do artigo (`teacher10`) treinou sem atraso, no piso antigo. O `teacher12` (mais 600 iterações, com a cadeia do robô) foi de 7,58 para 5,85 na média de 6 níveis.
+- `teacher10` oscila em guinada na avaliação: 1,5° no quadrado e 2,6° no giro (faixa de 0,5–3 Hz), contra ~0,1° e ~0,5° do kf4.
+- **O desvio-padrão da exploração encostou no teto do código (1,0) durante o `teacher8` e ficou lá até o `teacher12`.** Como a ação é cortada em ±1 e a entropia é premiada, o ruído cresce sem custo.
+- **O `teacher12` não é informado do atraso** (2 a 6 passos por robô) nem dos comandos já enviados às rodas: o vetor privilegiado só traz isso para `act_delay`, não para a cadeia do robô.
+- **Os alunos residuais não começam pelas ações do professor.** `finetune_student.py --residual` zera a última camada, e a política inicial é o próprio Kalman. Do professor vêm a representação inicial (via `s13`, destilado do `teacher9`) e o início do crítico.
+
+## 2. Diagnóstico: só o atraso muda (`run_whyteacher.sh`, código `rl_v15`)
+Mesmos robôs para todos; escala do giroscópio em ±0,3%; rolamento 5e-4; quadrado e giro; ~256 robôs por controlador, divididos entre os dois percursos; sorteios 71 e 72.
+`own` = sem a cadeia do robô, o mundo em que `teacher9` e `teacher10` treinaram. `d0` = cadeia do robô com atraso de motor zero. `d34` = atraso do robô. `or` = kf4 com a pose verdadeira.
+
+**Parcial, sorteio 72, nominal** (J; caminho no quadrado em cm; oscilação no quadrado em graus):
+
+| | `own` | `d0` |
+|---|---|---|
+| teacher9 | 2,5; 2,0; 0,61 | 4,6; 4,6; 0,89 |
+| teacher10 (o do artigo) | 2,7; 2,2; 0,82 | 4,6; 4,3; 0,93 |
+| teacher12 | 3,7; 3,2; 0,90 | 4,5; 3,7; 0,71 |
+| kf4 | 3,3; 2,8; 0,03 | 3,1; 3,0; 0,05 |
+| `or` | 1,4; 1,5; 0,03 | 1,7; 2,1; 0,05 |
+| s23 | 4,0; 2,9; 0,05 | 3,6; 3,0; 0,07 |
+
+- No mundo em que treinou, o professor **ganha** do kf4 (também em `mid_slip`: 2,7 × 4,1). A informação privilegiada serve para algo.
+- Só a cadeia do robô (rampa e limite do firmware, resposta dos motores, IMU com ~10 ms), ainda sem atraso de motor, já o leva a 4,6. O kf4 não muda.
+- Mesmo em casa ele fica longe do `or` (2,7 × 1,4) e já oscila 0,6–0,9°. O atraso não explica tudo.
+
+**Com o atraso do robô (`d34`, sorteio 71, nominal):** teacher10 J 7,4, caminho 5,7, oscilação 1,54°; teacher9 7,8; teacher12 5,9 (1,02°); kf4 3,2 (0,07°); `or` 2,0; s23 3,9. Em `mid_slip` é igual: 7,4; 7,7; 5,8; 4,0; 1,3; 4,3.
+
+### 2.1 Mecanismo: o professor aprendeu ganho alto demais para o atraso do robô
+Ganho estático de guinada da ação média, por diferenças finitas no erro verdadeiro (`teacher_gain.py`, só tensores), para 3° de erro:
+
+| teacher7 | teacher8 | teacher9 | teacher10 | teacher12 | kf4 |
+|---|---|---|---|---|---|
+| 28–30 | 28–31 | 25–30 | 21–31 | 10–30 | 4,1 |
+
+(em 1/s; faixa entre 4 direções, girando e parado.) Para um integrador controlado a 50 Hz, o maior ganho estável é 2·sen(π/(2(2d+1)))/0,02 com d passos de atraso:
+
+| d | 0 | 1 | 2 | 3 | 4 | 6 |
+|---|---|---|---|---|---|---|
+| limite [1/s] | 100 | 50 | 31 | 22 | 17 | 12 |
+
+- Sem atraso, ~28 1/s é estável e corrige rápido. Com 3–4 passos (60–80 ms), passa do limite: a guinada entra em oscilação, contida pelo corte da ação. O kf4 fica 4 a 5 vezes abaixo do limite.
+- Bate com a medida: a oscilação no quadrado sobe de 0,8° (`own`, sorteio 72) para 0,9° (`d0`) e 1,5° (`d34`, sorteio 71).
+- Ressalvas: a conta ignora a resposta do motor (o limite real é menor) e o ganho é estático, com as outras entradas paradas. Explica a oscilação; não prova que ela é toda a diferença.
+- **Correção de uma hipótese minha:** o desvio-padrão preso em 1,0 não criou o ganho alto. O `teacher7` já tinha esse ganho com desvio 0,60. O papel do desvio fica para o teste `v0` × `v1`.
+- **Previsão, antes de medir:** um professor que treina com o atraso e o enxerga (`v2`, `v3`) deve baixar o ganho para menos de ~17 1/s.
+
+## 3. Professores novos (`run_t13.sh`, código `rl_v16`)
+Todos partem do `teacher12` (it 2400), 300 iterações com 4096 robôs, mesma recompensa, piso e perturbações. Uma correção por vez:
+- `v0`: nenhuma (só mais treino); `v1`: exploração limitada a 0,25; `v2`: `v1` + atraso e comandos em voo na entrada; `v3`: `v2` + a rede corrige uma lei de controle sobre o estado verdadeiro, partindo de zero.
+
+**Critério, fixado antes de ver os resultados** (percurso do artigo, atraso de 3–4 passos, dois sorteios novos, média de clean, nominal, mid_slip, patch e push): o professor serve se (a) o J médio ficar mais perto do `or` do que do kf4, (b) o caminho no quadrado não for pior que o do kf4 e (c) a oscilação no quadrado ficar abaixo de 0,3°.
+Se nenhum passar, não se destila aluno para o artigo sem dizer que o professor falhou no critério.
+
+## 4. Diário e erros da noite
+- 01:38: sete processos ao mesmo tempo estouraram a memória da GPU; nenhum resultado saiu deles, as partes foram refeitas.
+- 02:01: ao trocar a fila, a captura de saída das duas rodadas `d34` foi derrubada; refeitas do zero.
+- 02:05: treinos `v3`, `v2` e `v0` não couberam junto com as avaliações; passaram a rodar em série.

@@ -59,6 +59,7 @@ class EnvCfg:
     # the robot's chain between controller and wheels, and the age of its sensors, as measured on the floor on 2026-12-18
     # (real_replay.py reproduces the robot with it). Off by default: every policy up to s23 was trained without it.
     robot_chain: bool = False
+    priv_inflight: bool = False       # robot_chain: the teacher also sees its delay and the wheel commands not applied yet (2026-12-28)
     motor_delay: tuple = (2, 6)        # [control steps] from sending the wheel command to the motors, per episode (robot ~4)
     imu_batch_p: float = 0.4           # share of episodes with the IMU in packets of 112 ms (fw 2.3.4)
     imu_age: tuple = (0.005, 0.03)     # [s] age of the IMU in the others (fw 2.3.5: ~0.01)
@@ -240,7 +241,8 @@ class HolodexEnv:
             self.imu_batch, self.imu_phase = torch.zeros(n_envs, dtype=torch.bool, device=self.dev), z(1)[:, 0]
             self.imu_lag = z(1)[:, 0]
         self.num_privileged = HolodexEnv.num_privileged + (4 * DELAY_MAX + 1 if self.n_delay else 0) + \
-            (4 if cfg.priv_wrench else 0)
+            (4 if cfg.priv_wrench else 0) + (37 if cfg.priv_inflight else 0)
+        assert not cfg.priv_inflight or cfg.robot_chain, "priv_inflight needs robot_chain"
         self.step_count = torch.zeros(n_envs, dtype=torch.long, device=self.dev)
         self.g_world = torch.tensor([0.0, 0.0, -9.81], device=self.dev, dtype=gs.tc_float)
         if cfg.rolling_per_env:
@@ -556,6 +558,10 @@ class HolodexEnv:
             fb = torch.stack([cy * F[:, 0] + sy * F[:, 1], -sy * F[:, 0] + cy * F[:, 1]], -1)   # world -> body
             tz = self.tug_p[:, 0] * fb[:, 1] - self.tug_p[:, 1] * fb[:, 0]                   # lever x force, body
             priv = torch.cat([priv, fb / 20.0, tz[:, None] / 5.0, self.drag / 20.0], -1)
+        if c.priv_inflight:                                      # the next step applies sent[m_k - 1] of now: slots 0..m_k-1 are in flight
+            fly = (torch.arange(8, device=self.dev)[None] < self.m_k[:, None]).float()
+            priv = torch.cat([priv, (self.sent[:8].transpose(0, 1) * fly[..., None] / c.wheel_lim).flatten(1),
+                              self.fw / c.wheel_lim, self.m_k[:, None] / 8.0], -1)
         return obs, priv
 
     def _late_imu(self, now):

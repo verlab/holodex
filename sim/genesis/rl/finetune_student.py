@@ -86,6 +86,7 @@ def main():
     cfg.override(a.env)
     tk = torch.load(a.teacher, map_location="cpu")
     cfg.priv_wrench = bool(tk.get("priv_wrench", False))     # the critic's inputs follow the teacher (teacher11: wrench)
+    cfg.priv_inflight = bool(tk.get("priv_inflight", False))
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)
     dev, N, T = env.dev, env.n, a.steps
     assert tk["n_in"] == env.num_obs + env.num_privileged, (tk["n_in"], env.num_obs, env.num_privileged)

@@ -71,9 +71,9 @@ def load_policy(path, env, odom=None):
             return st(window(feat(obs, priv, nodone)))
         feat = None
     else:
-        from train_teacher import ActorCritic
+        from train_teacher import ActorCritic, TrueState
         env.cfg.action_scale = ck.get("action_scale", 5.0)     # v4 widened it; older teachers used 5
-        ac = ActorCritic(ck["n_in"], ck["n_act"]).to(env.dev)
+        ac = ActorCritic(ck["n_in"], ck["n_act"], TrueState(env.IK) if ck.get("base") else None).to(env.dev)
         ac.load_state_dict(ck["model"])
         n_priv = ck["n_in"] - env.num_obs                    # v2 teachers predate pos_err (appended last)
         pad = lambda p: torch.nn.functional.pad(p, (0, max(0, n_priv - p.shape[1])))  # delay teacher, no-delay env  # noqa: E731

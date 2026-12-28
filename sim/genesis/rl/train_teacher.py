@@ -9,6 +9,7 @@ Plain torch, no RL library (the ROCm venv can't take rsl_rl's deps safely; this 
 """
 import argparse
 import csv
+import math
 import os
 import sys
 import time
@@ -50,19 +51,43 @@ def mlp(i, o, hidden=(512, 256, 128)):
     return nn.Sequential(*layers, nn.Linear(i, o))
 
 
+N_OBS = HolodexEnv.num_obs
+
+
+class TrueState:
+    """Stateless control law on the true errors (gains of kf4, without integral and yaw observer), as the starting point of a
+    residual teacher (--base). kp_h, kd_h, kp_p: gains; eff: nominal traction (forward, sideways, turn)."""
+
+    def __init__(self, IK, kp_h=4.13, kd_h=0.12, kp_p=0.83, eff=(0.98, 0.92, 1.0)):
+        self.IK, self.kp_h, self.kd_h, self.kp_p, self.eff = IK, kp_h, kd_h, kp_p, eff
+
+    def __call__(self, x):
+        cmd, p = x[:, :3], x[:, N_OBS:]
+        h, e, wz = p[:, PRIV["heading_err"]][:, 0], p[:, PRIV["pos_err"]], p[:, PRIV["twist"]][:, 2]
+        c, s = torch.cos(h), torch.sin(h)
+        ref = torch.stack([c * cmd[:, 0] + s * cmd[:, 1], -s * cmd[:, 0] + c * cmd[:, 1]], -1)
+        fb = self.kp_p * e
+        v = (ref - fb * (0.6 / fb.norm(dim=-1, keepdim=True).clamp(min=0.6))) / fb.new_tensor(self.eff[:2])
+        w = (cmd[:, 2] - (self.kp_h * h + self.kd_h * (wz - cmd[:, 2])).clamp(-2.0, 2.0)) / self.eff[2]
+        return ((torch.cat([v, w[:, None]], -1) - cmd) @ self.IK.T / 10.0).clamp(-1, 1)
+
+
 class ActorCritic(nn.Module):
-    def __init__(self, n_in, n_act):
+    def __init__(self, n_in, n_act, base=None, std_max=1.0):
+        """base: callable x -> action, the network's output is added to it (TrueState)."""
         super().__init__()
+        self.base, self.std_max = base, std_max
         self.norm = Normalizer(n_in)
         self.actor, self.critic = mlp(n_in, n_act), mlp(n_in, 1)
         self.log_std = nn.Parameter(torch.full((n_act,), -0.5))
 
     def dist(self, x):
-        return torch.distributions.Normal(self.actor(self.norm(x)), self.std())
+        mu = self.actor(self.norm(x))
+        return torch.distributions.Normal(mu if self.base is None else mu + self.base(x), self.std())
 
     def std(self):
         # actions are clamped to [-1, 1] by the env: a wider std costs nothing, so entropy alone would inflate it
-        return self.log_std.clamp(max=0.0).exp()
+        return self.log_std.clamp(max=math.log(self.std_max)).exp()
 
     def value(self, x):
         return self.critic(self.norm(x))[:, 0]
@@ -93,6 +118,10 @@ def main():
     ap.add_argument("--reward", nargs="*", default=[], help="reward scale overrides, e.g. heading=1.0")
     ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]",
                     help="any other EnvCfg field, e.g. tug_rate=0.1 tug_f=5,25 priv_wrench=1 (a comma makes a tuple)")
+    ap.add_argument("--std-max", type=float, default=1.0, help="largest exploration std [action units]; at 1.0 every teacher from teacher8 on "
+                    "ended with its std stuck there")
+    ap.add_argument("--base", action="store_true", help="the network corrects the control law TrueState, starting at zero; from --resume "
+                    "only the critic and the input normalizer are kept")
     a = ap.parse_args()
     gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.001, 0.01
 
@@ -111,7 +140,8 @@ def main():
     env = HolodexEnv(a.n_envs, cfg, backend=a.backend, seed=a.seed)
     dev, N, T = env.dev, env.n, a.steps
     n_in = env.num_obs + env.num_privileged
-    ac = ActorCritic(n_in, env.num_actions).to(dev)
+    ac = ActorCritic(n_in, env.num_actions, TrueState(env.IK) if a.base else None, a.std_max).to(dev)
+    assert not a.base or a.action_scale == 10.0
     opt = torch.optim.Adam(ac.parameters(), lr=1e-3)
     lr, it0, total = 1e-3, 0, 0
     if a.resume:
@@ -129,12 +159,23 @@ def main():
         else:
             ac.load_state_dict(ck["model"]), opt.load_state_dict(ck["opt"])
         lr, it0, total = ck["lr"], ck["iter"] + 1, ck["total_steps"]
+        with torch.no_grad():
+            ac.log_std.clamp_(max=math.log(a.std_max))
+        if a.base and not ck.get("base"):
+            for m in ac.actor:
+                if isinstance(m, nn.Linear):
+                    m.reset_parameters()
+            opt, lr = torch.optim.Adam(ac.parameters(), lr=1e-3), 1e-3
         print(f"resumed {a.resume} at iter {it0}, {total:.3g} steps")
 
     def save(path, it):
         torch.save(dict(model=ac.state_dict(), opt=opt.state_dict(), lr=lr, iter=it, total_steps=total,
                         n_in=n_in, n_act=env.num_actions, dt=a.dt,
-                        action_scale=a.action_scale, act_delay=a.act_delay, priv_wrench=cfg.priv_wrench), path)
+                        action_scale=a.action_scale, act_delay=a.act_delay, priv_wrench=cfg.priv_wrench,
+                        priv_inflight=cfg.priv_inflight, base=a.base, std_max=a.std_max), path)
+
+    if a.base and not (a.resume and ck.get("base")):
+        nn.init.zeros_(ac.actor[-1].weight), nn.init.zeros_(ac.actor[-1].bias)
 
     buf = {k: torch.zeros(T, N, *s, device=dev) for k, s in
            dict(x=(n_in,), act=(env.num_actions,), mu=(env.num_actions,), logp=(), val=(), rew=(), done=()).items()}
