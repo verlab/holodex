@@ -125,8 +125,23 @@ O `v3` terminou com 3,8–7,0 1/s.
 - A taxa de aprendizado adaptativa do `v2` ficou no piso (1e-5) e a soma das quatro ações ao quadrado em **3,83, de um máximo de 4**: as rodas estão quase sempre no corte de ±1.
 - **Hipótese (saturação):** a média da rede passa muito do corte. Lá todas as amostras viram a mesma ação no simulador, a vantagem não depende da ação e o PPO não tem gradiente para voltar. Limitar o desvio piora isso, porque nenhuma amostra volta para dentro da faixa.
 - Consequência para a seção 2.1: o ganho alto demais para o atraso continua explicando a oscilação. Mas a falta de informação sobre o atraso **não** está demonstrada como causa: o `v2` não conseguiu aprender nada com ela.
+- **Saturação medida** (`reward_check.py`, 512 robôs por política, 20 s, perturbações do treino, cadeia do robô com atraso de 2–6 passos). "Fração" = comandos de roda em que a média da rede passa de ±1:
+
+| | fração saturada | média bruta de \|ação\| | recompensa | posição [cm] | guinada [°] |
+|---|---|---|---|---|---|
+| teacher7 | 57% | 1,2 | 23,8 | 16,7 | 2,7 |
+| teacher9 | 91% | 2,6 | 29,7 | 6,7 | 4,2 |
+| teacher10 (o do artigo) | 94% | 3,4 | 33,0 | 6,1 | 3,2 |
+| teacher12 | 94% | 4,0 | 38,0 | 5,6 | 2,1 |
+| `v2` | 94% | 4,0 | 38,2 | 5,5 | 2,1 |
+| `base` | 0% | 0,08 | 50,1 | 5,2 | 0,9 |
+| `v3` | 0,4% | 0,14 | 49,4 | 4,9 | 1,2 |
+
+- **O professor do artigo é, na prática, um controlador liga-desliga** (±10 rad/s de correção em quase todo comando), e a saturação cresceu a cada geração, porque cada professor continuou o anterior.
+- Com média 4 e desvio 1, só uma amostra a 3 desvios volta à faixa útil; com 0,25, nenhuma. Isso explica o `v2` parado. Sem atraso esse comportamento custa pouco; com 60–80 ms vira oscilação.
 - Teste: `v5` = `v2` com ator novo (parte da malha aberta, **sem** lei do Kalman) e punição para médias além do corte. É RL puro com a informação certa. `reward_check.py` passa a medir a fração de rodas saturadas.
 - **Previsão para o `v5`:** ganho abaixo de 17 1/s e J, com atraso, menor que o do teacher12 (5,8). Passar do kf4 em 300 iterações é incerto.
+- Na triagem (sorteio 81) o `v2` empata com o teacher12: J 5,9 × 5,8 (nominal), 5,9 × 5,8 (mid_slip), oscilação 0,99 × 1,03°. Mais 300 iterações não mudaram nada.
 - `v0` e `v1` perderam prioridade: partem do mesmo ator saturado do `v2`.
 
 ## 4. Diário e erros da noite
