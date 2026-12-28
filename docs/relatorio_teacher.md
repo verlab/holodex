@@ -3,6 +3,15 @@
 **Pergunta.** O professor vê o estado verdadeiro e, mesmo assim, fica atrás do kf4 no percurso do artigo (J 7,6 × 5,1 no nominal, `paper1`). Um revisor pode dizer que o RL só não ganhou porque o professor era ruim.
 Objetivos: (1) explicar a causa com medidas; (2) tentar um professor melhor; (3) se ele passar no critério, refazer o aluno com a mesma receita.
 
+## Resumo
+1. **Por que o professor do artigo perdia do Kalman:** treinou sem os atrasos do robô, onde ganha (J 2,7 × 3,2), e aprendeu um ganho de guinada de 21–31 1/s. Com 3–4 passos de atraso o limite estável é 22–17, e ele oscila (J 7,5 × 3,3).
+2. **Por que treinar mais não resolvia:** em 94% dos comandos de roda a saída da rede estava além do corte da ação. Ali o PPO não tem gradiente. Dar o atraso como entrada, sozinho, não mudou nada (`v2`).
+3. **Professor novo (`v5`), RL puro, ~30 min de treino:** J 1,8 × 3,5 do kf4 e 1,7 do kf4 com a pose verdadeira. Achou sozinho um ganho perto do kf4 (4–6 1/s). Bom, mas não ótimo: no caminho ainda perde ~1 cm para o kf4 com a pose verdadeira.
+4. **O aluno não melhorou** (`s31`, mesma receita do RES-F): J 6,9 × 6,9 em 6 condições; o kf4 faz 5,9. Indica que o limite do aluno é a estimação pelos sensores, não o professor.
+5. Hipóteses minhas derrubadas pelos dados: desvio da exploração preso como causa do ganho alto; recompensa diferente do J como causa; a informação do atraso bastar.
+
+*Pendente quando este resumo foi escrito (09:00): resto do sorteio 83 dos professores, 4 condições e o segundo sorteio do aluno, segunda semente do `v5`.*
+
 ## 1. O que já dá para afirmar sem experimento novo
 - **Não se pode dizer que o professor é quase ótimo.** O kf4 com a pose verdadeira e os mesmos ganhos faz 1,9 no nominal (escala do giroscópio em ±2%, sorteio 48); o professor, 7,5.
 - O professor do artigo (`teacher10`) treinou sem atraso, no piso antigo. O `teacher12` (mais 600 iterações, com a cadeia do robô) foi de 7,58 para 5,85 na média de 6 níveis.
@@ -175,7 +184,7 @@ Sem lei do Kalman: ator novo, partindo da malha aberta; 300 iterações (~30 min
 **Previsão:** ganho pequeno ou nenhum. O aluno residual parte do Kalman e lhe falta estimação, que o professor não ensina.
 
 ### 3.6 Avaliação final dos professores (5 níveis, ~256 robôs por controlador)
-Sorteio 82; o 83 está rodando.
+Sorteio 82. O 83 repete nos 3 níveis já prontos: `v5` 1,8, kf4 3,4, `or` 1,6 (média de clean, nominal e mid_slip).
 
 | J | ik | teacher12 | `base` | `v4` | **`v5`** | kf4 | `or` |
 |---|---|---|---|---|---|---|---|
@@ -199,6 +208,8 @@ Sorteio 61, protocolo da Tabela I (giroscópio em ±2%), J:
 | nominal | 5,1 | 6,0 | 5,8 | 12,7 | 2,0 |
 | blind | 5,3 | 7,2 | 7,9 | 12,6 | 2,0 |
 | yaw_scale | 6,3 | 7,4 | 8,0 | 12,3 | 2,0 |
+
+Mais três condições do sorteio 61 (kf4 / s28 / s31): moving_obj 7,9 / 7,8 / 7,4; mid_slip 5,9 / 7,1 / 6,8; clean 4,8 / 5,6 / 5,4. **Média das 6: 5,9 / 6,85 / 6,88**; caminho 4,6 / 4,5 / 4,7 cm.
 
 A curva de treino do `s31` também foi igual à do s28 (recompensa final 2,75 × 2,73). **O professor passou de muito pior a muito melhor que o Kalman, e o aluno não mudou.** O limite do aluno é o que os sensores permitem estimar, não o professor.
 
