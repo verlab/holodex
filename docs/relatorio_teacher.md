@@ -98,11 +98,25 @@ A `base` também mostra que uma lei de ganho baixo sobre o mesmo estado verdadei
 
 ### 3.2 Hipótese nova: a recompensa não é o J
 Contas com os pesos do treino, perto do erro zero:
-- 1 cm de posição custa ~0,07 por passo de 1 s (termo linear 0,05 + gaussiana 0,02); 0,01 rad de guinada custa ~0,02. O J pesa os dois igual, a recompensa pesa a posição ~3,5 vezes mais.
+- 1 cm de posição custa ~0,07 por segundo (termo linear 0,05 + gaussiana 0,02); 0,01 rad de guinada custa ~0,02. O J pesa os dois igual, a recompensa pesa a posição ~3,5 vezes mais.
 - O termo fino de velocidade (peso 0,5, largura ~3 cm/s) pune andar fora da velocidade pedida, que é justamente o que recuperar a posição exige.
 
 Testes: (1) `reward_check.py` mede a recompensa de `base`, `v3` e `teacher12` nos mesmos episódios. Se o `v3` ganhar da `base` em recompensa e não em J, o RL fez o que foi pedido e o pedido estava errado.
 (2) `v4` = `v3` + recompensa alinhada: termo linear de guinada (peso 5, como o de posição) e sem o termo fino de velocidade. **Previsão:** guinada final menor que a do `v3` e J ≤ `base`.
+
+**Resultado do teste (1): hipótese derrubada para o `v3`.** Ação média, 512 robôs por política, 20 s, perturbações do treino:
+
+| | recompensa do treino | alinhada ao J | erro médio de posição [cm] | de guinada [°] | (Δação)² por passo |
+|---|---|---|---|---|---|
+| `base` | **49,8 ± 0,2** | **43,5** | 5,3 | **0,9** | 0,001 |
+| `v3` | 49,2 ± 0,2 | 42,7 | **4,9** | 1,2 | 0,013 |
+| teacher12 | 37,7 ± 0,2 | 32,0 | 5,6 | 2,2 | 0,399 |
+
+- O `v3` perde da própria lei de partida **na recompensa que treinou**. Não é (só) a recompensa: o PPO não melhorou o próprio objetivo.
+- O teacher12 fica 12 pontos abaixo de uma lei proporcional simples, com a mesma recompensa e mais informação do que ela usa. É um **ótimo local ruim**: ganho alto e comandos que saltam a cada passo, perto do liga-desliga. Isso, sim, sustenta "não era um professor quase ótimo".
+- A recompensa que o `v3` mostrava no treino (51,6) não é comparável: outro sorteio de robôs e de episódios.
+- Suspeito agora do ruído: o `v3` explora com desvio ~0,17 (1,7 rad/s por roda), grande perto das correções que faltam.
+- `v4` alterado antes de começar: além da recompensa alinhada, desvio máximo 0,05. Muda duas coisas de uma vez; serve para buscar o melhor professor, não para separar causas.
 
 ## 4. Diário e erros da noite
 - 01:38: sete processos ao mesmo tempo estouraram a memória da GPU; nenhum resultado saiu deles, as partes foram refeitas.
