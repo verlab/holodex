@@ -10,7 +10,7 @@ Objetivos: (1) explicar a causa com medidas; (2) tentar um professor melhor; (3)
 4. **O aluno não melhorou** (`s31`, mesma receita do RES-F): J 6,9 × 6,9 em 6 condições; o kf4 faz 5,9. Indica que o limite do aluno é a estimação pelos sensores, não o professor.
 5. Hipóteses minhas derrubadas pelos dados: desvio da exploração preso como causa do ganho alto; recompensa diferente do J como causa; a informação do atraso bastar.
 
-*Pendente quando este resumo foi escrito (09:00): resto do sorteio 83 dos professores, 4 condições e o segundo sorteio do aluno, segunda semente do `v5`.*
+*Pendente quando este resumo foi escrito (09:00): 4 condições e o segundo sorteio do aluno, segunda semente do `v5`.*
 
 ## 1. O que já dá para afirmar sem experimento novo
 - **Não se pode dizer que o professor é quase ótimo.** O kf4 com a pose verdadeira e os mesmos ganhos faz 1,9 no nominal (escala do giroscópio em ±2%, sorteio 48); o professor, 7,5.
@@ -184,7 +184,7 @@ Sem lei do Kalman: ator novo, partindo da malha aberta; 300 iterações (~30 min
 **Previsão:** ganho pequeno ou nenhum. O aluno residual parte do Kalman e lhe falta estimação, que o professor não ensina.
 
 ### 3.6 Avaliação final dos professores (5 níveis, ~256 robôs por controlador)
-Sorteio 82. O 83 repete nos 3 níveis já prontos: `v5` 1,8, kf4 3,4, `or` 1,6 (média de clean, nominal e mid_slip).
+A tabela é do sorteio 82. **O 83 repete**, J médio: ik 6,6; teacher12 5,8; `base` 2,2; `v4` 1,9; `v5` 1,9; kf4 3,5; `or` 1,8. Caminho: `v5` 4,0, kf4 4,3, `or` 3,0 cm; oscilação do `v5` 0,18°.
 
 | J | ik | teacher12 | `base` | `v4` | **`v5`** | kf4 | `or` |
 |---|---|---|---|---|---|---|---|
@@ -197,8 +197,9 @@ Sorteio 82. O 83 repete nos 3 níveis já prontos: `v5` 1,8, kf4 3,4, `or` 1,6 (
 | caminho no quadrado [cm] | 8,3 | 4,9 | 3,9 | 3,7 | 3,9 | 4,3 | 3,0 |
 | oscilação no quadrado [°] | 0,05 | 0,99 | 0,10 | 0,13 | 0,18 | 0,09 | 0,09 |
 
-- O `v5` atende aos três itens do critério neste sorteio e empata em J com o `or`. No caminho ainda fica ~1 cm atrás dele: **bom, não ótimo**.
+- **O `v5` atende aos três itens do critério nos dois sorteios** e praticamente empata em J com o `or`. No caminho ainda fica ~1 cm atrás dele: **bom, não ótimo**.
 - Também ganha da `base` em J (1,8 × 2,2), com o mesmo caminho.
+- O `v4` ganha da `base` em J (1,9 × 2,2) e em caminho (3,7 × 3,9 cm) nos dois sorteios: com menos exploração e recompensa alinhada, o RL melhora também a lei de partida, por pouco. O `v3` não entrou na avaliação final.
 
 ### 3.7 Aluno `s31` (professor `v5`) contra o s28 (mesma receita, professor antigo), parcial
 Sorteio 61, protocolo da Tabela I (giroscópio em ±2%), J:
