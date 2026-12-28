@@ -585,6 +585,7 @@ class HolodexEnv:
             position_far=-priv[:, PRIV["pos_err"]].norm(dim=-1),
             track_ang=torch.exp(-(twist[:, 2] - self.cmd[:, 2]) ** 2 / c.track_sigma_ang),
             heading=torch.exp(-h ** 2 / c.heading_sigma),
+            heading_far=-h.abs(),                                 # as position_far: J counts 1 cm and 0.01 rad alike (2026-12-28)
             action_rate=((self.action - self.last_action) ** 2).sum(-1),
             action_l2=(self.action ** 2).sum(-1),
         )

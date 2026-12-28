@@ -85,6 +85,25 @@ Se nenhum passar, não se destila aluno para o artigo sem dizer que o professor 
 Logo, passar no critério só mostra que o professor é bom. Para dizer que **o RL** contribuiu, o `v3` tem de ganhar da `base` em J e em caminho nos dois sorteios da avaliação final.
 A `base` também mostra que uma lei de ganho baixo sobre o mesmo estado verdadeiro basta para passar do kf4. O defeito dos professores anteriores está na lei que aprenderam, não na informação.
 
+### 3.1 Triagem do `v3` (sorteio 81, 2 níveis; a avaliação final terá 5 níveis e 2 sorteios)
+
+| J; caminho [cm]; oscilação [°] no quadrado | nominal | mid_slip |
+|---|---|---|
+| `v3` (300 iterações) | 2,4; 3,7; 0,18 | 2,3; 4,8; 0,19 |
+| `base` (sem treino) | 2,4; 3,6; 0,09 | 1,4; 4,8; 0,10 |
+| kf4 | 3,1; 4,0; 0,07 | 3,8; 5,0; 0,10 |
+
+- Passa no critério neste sorteio: é o primeiro professor à frente do kf4 com o atraso do robô.
+- **Não ganha da `base`**: o treino melhorou o ponto final no quadrado (2,9 → 1,7 cm, nominal) e piorou a guinada (0,2 → 0,6°). O mérito até aqui é da lei de partida, não do RL.
+
+### 3.2 Hipótese nova: a recompensa não é o J
+Contas com os pesos do treino, perto do erro zero:
+- 1 cm de posição custa ~0,07 por passo de 1 s (termo linear 0,05 + gaussiana 0,02); 0,01 rad de guinada custa ~0,02. O J pesa os dois igual, a recompensa pesa a posição ~3,5 vezes mais.
+- O termo fino de velocidade (peso 0,5, largura ~3 cm/s) pune andar fora da velocidade pedida, que é justamente o que recuperar a posição exige.
+
+Testes: (1) `reward_check.py` mede a recompensa de `base`, `v3` e `teacher12` nos mesmos episódios. Se o `v3` ganhar da `base` em recompensa e não em J, o RL fez o que foi pedido e o pedido estava errado.
+(2) `v4` = `v3` + recompensa alinhada: termo linear de guinada (peso 5, como o de posição) e sem o termo fino de velocidade. **Previsão:** guinada final menor que a do `v3` e J ≤ `base`.
+
 ## 4. Diário e erros da noite
 - 01:38: sete processos ao mesmo tempo estouraram a memória da GPU; nenhum resultado saiu deles, as partes foram refeitas.
 - 02:01: ao trocar a fila, a captura de saída das duas rodadas `d34` foi derrubada; refeitas do zero.
@@ -93,3 +112,4 @@ A `base` também mostra que uma lei de ganho baixo sobre o mesmo estado verdadei
 - 02:54: receita do aluno sobre um professor novo pronta e testada com 256 robôs (`run_stnew.sh`): refaz a destilação do `s13` e depois o PPO residual do RES-F. Trocar só o crítico não bastaria para dizer que o aluno usou o professor novo.
 - 03:14: RES-F (s28) nos blocos G e C terminado (3 sorteios, atrasos de 3 e 4 passos). GICP simulado: caminho 3,6–3,9 cm, contra 3,6–4,1 do kf4, 3,2–3,7 do s23 e 3,2–3,5 do s25. Pose derivando 5 cm/s: **5,1–5,7**, contra 6,3–7,3 do kf4, 13,2–15,2 do s23 e 13,1–17,2 do s25.
   Treinar com as falhas de odometria resolve a fraqueza dos outros alunos e passa o kf4 nesse caso; custa ~1 cm no ponto final sem falha. Protocolo e `lab_block.py` (bloco G) atualizados.
+- 03:34: fila reordenada: `v2` → `v4` → aluno → `v1` e `v0`. O teste da recompensa passou do limite de tempo da chamada e segue rodando sozinho.
