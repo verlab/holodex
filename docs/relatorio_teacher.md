@@ -212,6 +212,9 @@ Sorteio 61, protocolo da Tabela I (giroscópio em ±2%), J:
 
 Mais três condições do sorteio 61 (kf4 / s28 / s31): moving_obj 7,9 / 7,8 / 7,4; mid_slip 5,9 / 7,1 / 6,8; clean 4,8 / 5,6 / 5,4. **Média das 6: 5,9 / 6,85 / 6,88**; caminho 4,6 / 4,5 / 4,7 cm.
 
+**Sorteio 61 completo (10 condições da Tabela I), média:** J kf4 5,68; s23 8,17; s28 6,61; **s31 6,49**; só imitação 13,6; `v5` 1,98. Caminho [cm]: 4,43; 6,42; 4,36; **4,58**; 6,71; 3,76.
+O `s31` tem J menor que o s28 em 8 de 10 condições, por 0,2 a 0,5, e maior em `blind` e `yaw_scale` (0,6–0,7). No caminho é 0,1–0,4 cm pior em 8 de 10. **Não passa no critério** (caminho pior), e as diferenças são do tamanho esperado entre sementes.
+
 A curva de treino do `s31` também foi igual à do s28 (recompensa final 2,75 × 2,73). **O professor passou de muito pior a muito melhor que o Kalman, e o aluno não mudou.** O limite do aluno é o que os sensores permitem estimar, não o professor.
 
 ## 4. Diário e erros da noite
