@@ -119,8 +119,8 @@ diferença maior é a oscilação do s23 com 4 passos (0,8-0,9° sem correção)
 |---|---|---|
 | G, GICP simulado: caminho [cm] | 3,6-4,1 | **3,6-3,9** |
 | G: erro final [cm] | 2,2-3,4 | 3,5-4,3 |
-| C, viés de 5 cm/s: caminho [cm] | 6,3-7,3 | **5,4-5,7** |
-| C: erro final [cm] | 11,8-12,6 | 10,2-11,4 |
+| C, viés de 5 cm/s: caminho [cm] | 6,3-7,3 | **5,1-5,7** |
+| C: erro final [cm] | 11,8-12,6 | 10,2-11,6 |
 
 **Previsão G para o s28:** empata com o kf4 no caminho (menos de 1 cm entre si) e termina ~1 cm mais longe. Conta contra: diferença acima de 1 cm, repetida.
 O s28 é o par justo do kf4: mesmo Kalman de base e mesmas falhas de odometria no preparo. No C ele só foi simulado; no robô, 5 rodadas a mais (~15 min) se sobrar tempo.
