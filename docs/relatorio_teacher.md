@@ -155,6 +155,25 @@ O `v3` terminou com 3,8–7,0 1/s.
 
 Ganhos 4,1–4,7 1/s: quase a lei de partida. Caminho 0,2–0,3 cm melhor que a `base`; J melhor em um nível e pior no outro. A guinada final caiu em relação ao `v3` (0,6 → 0,4°), como previsto; J ≤ `base` só no nominal.
 
+### 3.5 `v5`: RL puro que passa do kf4
+Sem lei do Kalman: ator novo, partindo da malha aberta; 300 iterações (~30 min); só o crítico e o normalizador vêm do teacher12.
+
+| sorteio 81, quadrado e giro | nominal: J; caminho [cm]; oscilação [°] | mid_slip |
+|---|---|---|
+| **`v5`** | **1,8**; 3,6; 0,17 | **1,7**; 4,8; 0,20 |
+| kf4 | 3,1; 4,0; 0,07 | 3,8; 5,0; 0,10 |
+| `or` (kf4 com a pose verdadeira) | 1,9; 2,8; 0,07 | 1,2; 3,6; 0,10 |
+| teacher12 | 5,8; 4,7; 1,03 | 5,8; 5,2; 0,91 |
+
+- **As duas previsões se confirmaram** (ganho < 17; J menor que 5,8), e ele passa do kf4 já na triagem.
+- **O RL chegou sozinho ao ganho do Kalman ajustado:** guinada 3,8–5,7 1/s em 3° de erro (kf4 4,1), sem ter visto essa lei. Os professores antigos ficavam em 10–31.
+- Recompensa de treino 52,6 contra 40,8 do teacher12, com 1/8 das iterações.
+- Ressalvas: um só treino; J no nível do `or`, mas caminho no quadrado ainda 0,8–1,2 cm pior que o dele, e mais oscilação que o kf4. O `v5` junta ator novo, punição à saturação, desvio limitado e a informação do atraso: não separa o peso de cada um. O desvio limitado e a informação, sozinhos (`v2`), não bastaram.
+
+**Escolha do professor do aluno: `v5`**, pelo J da triagem e por não conter o Kalman. O aluno `s31` começou às 05:10 (destilação de 130 iterações, depois 500 de PPO residual sobre o kf4, semente 1, como o RES-F).
+**Critério do `s31`, antes de ver resultados:** o professor novo ajuda o aluno se o J médio do `s31` for menor que o do s28 nos dois sorteios da avaliação, com caminho não pior. A diferença entre sementes (s23 e s25 tiveram faixas de ~1 em J) limita o que um só treino permite dizer.
+**Previsão:** ganho pequeno ou nenhum. O aluno residual parte do Kalman e lhe falta estimação, que o professor não ensina.
+
 ## 4. Diário e erros da noite
 - 01:38: sete processos ao mesmo tempo estouraram a memória da GPU; nenhum resultado saiu deles, as partes foram refeitas.
 - 02:01: ao trocar a fila, a captura de saída das duas rodadas `d34` foi derrubada; refeitas do zero.
@@ -166,3 +185,4 @@ Ganhos 4,1–4,7 1/s: quase a lei de partida. Caminho 0,2–0,3 cm melhor que a 
 - 03:34: fila reordenada: `v2` → `v4` → aluno → `v1` e `v0`. O teste da recompensa passou do limite de tempo da chamada e segue rodando sozinho.
 - 03:55: `v2` terminou. `v4` treinando; `v5` em seguida.
 - 04:31: `v4` terminou. 04:39: `v5` na iteração 40 (de 300) com recompensa 42,7; o teacher12 terminou em 40,8 depois de 2400 iterações acumuladas.
+- 05:06: `v5` terminou. 05:10: `s31` começou; a avaliação final dos professores (5 níveis, sorteios 82 e 83) entra quando houver memória.
