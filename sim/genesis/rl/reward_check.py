@@ -28,9 +28,11 @@ obs, priv = env.reset()
 with torch.no_grad():
     for t in range(n):
         x = torch.cat([obs, priv], -1)
-        act = torch.cat([ac.dist(x[i * PER:(i + 1) * PER, :k]).mean for i, (ac, k) in enumerate(acs)]).clamp(-1, 1)
+        raw = torch.cat([ac.dist(x[i * PER:(i + 1) * PER, :k]).mean for i, (ac, k) in enumerate(acs)])
+        act = raw.clamp(-1, 1)
         obs, priv, _, _, info = env.step(act)
-        terms = dict(info["rew_terms"], abs_h=-info["rew_terms"]["heading_far"], abs_e=-info["rew_terms"]["position_far"])
+        terms = dict(info["rew_terms"], abs_h=-info["rew_terms"]["heading_far"], abs_e=-info["rew_terms"]["position_far"],
+                     sat=(raw.abs() > 1).float().mean(-1), raw=raw.abs().mean(-1))      # sat: share of wheels past the clip
         for k, v in terms.items():
             sums[k] = sums.get(k, 0) + v.view(len(pols), PER) / n
 f = open(sys.argv[1], "w")

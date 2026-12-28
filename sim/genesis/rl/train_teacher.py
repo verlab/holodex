@@ -122,6 +122,10 @@ def main():
                     "ended with its std stuck there")
     ap.add_argument("--base", action="store_true", help="the network corrects the control law TrueState, starting at zero; from --resume "
                     "only the critic and the input normalizer are kept")
+    ap.add_argument("--fresh-actor", action="store_true", help="as --base without the law: from --resume only the critic and the normalizer "
+                    "are kept, the actor starts at the open loop (zero action)")
+    ap.add_argument("--sat-w", type=float, default=0.0, help="weight of mean(relu(|mean action| - 1)^2): past the clip every sample is the same "
+                    "action, so PPO has no gradient to come back (teachers up to v12 ended with nearly every wheel there)")
     a = ap.parse_args()
     gamma, lam, clip, epochs, n_mb, ent_coef, kl_target = 0.99, 0.95, 0.2, 5, 4, 0.001, 0.01
 
@@ -161,7 +165,7 @@ def main():
         lr, it0, total = ck["lr"], ck["iter"] + 1, ck["total_steps"]
         with torch.no_grad():
             ac.log_std.clamp_(max=math.log(a.std_max))
-        if a.base and not ck.get("base"):
+        if (a.base and not ck.get("base")) or (a.fresh_actor and not ck.get("fresh_actor")):
             for m in ac.actor:
                 if isinstance(m, nn.Linear):
                     m.reset_parameters()
@@ -172,9 +176,9 @@ def main():
         torch.save(dict(model=ac.state_dict(), opt=opt.state_dict(), lr=lr, iter=it, total_steps=total,
                         n_in=n_in, n_act=env.num_actions, dt=a.dt,
                         action_scale=a.action_scale, act_delay=a.act_delay, priv_wrench=cfg.priv_wrench,
-                        priv_inflight=cfg.priv_inflight, base=a.base, std_max=a.std_max), path)
+                        priv_inflight=cfg.priv_inflight, base=a.base, std_max=a.std_max, fresh_actor=a.fresh_actor), path)
 
-    if a.base and not (a.resume and ck.get("base")):
+    if (a.base and not (a.resume and ck.get("base"))) or (a.fresh_actor and not ck.get("fresh_actor")):
         nn.init.zeros_(ac.actor[-1].weight), nn.init.zeros_(ac.actor[-1].bias)
 
     buf = {k: torch.zeros(T, N, *s, device=dev) for k, s in
@@ -245,6 +249,8 @@ def main():
                 vf = torch.max((v - ret_f[mb]) ** 2, (v_clip - ret_f[mb]) ** 2).mean()
                 ent = d.entropy().sum(-1).mean()
                 loss = pg + 1.0 * vf - ent_coef * ent
+                if a.sat_w:
+                    loss = loss + a.sat_w * ((d.mean.abs() - 1.0).clamp(min=0.0) ** 2).mean()
                 opt.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_(ac.parameters(), 1.0)

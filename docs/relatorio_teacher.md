@@ -118,6 +118,17 @@ Testes: (1) `reward_check.py` mede a recompensa de `base`, `v3` e `teacher12` no
 - Suspeito agora do ruído: o `v3` explora com desvio ~0,17 (1,7 rad/s por roda), grande perto das correções que faltam.
 - `v4` alterado antes de começar: além da recompensa alinhada, desvio máximo 0,05. Muda duas coisas de uma vez; serve para buscar o melhor professor, não para separar causas.
 
+### 3.3 `v2`: a previsão da seção 2.1 falhou, e isso mostra outra causa
+Previ que, vendo o atraso, o ganho cairia para menos de ~17 1/s. O `v2` terminou com 10–30 1/s, igual ao teacher12 e quase igual para 0, 3 ou 4 passos: **ignora a informação nova**. Recompensa 41,6, contra 40,8 do teacher12.
+O `v3` terminou com 3,8–7,0 1/s.
+
+- A taxa de aprendizado adaptativa do `v2` ficou no piso (1e-5) e a soma das quatro ações ao quadrado em **3,83, de um máximo de 4**: as rodas estão quase sempre no corte de ±1.
+- **Hipótese (saturação):** a média da rede passa muito do corte. Lá todas as amostras viram a mesma ação no simulador, a vantagem não depende da ação e o PPO não tem gradiente para voltar. Limitar o desvio piora isso, porque nenhuma amostra volta para dentro da faixa.
+- Consequência para a seção 2.1: o ganho alto demais para o atraso continua explicando a oscilação. Mas a falta de informação sobre o atraso **não** está demonstrada como causa: o `v2` não conseguiu aprender nada com ela.
+- Teste: `v5` = `v2` com ator novo (parte da malha aberta, **sem** lei do Kalman) e punição para médias além do corte. É RL puro com a informação certa. `reward_check.py` passa a medir a fração de rodas saturadas.
+- **Previsão para o `v5`:** ganho abaixo de 17 1/s e J, com atraso, menor que o do teacher12 (5,8). Passar do kf4 em 300 iterações é incerto.
+- `v0` e `v1` perderam prioridade: partem do mesmo ator saturado do `v2`.
+
 ## 4. Diário e erros da noite
 - 01:38: sete processos ao mesmo tempo estouraram a memória da GPU; nenhum resultado saiu deles, as partes foram refeitas.
 - 02:01: ao trocar a fila, a captura de saída das duas rodadas `d34` foi derrubada; refeitas do zero.
@@ -127,3 +138,4 @@ Testes: (1) `reward_check.py` mede a recompensa de `base`, `v3` e `teacher12` no
 - 03:14: RES-F (s28) nos blocos G e C terminado (3 sorteios, atrasos de 3 e 4 passos). GICP simulado: caminho 3,6–3,9 cm, contra 3,6–4,1 do kf4, 3,2–3,7 do s23 e 3,2–3,5 do s25. Pose derivando 5 cm/s: **5,1–5,7**, contra 6,3–7,3 do kf4, 13,2–15,2 do s23 e 13,1–17,2 do s25.
   Treinar com as falhas de odometria resolve a fraqueza dos outros alunos e passa o kf4 nesse caso; custa ~1 cm no ponto final sem falha. Protocolo e `lab_block.py` (bloco G) atualizados.
 - 03:34: fila reordenada: `v2` → `v4` → aluno → `v1` e `v0`. O teste da recompensa passou do limite de tempo da chamada e segue rodando sozinho.
+- 03:55: `v2` terminou. `v4` treinando; `v5` em seguida.
