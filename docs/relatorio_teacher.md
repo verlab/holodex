@@ -174,6 +174,34 @@ Sem lei do Kalman: ator novo, partindo da malha aberta; 300 iterações (~30 min
 **Critério do `s31`, antes de ver resultados:** o professor novo ajuda o aluno se o J médio do `s31` for menor que o do s28 nos dois sorteios da avaliação, com caminho não pior. A diferença entre sementes (o s26, com três, foi de 10,4 a 11,8 em J na deriva lenta) limita o que um só treino permite dizer.
 **Previsão:** ganho pequeno ou nenhum. O aluno residual parte do Kalman e lhe falta estimação, que o professor não ensina.
 
+### 3.6 Avaliação final dos professores (5 níveis, ~256 robôs por controlador)
+Sorteio 82; o 83 está rodando.
+
+| J | ik | teacher12 | `base` | `v4` | **`v5`** | kf4 | `or` |
+|---|---|---|---|---|---|---|---|
+| clean | 5,0 | 5,2 | 2,7 | 1,6 | 1,8 | 2,9 | 1,7 |
+| nominal | 6,0 | 5,6 | 2,4 | 2,2 | 1,8 | 3,2 | 1,9 |
+| mid_slip | 6,8 | 5,9 | 1,4 | 1,6 | 1,6 | 4,0 | 1,2 |
+| patch | 9,1 | 6,3 | 2,3 | 2,2 | 1,9 | 4,2 | 2,0 |
+| push | 6,5 | 6,0 | 2,4 | 2,1 | 1,9 | 3,4 | 1,9 |
+| **média** | 6,7 | 5,8 | 2,2 | 1,9 | **1,8** | 3,5 | **1,7** |
+| caminho no quadrado [cm] | 8,3 | 4,9 | 3,9 | 3,7 | 3,9 | 4,3 | 3,0 |
+| oscilação no quadrado [°] | 0,05 | 0,99 | 0,10 | 0,13 | 0,18 | 0,09 | 0,09 |
+
+- O `v5` atende aos três itens do critério neste sorteio e empata em J com o `or`. No caminho ainda fica ~1 cm atrás dele: **bom, não ótimo**.
+- Também ganha da `base` em J (1,8 × 2,2), com o mesmo caminho.
+
+### 3.7 Aluno `s31` (professor `v5`) contra o s28 (mesma receita, professor antigo), parcial
+Sorteio 61, protocolo da Tabela I (giroscópio em ±2%), J:
+
+| | kf4 | s28 | **s31** | s31 só imitação | `v5` |
+|---|---|---|---|---|---|
+| nominal | 5,1 | 6,0 | 5,8 | 12,7 | 2,0 |
+| blind | 5,3 | 7,2 | 7,9 | 12,6 | 2,0 |
+| yaw_scale | 6,3 | 7,4 | 8,0 | 12,3 | 2,0 |
+
+A curva de treino do `s31` também foi igual à do s28 (recompensa final 2,75 × 2,73). **O professor passou de muito pior a muito melhor que o Kalman, e o aluno não mudou.** O limite do aluno é o que os sensores permitem estimar, não o professor.
+
 ## 4. Diário e erros da noite
 - 01:38: sete processos ao mesmo tempo estouraram a memória da GPU; nenhum resultado saiu deles, as partes foram refeitas.
 - 02:01: ao trocar a fila, a captura de saída das duas rodadas `d34` foi derrubada; refeitas do zero.
@@ -187,3 +215,4 @@ Sem lei do Kalman: ator novo, partindo da malha aberta; 300 iterações (~30 min
 - 04:31: `v4` terminou. 04:39: `v5` na iteração 40 (de 300) com recompensa 42,7; o teacher12 terminou em 40,8 depois de 2400 iterações acumuladas.
 - 05:06: `v5` terminou. 05:10: `s31` começou; a avaliação final dos professores (5 níveis, sorteios 82 e 83) entra quando houver memória.
 - 05:28: destilação do `s31` na iteração 60: perda 0,0055 e diferença de ação 0,076, contra 0,154 e 0,282 do `s13` (teacher9) na mesma iteração; recompensa 47,4 × 42,0. O professor novo é muito mais fácil de imitar com os sensores do robô. As recompensas não são comparáveis em rigor (o `s31` tem a cadeia do robô). O `s31_dist`, só imitação, também entra na avaliação do aluno.
+- 08:08: `s31` terminou, sem erros. 08:39: avaliação final dos professores, sorteio 82. A avaliação na CPU da bb8 foi abandonada (lenta demais).
