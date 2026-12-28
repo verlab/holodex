@@ -171,7 +171,7 @@ Sem lei do Kalman: ator novo, partindo da malha aberta; 300 iterações (~30 min
 - Ressalvas: um só treino; J no nível do `or`, mas caminho no quadrado ainda 0,8–1,2 cm pior que o dele, e mais oscilação que o kf4. O `v5` junta ator novo, punição à saturação, desvio limitado e a informação do atraso: não separa o peso de cada um. O desvio limitado e a informação, sozinhos (`v2`), não bastaram.
 
 **Escolha do professor do aluno: `v5`**, pelo J da triagem e por não conter o Kalman. O aluno `s31` começou às 05:10 (destilação de 130 iterações, depois 500 de PPO residual sobre o kf4, semente 1, como o RES-F).
-**Critério do `s31`, antes de ver resultados:** o professor novo ajuda o aluno se o J médio do `s31` for menor que o do s28 nos dois sorteios da avaliação, com caminho não pior. A diferença entre sementes (s23 e s25 tiveram faixas de ~1 em J) limita o que um só treino permite dizer.
+**Critério do `s31`, antes de ver resultados:** o professor novo ajuda o aluno se o J médio do `s31` for menor que o do s28 nos dois sorteios da avaliação, com caminho não pior. A diferença entre sementes (o s26, com três, foi de 10,4 a 11,8 em J na deriva lenta) limita o que um só treino permite dizer.
 **Previsão:** ganho pequeno ou nenhum. O aluno residual parte do Kalman e lhe falta estimação, que o professor não ensina.
 
 ## 4. Diário e erros da noite
