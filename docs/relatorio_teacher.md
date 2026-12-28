@@ -144,6 +144,17 @@ O `v3` terminou com 3,8–7,0 1/s.
 - Na triagem (sorteio 81) o `v2` empata com o teacher12: J 5,9 × 5,8 (nominal), 5,9 × 5,8 (mid_slip), oscilação 0,99 × 1,03°. Mais 300 iterações não mudaram nada.
 - `v0` e `v1` perderam prioridade: partem do mesmo ator saturado do `v2`.
 
+### 3.4 `v4` (triagem, sorteio 81)
+
+| J; caminho [cm]; oscilação [°] no quadrado | nominal | mid_slip |
+|---|---|---|
+| `v4` | 2,2; 3,4; 0,12 | 1,6; 4,5; 0,13 |
+| `base` | 2,4; 3,6; 0,09 | 1,4; 4,8; 0,10 |
+| `or` | 1,9; 2,8; 0,07 | 1,2; 3,6; 0,10 |
+| kf4 | 3,1; 4,0; 0,07 | 3,8; 5,0; 0,10 |
+
+Ganhos 4,1–4,7 1/s: quase a lei de partida. Caminho 0,2–0,3 cm melhor que a `base`; J melhor em um nível e pior no outro. A guinada final caiu em relação ao `v3` (0,6 → 0,4°), como previsto; J ≤ `base` só no nominal.
+
 ## 4. Diário e erros da noite
 - 01:38: sete processos ao mesmo tempo estouraram a memória da GPU; nenhum resultado saiu deles, as partes foram refeitas.
 - 02:01: ao trocar a fila, a captura de saída das duas rodadas `d34` foi derrubada; refeitas do zero.
@@ -154,3 +165,4 @@ O `v3` terminou com 3,8–7,0 1/s.
   Treinar com as falhas de odometria resolve a fraqueza dos outros alunos e passa o kf4 nesse caso; custa ~1 cm no ponto final sem falha. Protocolo e `lab_block.py` (bloco G) atualizados.
 - 03:34: fila reordenada: `v2` → `v4` → aluno → `v1` e `v0`. O teste da recompensa passou do limite de tempo da chamada e segue rodando sozinho.
 - 03:55: `v2` terminou. `v4` treinando; `v5` em seguida.
+- 04:31: `v4` terminou. 04:39: `v5` na iteração 40 (de 300) com recompensa 42,7; o teacher12 terminou em 40,8 depois de 2400 iterações acumuladas.
