@@ -73,6 +73,18 @@ Todos partem do `teacher12` (it 2400), 300 iterações com 4096 robôs, mesma re
 **Critério, fixado antes de ver os resultados** (percurso do artigo, atraso de 3–4 passos, dois sorteios novos, média de clean, nominal, mid_slip, patch e push): o professor serve se (a) o J médio ficar mais perto do `or` do que do kf4, (b) o caminho no quadrado não for pior que o do kf4 e (c) a oscilação no quadrado ficar abaixo de 0,3°.
 Se nenhum passar, não se destila aluno para o artigo sem dizer que o professor falhou no critério.
 
+**Emenda ao critério (03:21, antes de qualquer resultado do `v3`).** A lei de partida do `v3`, ainda sem treino (`base`, sorteio 81), já passa no critério, porque também recebe o estado verdadeiro:
+
+| J; caminho no quadrado [cm] | nominal | mid_slip |
+|---|---|---|
+| `base` | 2,4; 3,6 | 1,4; 4,8 |
+| kf4 | 3,1; 4,0 | 3,8; 5,0 |
+| `or` | 1,9; 2,8 | 1,2; 3,6 |
+| teacher12 | 5,8; 4,7 | 5,8; 5,2 |
+
+Logo, passar no critério só mostra que o professor é bom. Para dizer que **o RL** contribuiu, o `v3` tem de ganhar da `base` em J e em caminho nos dois sorteios da avaliação final.
+A `base` também mostra que uma lei de ganho baixo sobre o mesmo estado verdadeiro basta para passar do kf4. O defeito dos professores anteriores está na lei que aprenderam, não na informação.
+
 ## 4. Diário e erros da noite
 - 01:38: sete processos ao mesmo tempo estouraram a memória da GPU; nenhum resultado saiu deles, as partes foram refeitas.
 - 02:01: ao trocar a fila, a captura de saída das duas rodadas `d34` foi derrubada; refeitas do zero.
