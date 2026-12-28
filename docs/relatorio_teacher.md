@@ -186,3 +186,4 @@ Sem lei do Kalman: ator novo, partindo da malha aberta; 300 iterações (~30 min
 - 03:55: `v2` terminou. `v4` treinando; `v5` em seguida.
 - 04:31: `v4` terminou. 04:39: `v5` na iteração 40 (de 300) com recompensa 42,7; o teacher12 terminou em 40,8 depois de 2400 iterações acumuladas.
 - 05:06: `v5` terminou. 05:10: `s31` começou; a avaliação final dos professores (5 níveis, sorteios 82 e 83) entra quando houver memória.
+- 05:28: destilação do `s31` na iteração 60: perda 0,0055 e diferença de ação 0,076, contra 0,154 e 0,282 do `s13` (teacher9) na mesma iteração; recompensa 47,4 × 42,0. O professor novo é muito mais fácil de imitar com os sensores do robô. As recompensas não são comparáveis em rigor (o `s31` tem a cadeia do robô). O `s31_dist`, só imitação, também entra na avaliação do aluno.
