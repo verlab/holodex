@@ -6,11 +6,11 @@ Objetivos: (1) explicar a causa com medidas; (2) tentar um professor melhor; (3)
 ## Resumo
 1. **Por que o professor do artigo perdia do Kalman:** treinou sem os atrasos do robô, onde ganha (J 2,7 × 3,2), e aprendeu um ganho de guinada de 21–31 1/s. Com 3–4 passos de atraso o limite estável é 22–17, e ele oscila (J 7,5 × 3,3).
 2. **Por que treinar mais não resolvia:** em 94% dos comandos de roda a saída da rede estava além do corte da ação. Ali o PPO não tem gradiente. Dar o atraso como entrada, sozinho, não mudou nada (`v2`).
-3. **Professor novo (`v5`), RL puro, ~30 min de treino:** J 1,8 × 3,5 do kf4 e 1,7 do kf4 com a pose verdadeira. Achou sozinho um ganho perto do kf4 (4–6 1/s). Bom, mas não ótimo: no caminho ainda perde ~1 cm para o kf4 com a pose verdadeira.
+3. **Professor novo (`v5`), RL puro, ~30 min de treino:** J 1,8 × 3,5 do kf4 e 1,7 do kf4 com a pose verdadeira. Achou sozinho um ganho perto do kf4 (4–6 1/s). Bom, mas não ótimo: no caminho ainda perde ~1 cm para o kf4 com a pose verdadeira. Uma segunda semente repete o J (1,6), mas no caminho só empata com o kf4.
 4. **O aluno não melhorou** (`s31`, mesma receita do RES-F): J 6,9 × 6,9 em 6 condições; o kf4 faz 5,9. Indica que o limite do aluno é a estimação pelos sensores, não o professor.
 5. Hipóteses minhas derrubadas pelos dados: desvio da exploração preso como causa do ganho alto; recompensa diferente do J como causa; a informação do atraso bastar.
 
-*Pendente quando este resumo foi escrito (09:00): 4 condições e o segundo sorteio do aluno, segunda semente do `v5`.*
+*Pendente quando este resumo foi escrito (09:00): o segundo sorteio do aluno.*
 
 ## 1. O que já dá para afirmar sem experimento novo
 - **Não se pode dizer que o professor é quase ótimo.** O kf4 com a pose verdadeira e os mesmos ganhos faz 1,9 no nominal (escala do giroscópio em ±2%, sorteio 48); o professor, 7,5.
@@ -200,6 +200,10 @@ A tabela é do sorteio 82. **O 83 repete**, J médio: ik 6,6; teacher12 5,8; `ba
 - **O `v5` atende aos três itens do critério nos dois sorteios** e praticamente empata em J com o `or`. No caminho ainda fica ~1 cm atrás dele: **bom, não ótimo**.
 - Também ganha da `base` em J (1,8 × 2,2), com o mesmo caminho.
 - O `v4` ganha da `base` em J (1,9 × 2,2) e em caminho (3,7 × 3,9 cm) nos dois sorteios: com menos exploração e recompensa alinhada, o RL melhora também a lei de partida, por pouco. O `v3` não entrou na avaliação final.
+
+**Segunda semente do `v5`** (`t13_v5s2`, mesmo crítico de partida, sorteio 82, 5 níveis): J médio **1,6** (kf4 3,5; `or` 1,7), oscilação 0,19°, ganho de guinada 3,7–6,9 1/s. Recompensa final 52,0 (a primeira, 52,6).
+- Repete-se: J no nível do `or` e ganho perto do kf4. O item (a) e o (c) do critério passam.
+- **Não se repete a vantagem no caminho:** 4,28 × 4,30 cm do kf4, empate (pior por 0,1–0,2 cm em clean, nominal e push; melhor em patch). O item (b) passa por 0,02 cm. Dizer só que o `v5` ganha em J, não em caminho.
 
 ### 3.7 Aluno `s31` (professor `v5`) contra o s28 (mesma receita, professor antigo), parcial
 Sorteio 61, protocolo da Tabela I (giroscópio em ±2%), J:
