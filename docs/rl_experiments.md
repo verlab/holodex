@@ -4256,3 +4256,5 @@ Pacote montado com o comando do protocolo, em pasta limpa e sem Genesis (docker 
 * **Protocolo:** o bloco G precisa de 16 GB livres, não 10 (20 rodadas de ~0,5 GB, e a gravação recusa abaixo de 5 GB).
 * Conferido: todos os blocos (imu, régua, A, B, G, C, D, slip, F) terminam; a perda da pose aborta sozinha (3 s com OptiTrack, 8 s com GICP); par aluno/Kalman errado é recusado; escala da IMU e eficiência do piso embutidas são recuperadas; viés do C deriva 5 cm/s e não entra na verdade; `go_home` chega à marca e recusa longe demais; md5 dos modelos iguais aos da bb8.
 * **Não conferido (Orange Pi desligada):** serial, IMU, OptiTrack, câmera, GICP, gravação do bag e tempos no processador dela.
+* **Equivalência simulador × runtime** (`record_sim.py` + `replay_check.py --onnx`, 4 robôs × 600 passos, na bb8): maior diferença na ação, s23 3,0e-6, s25 7,8e-7, s28 2,7e-7; Kalman até 7e-7. O s25 e o s28 não tinham essa prova.
+* Ensaio repetido com as correções: `REHEARSALOK`.
