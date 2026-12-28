@@ -25,7 +25,7 @@ import subprocess
 import sys
 
 M = os.path.expanduser("~/holodex_models/runs")
-KF = {"kf4": "kf4", "kf2": "kf2", "s23": "kf", "s25": "kf2"}      # each student with the Kalman it was trained on
+KF = {"kf4": "kf4", "kf2": "kf2", "s23": "kf", "s25": "kf2", "s28": "kf4"}      # each student with the Kalman it was trained on
 LAP = "4:0.25,0,0;4:0,0.25,0;4:-0.25,0,0;4:0,-0.25,0"
 TURN = {"ccw": "2:0,0,0;37.7:0,0,0.5;4:0,0,0", "cw": "2:0,0,0;37.7:0,0,-0.5;4:0,0,0"}   # block imu: 3 turns
 STRAFE = "1:0,0,0;6:0,0.25,0;6:0,-0.25,0;4:0,0,0"                        # block F
@@ -41,7 +41,7 @@ def runs(block, reps, floor):
     conds = dict(gauge=[("ik", ())], B=[(c, ()) for c in ("ik", "kf4", "kf2", "s23", "s25")], C=[(c, ()) for c in ("kf4", "s23", "s25")],
                  A=[("ik", ())] + [(c, x) for c in ("kf4", "s23", "s25") for x in ((), ("--imu-batch",))])
     conds["F"] = [("kf4", ()), ("kf4", ("--slip", "own")), ("kf4", ("--slip", "other"))]
-    conds["D"], conds["G"] = [x for x in conds["B"] if x[0] != "kf2"], conds["C"]   # kf2: only the floor question
+    conds["D"], conds["G"] = [x for x in conds["B"] if x[0] != "kf2"], conds["C"] + [("s28", ())]   # kf2: only the floor question; s28: only GICP
     rng, out = random.Random("holodex " + block + floor), []
     for r in range(reps):
         cs = list(conds[block])

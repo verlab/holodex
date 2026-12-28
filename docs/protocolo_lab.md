@@ -14,6 +14,7 @@ dele, só se acrescentam resultados.
 | `kf2` | Kalman ajustado com os atrasos na faixa larga de piso (rolamento 1e-4 a 7e-3), sem objetos em movimento; **só no bloco B** | `classical/kf2.pt` |
 | `s23` | aluno treinado **sem** atrasos | `s23/last.pt` + `classical/kf.pt` |
 | `s25` | aluno treinado **com** atrasos | `s25/last.pt` + `classical/kf2.pt` |
+| `s28` | aluno treinado com os atrasos e as **mesmas falhas de odometria do kf4** (RES-F); **só no bloco G** | `s28/last.pt` + `classical/kf4.pt` |
 
 - Cada aluno só roda com o Kalman em que foi treinado. O runtime recusa o par errado.
 - O s25 difere do s23 em três pontos: atrasos no treino, Kalman de base (kf2) e penalidade no movimento das rodas. O s24, sem a
@@ -30,7 +31,7 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 | régua | nada: `ik`, mede o piso | 1 | 3 antes e 3 depois de cada piso | 10 min cada |
 | **A. Atraso** | IMU na hora × em pacotes de 112 ms; 3 voltas | ik; kf4, s23 e s25 nos dois modos | 5 de cada = 35 | 2 h |
 | **B. Piso** | piso macio (EVA firme ou carpete fino); 1 volta | ik, kf4, kf2, s23, s25 | 5 de cada = 25, **em cada piso** | ~1 h por piso |
-| **G. GICP real** | câmera e GICP no laço, OptiTrack só como verdade; 1 volta; mapa vazio a cada rodada; tudo gravado | kf4, s23, s25 | 5 de cada = 15 | 1 h |
+| **G. GICP real** | câmera e GICP no laço, OptiTrack só como verdade; 1 volta; mapa vazio a cada rodada; tudo gravado | kf4, s23, s25, s28 | 5 de cada = 20 | 1 h 20 |
 | **C. Odometria com viés** | a pose dada ao controlador deriva 5 cm/s; 1 volta | kf4, s23, s25 | 5 de cada = 15, uma direção por rodada | 40 min |
 | **D. Peso** | 3-4 kg presos a ~11 cm do centro, à esquerda | ik, kf4, s23, s25 | 5 de cada = 20 | 50 min |
 | E. Sabão | lona fosca com água e detergente, só depois de tudo | como B | 25 | 1 h 15 + limpeza |
@@ -111,6 +112,18 @@ diferença maior é a oscilação do s23 com 4 passos (0,8-0,9° sem correção)
 | C, viés de 5 cm/s: erro final [cm] | 3,2-3,9 | 12,0-12,5 | 38,5-41,9 | 29,5-32,7 |
 | D, peso lateral: caminho [cm] | 7,1-7,7 | 3,4-3,6 | 2,7-3,1 | 2,8-3,1 |
 | D, sabão (só se houver lona): caminho [cm] | 11,4-12,7 | 7,6-8,9 | 6,9-9,2 | 7,4-8,9 |
+
+**Coluna do s28 (RES-F)**, simulada em 2026-12-28 (`run_resf_g.sh`, mesmos sorteios e condições; kf4, s23 e s25 repetem a tabela), antes de qualquer rodada:
+
+| medida | kf4 | s28 |
+|---|---|---|
+| G, GICP simulado: caminho [cm] | 3,6-4,1 | **3,6-3,9** |
+| G: erro final [cm] | 2,2-3,4 | 3,5-4,3 |
+| C, viés de 5 cm/s: caminho [cm] | 6,3-7,3 | **5,4-5,7** |
+| C: erro final [cm] | 11,8-12,6 | 10,2-11,4 |
+
+**Previsão G para o s28:** empata com o kf4 no caminho (menos de 1 cm entre si) e termina ~1 cm mais longe. Conta contra: diferença acima de 1 cm, repetida.
+O s28 é o par justo do kf4: mesmo Kalman de base e mesmas falhas de odometria no preparo. No C ele só foi simulado; no robô, 5 rodadas a mais (~15 min) se sobrar tempo.
 
 **Curva do bloco B** (caminho [cm], 1 volta, contra a eficiência do strafe medida pela régua):
 
