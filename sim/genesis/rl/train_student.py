@@ -29,7 +29,7 @@ import torch.nn as nn
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from holodex_env import PRIV, EnvCfg, HolodexEnv  # noqa: E402
-from train_teacher import ActorCritic, Normalizer, mlp  # noqa: E402
+from train_teacher import ActorCritic, Normalizer, TrueState, mlp  # noqa: E402
 
 TOKEN, MAX_AGE = 128, 15        # motion token size (train_motion.TOKEN); age bucket MAX_AGE = no valid depth pair
 
@@ -611,6 +611,7 @@ def main():
     ap.add_argument("--ref-jump", type=float, default=0.0, help="chance per command that the position reference jumps <=30 cm")
     ap.add_argument("--motion", default="", help="tfd: stage-1 motion encoder checkpoint (train_motion.py)")
     ap.add_argument("--freeze-enc", type=int, default=50, help="tfd: encoder frozen for these iters")
+    ap.add_argument("--env", nargs="*", default=[], metavar="KEY=V[,V]", help="any other EnvCfg field, e.g. robot_chain=1 (not with tfd)")
     ap.add_argument("--aux-w", type=float, default=0.1, help="tfd: weight of the auxiliary twist NLL")
     ap.add_argument("--enc-lr", type=float, default=1e-4)
     ap.add_argument("--renderer", default="batch", choices=["batch", "raster"])
@@ -639,7 +640,7 @@ def main():
         env = HolodexEnv(a.n_envs, EnvCfg(dt=a.dt, act_delay=a.act_delay, pos_err_max=a.pos_err_max,
                                           rolling_resample_s=a.rolling_resample, rolling_per_env=a.rolling_per_env, ref_jump_p=a.ref_jump,
                                           cmd_hold_prob=a.cmd_hold, cmd_full_prob=a.cmd_full,
-                                          **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {})), backend=a.backend, seed=a.seed)
+                                          **(dict(roller_rolling_friction=tuple(a.rolling), rolling_log=True) if a.rolling else {})).override(a.env), backend=a.backend, seed=a.seed)
         if a.odom_preset:
             okw = dict(ODOM_PRESETS[a.odom_preset])
             for arg, key in ((a.odom_delay, "delay"), (a.odom_noise, "noise"), (a.odom_hz, "hz"),
@@ -662,7 +663,8 @@ def main():
     dev, N, T, H = env.dev, env.n, a.steps, a.hist + a.long
     n_obs = env.num_obs + (feat.out_dim if a.odom else 0)                   # normalized part; tfd appends token + age after it
     tk = torch.load(a.teacher, map_location=dev)
-    teacher = ActorCritic(tk["n_in"], tk["n_act"]).to(dev)
+    assert tk["n_in"] == env.num_obs + env.num_privileged, (tk["n_in"], env.num_obs, env.num_privileged)
+    teacher = ActorCritic(tk["n_in"], tk["n_act"], TrueState(env.IK) if tk.get("base") else None).to(dev)
     teacher.load_state_dict(tk["model"])
     teacher.eval()
     env.cfg.action_scale = tk.get("action_scale", 5.0)         # the student acts in the teacher's action units

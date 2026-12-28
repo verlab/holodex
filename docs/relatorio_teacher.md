@@ -51,6 +51,21 @@ Ganho estático de guinada da ação média, por diferenças finitas no erro ver
 - **Correção de uma hipótese minha:** o desvio-padrão preso em 1,0 não criou o ganho alto. O `teacher7` já tinha esse ganho com desvio 0,60. O papel do desvio fica para o teste `v0` × `v1`.
 - **Previsão, antes de medir:** um professor que treina com o atraso e o enxerga (`v2`, `v3`) deve baixar o ganho para menos de ~17 1/s.
 
+**Segundo sorteio (71) de `own` e `d0` repete o primeiro**, J nominal: teacher10 2,7 e 4,6; teacher9 2,4 e 4,8; teacher12 3,5 e 4,5; kf4 3,1 e 3,0; `or` 1,4 e 1,7; s23 3,5 e 3,5. O de `d34` (72) também repete: 7,6; 7,7; 5,8; 3,3; 1,9; 4,0.
+
+**Resumo do diagnóstico** (J nominal, média dos dois sorteios):
+
+| | mundo do treino (`own`) | + cadeia do robô (`d0`) | + atraso de 3–4 passos (`d34`) |
+|---|---|---|---|
+| teacher10 | 2,7 | 4,6 | 7,5 |
+| teacher12 | 3,6 | 4,5 | 5,9 |
+| kf4 | 3,2 | 3,1 | 3,3 |
+| `or` | 1,4 | 1,7 | 2,0 |
+
+- Não é "o RL não aprendeu": em casa o teacher10 ganha do kf4. Ele perde quando entram a cadeia e o atraso do robô, que não viu no treino.
+- Mesmo com atraso, na **posição** ao fim do quadrado o teacher10 ainda é melhor (1,9 × 3,4 cm); perde na **guinada** (3,1° × 0,5°), onde está a oscilação.
+- O kf4 com a pose verdadeira continua melhor em tudo: a informação ajuda qualquer controlador, e o ganho certo para o atraso é o que falta à rede.
+
 ## 3. Professores novos (`run_t13.sh`, código `rl_v16`)
 Todos partem do `teacher12` (it 2400), 300 iterações com 4096 robôs, mesma recompensa, piso e perturbações. Uma correção por vez:
 - `v0`: nenhuma (só mais treino); `v1`: exploração limitada a 0,25; `v2`: `v1` + atraso e comandos em voo na entrada; `v3`: `v2` + a rede corrige uma lei de controle sobre o estado verdadeiro, partindo de zero.
@@ -62,3 +77,5 @@ Se nenhum passar, não se destila aluno para o artigo sem dizer que o professor 
 - 01:38: sete processos ao mesmo tempo estouraram a memória da GPU; nenhum resultado saiu deles, as partes foram refeitas.
 - 02:01: ao trocar a fila, a captura de saída das duas rodadas `d34` foi derrubada; refeitas do zero.
 - 02:05: treinos `v3`, `v2` e `v0` não couberam junto com as avaliações; passaram a rodar em série.
+- 02:49: `v3` no meio (it 2500): ganho de guinada 4,1–4,9 1/s e de posição 1,3; desvio da exploração caiu sozinho para 0,15 (nunca encostou no teto de 0,25). Atenção: o `v3` parte do ganho do kf4, então **não** testa a previsão da seção 2.1; quem testa é o `v2`.
+- 02:54: receita do aluno sobre um professor novo pronta e testada com 256 robôs (`run_stnew.sh`): refaz a destilação do `s13` e depois o PPO residual do RES-F. Trocar só o crítico não bastaria para dizer que o aluno usou o professor novo.
