@@ -4237,3 +4237,12 @@ J menos J do kf4 (viáveis: cada sorteio; demais: média dos dois). kf4c5 e kf4c
 | 2,5e-3 | strafe 1,5 m e volta | 17,5 / 17,8 | 8,2 / 8,6 | 5,9 / 5,8 | 10,2 / 10,9 | 6,0 / 6,0 |
 
 O strafe separa mais as condições que o quadrado (em 2e-3, 1,0 cm contra 0,2-0,4 cm entre kf4 e a medida do próprio piso), e por isso é o percurso do bloco. Em piso bom não se espera ganho; a medida errada custa 2,6 a 3,5 cm no strafe. O protocolo (seção 2.1) traz condições, área, tempo e autorização. A calibração continua reprovada no critério da `kfcal2` por 0,04 em 1e-3.
+
+## 2026-12-28 — por que o professor perdia do Kalman, professor novo e aluno sobre ele
+
+Relatório completo, com critérios fixados antes, tabelas e erros: **`docs/relatorio_teacher.md`**. Filas em `sim/genesis/rl/bb8_queues` (`run_whyteacher.sh`, `run_t13.sh`, `run_t13eval.sh`, `run_stnew.sh`, `run_s31eval.sh`), código `rl_v16`.
+
+* **Causa:** o teacher10 ganha do kf4 no mundo em que treinou (J 2,7 × 3,2) e perde com a cadeia e o atraso do robô (7,5 × 3,3). Ganho de guinada 21–31 1/s, acima do limite para 3–4 passos (22–17), e 94% dos comandos de roda além do corte da ação, onde o PPO não tem gradiente.
+* **Professor novo, `v5`** (ator novo, punição à saturação, exploração limitada, atraso e comandos em voo na entrada; 300 iterações): J 1,8 × 3,5 do kf4 e 1,75 do kf4 com a pose verdadeira, 5 níveis, sorteios 82/83. Segunda semente: J 1,6; no caminho só empata com o kf4.
+* **Aluno `s31`** (receita do s28 sobre o `v5`), 10 condições, sorteios 61/62: J 6,4 × 6,6 do s28 e 5,6 do kf4; caminho 4,6 × 4,3 × 4,5 cm. Reprovado no critério. Não vai ao robô.
+* **RES-F (s28) nos blocos G e C** (`run_resf_g.sh`): empata com o kf4 no GICP simulado; com a pose derivando 5 cm/s, 5,1–5,7 cm × 6,3–7,3 do kf4. Entrou no bloco G do protocolo.

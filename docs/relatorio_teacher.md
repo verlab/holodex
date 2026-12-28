@@ -7,10 +7,10 @@ Objetivos: (1) explicar a causa com medidas; (2) tentar um professor melhor; (3)
 1. **Por que o professor do artigo perdia do Kalman:** treinou sem os atrasos do robô, onde ganha (J 2,7 × 3,2), e aprendeu um ganho de guinada de 21–31 1/s. Com 3–4 passos de atraso o limite estável é 22–17, e ele oscila (J 7,5 × 3,3).
 2. **Por que treinar mais não resolvia:** em 94% dos comandos de roda a saída da rede estava além do corte da ação. Ali o PPO não tem gradiente. Dar o atraso como entrada, sozinho, não mudou nada (`v2`).
 3. **Professor novo (`v5`), RL puro, ~30 min de treino:** J 1,8 × 3,5 do kf4 e 1,7 do kf4 com a pose verdadeira. Achou sozinho um ganho perto do kf4 (4–6 1/s). Bom, mas não ótimo: no caminho ainda perde ~1 cm para o kf4 com a pose verdadeira. Uma segunda semente repete o J (1,6), mas no caminho só empata com o kf4.
-4. **O aluno não melhorou** (`s31`, mesma receita do RES-F): J 6,9 × 6,9 em 6 condições; o kf4 faz 5,9. Indica que o limite do aluno é a estimação pelos sensores, não o professor.
+4. **O aluno não melhorou** (`s31`, mesma receita do RES-F), 10 condições e 2 sorteios: J 6,4 × 6,6, caminho 4,6 × 4,3 cm; o kf4 faz 5,6 e 4,5. Indica que o limite do aluno é a estimação pelos sensores, não o professor.
 5. Hipóteses minhas derrubadas pelos dados: desvio da exploração preso como causa do ganho alto; recompensa diferente do J como causa; a informação do atraso bastar.
 
-*Pendente quando este resumo foi escrito (09:00): o segundo sorteio do aluno.*
+*Completo em 2026-12-28, 10:43.* Limites: um só treino do aluno; o `v5` junta quatro mudanças e não separa o peso de cada uma; `v0` e `v1` não foram treinados.
 
 ## 1. O que já dá para afirmar sem experimento novo
 - **Não se pode dizer que o professor é quase ótimo.** O kf4 com a pose verdadeira e os mesmos ganhos faz 1,9 no nominal (escala do giroscópio em ±2%, sorteio 48); o professor, 7,5.
@@ -205,7 +205,7 @@ A tabela é do sorteio 82. **O 83 repete**, J médio: ik 6,6; teacher12 5,8; `ba
 - Repete-se: J no nível do `or` e ganho perto do kf4. O item (a) e o (c) do critério passam.
 - **Não se repete a vantagem no caminho:** 4,28 × 4,30 cm do kf4, empate (pior por 0,1–0,2 cm em clean, nominal e push; melhor em patch). O item (b) passa por 0,02 cm. Dizer só que o `v5` ganha em J, não em caminho.
 
-### 3.7 Aluno `s31` (professor `v5`) contra o s28 (mesma receita, professor antigo), parcial
+### 3.7 Aluno `s31` (professor `v5`) contra o s28 (mesma receita, professor antigo)
 Sorteio 61, protocolo da Tabela I (giroscópio em ±2%), J:
 
 | | kf4 | s28 | **s31** | s31 só imitação | `v5` |
@@ -218,6 +218,15 @@ Mais três condições do sorteio 61 (kf4 / s28 / s31): moving_obj 7,9 / 7,8 / 7
 
 **Sorteio 61 completo (10 condições da Tabela I), média:** J kf4 5,68; s23 8,17; s28 6,61; **s31 6,49**; só imitação 13,6; `v5` 1,98. Caminho [cm]: 4,43; 6,42; 4,36; **4,58**; 6,71; 3,76.
 O `s31` tem J menor que o s28 em 8 de 10 condições, por 0,2 a 0,5, e maior em `blind` e `yaw_scale` (0,6–0,7). No caminho é 0,1–0,4 cm pior em 8 de 10. **Não passa no critério** (caminho pior), e as diferenças são do tamanho esperado entre sementes.
+
+**Sorteio 62 repete.** Média dos dois sorteios, 10 condições:
+
+| | kf4 | s23 | s28 | **s31** | s31 só imitação | `v5` |
+|---|---|---|---|---|---|---|
+| J | **5,6** | 8,2 | 6,6 | 6,4 | 13,5 | 2,0 |
+| caminho no quadrado [cm] | 4,5 | 6,5 | **4,3** | 4,6 | 6,7 | 3,8 |
+
+Nos dois sorteios o `s31` tem J menor (0,1 e 0,3) e caminho pior (0,2) que o s28: **reprovado no critério**; é troca, não ganho. A previsão ("ganho pequeno ou nenhum") se confirmou.
 
 A curva de treino do `s31` também foi igual à do s28 (recompensa final 2,75 × 2,73). **O professor passou de muito pior a muito melhor que o Kalman, e o aluno não mudou.** O limite do aluno é o que os sensores permitem estimar, não o professor.
 
