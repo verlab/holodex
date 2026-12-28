@@ -84,17 +84,31 @@ COLS = ("mean", "corner", "side", "max", "over", "final", "yaw_max", "yaw_end", 
 
 
 def real(root):
-    """One line per completed square run on the robot: all its laps, and its first lap alone."""
+    """One line per square run on the robot: all its laps, and its first lap alone. An aborted run is said to be so and scored
+    only on the laps it completed (none: no numbers)."""
     print("REAL " + " ".join(COLS))
     for d in sorted(glob.glob(os.path.join(root, "*_sq*"))):
-        R = [json.loads(x) for x in open(os.path.join(d, "steps.jsonl"))]
-        cmd = np.array([r["cmd"] for r in R])
-        laps = round((np.abs(cmd).sum(1) > 0).sum() * DT / LAP)
-        if laps < 1 or "_dry" in d:
+        if "_dry" in d or not os.path.exists(os.path.join(d, "meta.json")):
             continue
+        with open(os.path.join(d, "meta.json")) as f:
+            pl = json.load(f)["plan"]
+        with open(os.path.join(d, "steps.jsonl")) as f:
+            R = [json.loads(x) for x in f if x.endswith("}\n")]      # power cut: the last line may be incomplete
+        laps = round(sum(s for s, c in pl if any(c)) / LAP)
+        if laps < 1 or not any(c[0] for _, c in pl):                 # not the square (block F: only sideways)
+            continue
+        if len(R) < math.ceil(sum(s for s, _ in pl) / DT - 1e-6):
+            laps = min(laps, int(max(0.0, len(R) * DT - T0 - 0.5) // LAP))
+            print(f"REAL {os.path.basename(d)} ABORTED at {len(R) * DT:.1f} of {sum(s for s, _ in pl):.1f} s, complete laps: {laps}")
+        if laps < 1:
+            continue
+        cmd = np.array([r["cmd"] for r in R])
         ref = np.vstack([np.zeros((1, 2)), np.cumsum(cmd[:-1, :2] * DT, 0)])       # no turns in this course
         T = np.array([[r["truth"][k] for k in ("x", "y", "yaw")] if r["truth"] and r["truth"]["valid"]
                       else [np.nan] * 3 for r in R])
+        if np.isnan(T[:, 0]).all():
+            print(f"REAL {os.path.basename(d)} no truth")
+            continue
         for c in range(3):
             ok = ~np.isnan(T[:, c])
             T[:, c] = np.interp(np.arange(len(T)), np.flatnonzero(ok), T[ok, c])

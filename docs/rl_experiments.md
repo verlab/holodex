@@ -4246,3 +4246,13 @@ Relatório completo, com critérios fixados antes, tabelas e erros: **`docs/rela
 * **Professor novo, `v5`** (ator novo, punição à saturação, exploração limitada, atraso e comandos em voo na entrada; 300 iterações): J 1,8 × 3,5 do kf4 e 1,75 do kf4 com a pose verdadeira, 5 níveis, sorteios 82/83. Segunda semente: J 1,6; no caminho só empata com o kf4.
 * **Aluno `s31`** (receita do s28 sobre o `v5`), 10 condições, sorteios 61/62: J 6,4 × 6,6 do s28 e 5,6 do kf4; caminho 4,6 × 4,3 × 4,5 cm. Reprovado no critério. Não vai ao robô.
 * **RES-F (s28) nos blocos G e C** (`run_resf_g.sh`): empata com o kf4 no GICP simulado; com a pose derivando 5 cm/s, 5,1–5,7 cm × 6,3–7,3 do kf4. Entrou no bloco G do protocolo.
+
+### 2026-12-28 (tarde): verificação do software do dia de laboratório
+
+Pacote montado com o comando do protocolo, em pasta limpa e sem Genesis (docker da bb8). `hwlab/runtime/rehearsal.py` (novo) executa em tempo real os comandos do `lab_block` com P4 e odometria falsas e passa as gravações pelos analisadores.
+
+* **Erro 1, impedia tudo:** desde 02:17 de hoje (`b9311b0`) o runtime não importava no robô: `train_teacher.py` passou a ler `HolodexEnv.num_obs`, que o substituto do simulador (`simstub.py`) não tinha. Corrigido.
+* **Erro 2:** `real_replay.py --real` quebrava com qualquer rodada abortada na pasta. Agora ela é listada e só as voltas completas entram na conta. Nas gravações de 18/12 a saída não mudou.
+* **Protocolo:** o bloco G precisa de 16 GB livres, não 10 (20 rodadas de ~0,5 GB, e a gravação recusa abaixo de 5 GB).
+* Conferido: todos os blocos (imu, régua, A, B, G, C, D, slip, F) terminam; a perda da pose aborta sozinha (3 s com OptiTrack, 8 s com GICP); par aluno/Kalman errado é recusado; escala da IMU e eficiência do piso embutidas são recuperadas; viés do C deriva 5 cm/s e não entra na verdade; `go_home` chega à marca e recusa longe demais; md5 dos modelos iguais aos da bb8.
+* **Não conferido (Orange Pi desligada):** serial, IMU, OptiTrack, câmera, GICP, gravação do bag e tempos no processador dela.

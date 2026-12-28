@@ -31,6 +31,6 @@ def install():
     except ImportError:
         pass
     m = types.ModuleType("holodex_env")
-    m.PRIV, m.IK, m.DELAY_MAX, m.EnvCfg, m.HolodexEnv = PRIV, IK, 4, object, object
+    m.PRIV, m.IK, m.DELAY_MAX, m.EnvCfg, m.HolodexEnv = PRIV, IK, 4, object, type("HolodexEnv", (), dict(num_obs=21))
     sys.modules.setdefault("holodex_env", m)
     return True

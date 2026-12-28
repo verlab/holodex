@@ -160,8 +160,12 @@ Ressalvas, escritas antes do dia:
   cd ~/holodex/rl && tar cz hwlab sim/genesis/rl/*.py firmware/wifi_test | ssh orangepi@150.164.212.230 'tar xz -C ~/holodex'
   cd ~/holodex/modelos && tar cz runs | ssh orangepi@150.164.212.230 'mkdir -p ~/holodex_models && tar xz -C ~/holodex_models'
   ```
+- [ ] **Ensaio na Orange Pi, sem movimento e sem robô**, depois de copiar o código (~15 min; não abre a serial): roda os comandos de todos os blocos com P4 e odometria falsas e passa as gravações pelos analisadores. Tem de terminar em `REHEARSALOK`; conferir `p99` do controlador abaixo de 20 ms.
+  ```bash
+  cd ~/holodex && . .venv/bin/activate && python -m hwlab.runtime.rehearsal
+  ```
 - [ ] Previsões da seção 3.1 commitadas.
-- [ ] Para o bloco G: conversor novo aprovado sem reinício da P4 (câmera e GICP ligados 10 min, robô parado) e 10 GB livres na Orange Pi.
+- [ ] Para o bloco G: conversor novo aprovado sem reinício da P4 (câmera e GICP ligados 10 min, robô parado) e **16 GB livres** na Orange Pi (`df -h ~`): são 20 rodadas de ~0,5 GB (1,1 GB/min), e o programa recusa gravar com menos de 5 GB livres.
 - [ ] **Autorização do responsável para os movimentos novos:** 3 voltas com IMU em pacotes, viés de odometria, piso macio, peso lateral e **volta sozinho à marca** (`--auto-home`), GICP real no laço e **3 voltas seguidas no lugar a 0,5 rad/s** (escala da IMU).
       Se houver tempo para o bloco F: **medida do piso** (1,5 m para a esquerda, volta, 1,5 m para a frente, volta) e percurso de 1,5 m de lado.
 - [ ] Para o bloco F, sem movimento: `python -m hwlab.runtime.floor_slip_check --kf ~/holodex_models/runs/classical/kf4.pt --loop` na Orange Pi (~1 min, P4 e odometria falsas) termina em `FLOORSLIPOK`.
