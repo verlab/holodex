@@ -4276,3 +4276,15 @@ O limiar da oscilação passou de 1° para 0,5° (A1 e o que conta contra A2), a
 * **A4 (kf0), 2026-12-30:** limite relativo, menos da metade da oscilação do s23 em pelo menos 4 de 5 voltas da ordem, no lugar de 0,5°: ele já fez 0,3-0,4° no robô e tem só ~2 dB de margem. Decidido antes de qualquer rodada.
 
 * **A3 trocada, 2026-12-30:** de "kf4, s23 e s25 a menos de 1 cm" para "kf4 0,7 a 1,5 cm acima do s25", que é o que a simulação de 3 voltas dá (kf4 4,0-4,3; s23 3,2-3,7; s25 2,8-3,3 cm). Decidido antes de qualquer rodada.
+
+### 2026-12-30 (tarde): última fila de simulação do artigo, critérios escritos antes de rodar
+
+Código `rl_v17` (= `rl_v16` + `classical.py --metric path`), fila `bb8_queues/run_1230.sh`, saída em `runs/n1230`. Giroscópio calibrado (0,997-1,003) nas avaliações.
+
+1. **Ensaio** (`rehearsal_1230`): todos os comandos distintos do `lab_block.py`, agora com o kf0. Esperado: REHEARSALOK.
+2. **Kalman ajustado pelo erro de caminho** (`kfpn` com os pisos do kf4, `kfpw` com os do kf2; duas buscas cada). O Kalman era ajustado pelo erro final J, em robôs sem manchas nem empurrões, enquanto as políticas treinaram com manchas (0,15/s), empurrões (0,1/s) e 20% de robôs ideais, e a métrica principal do artigo é o caminho. Aqui ele recebe os mesmos distúrbios. Das duas buscas, vale a que o próprio ajustador pontua melhor, sem olhar a avaliação.
+   * Se o `kfpn` baixar o caminho do kf4 com significância (IC 95%) em pelo menos 3 das 5 condições com odometria boa, a comparação do artigo era injusta com o Kalman e ele passa a ser a referência a citar.
+   * Se o `kfpw` igualar ou superar o s25 nessas condições, o ganho do residual sobre o kf2 era ajuste, e não aprendizado, e o texto da Q1 tem que dizer isso.
+   * Caso contrário, os ajustes por J ficam e o teste entra como verificação.
+3. **Avaliação única** (`table_91` a `table_96`, 768 robôs por célula): todos os controladores nos mesmos sorteios; substitui a Tabela II inteira, sem misturar com rodadas antigas.
+4. **Atraso** (`delay_91` a `delay_93`, atrasos de motor de 19 a 179 ms, 3 voltas): a conta do ganho de malha prevê que o s23 com IMU na hora passa a oscilar por volta de 160 ms. Confirma se a mediana ficar abaixo de 0,5° até 139 ms e acima de 0,5° em 159 ou 179 ms. Com a correção pela metade (s23h), a oscilação em pacotes a 99 ms deve cair para menos da metade.

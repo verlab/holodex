@@ -291,6 +291,8 @@ def main():
     ap.add_argument("--odom-mix-v", type=int, default=2, choices=(2, 3, 4), help="as in train_student.py")
     ap.add_argument("--cal", default="", help="every run starts from a floor calibration, spec as in floor_cal.py")
     ap.add_argument("--cal-ctl", default="", help="controller that drives the calibration (the same for every gain set)")
+    ap.add_argument("--metric", choices=["end", "path"], default="end",
+                    help="end: J, cm + 100 rad at the end; path: position error averaged along the course [cm]")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     assert not a.cal or (a.cal_ctl and a.kind == "kf"), "--cal needs --cal-ctl and --kind kf"
@@ -339,14 +341,18 @@ def main():
             act.reset()
         env.cmd[:] = cmds[0, scen]
         obs, priv = env.observe()
-        fell = torch.zeros(n, dtype=torch.bool, device=dev)
+        fell, path = torch.zeros(n, dtype=torch.bool, device=dev), torch.zeros(n, device=dev)
         with torch.no_grad():
             for t in range(T):
                 env.cmd[:] = cmds[t, scen]
                 obs[:, :3] = env.cmd
                 obs, priv, _, _, info = env.step(act(obs, priv))
                 fell |= info["fell"]
-        j = 100 * priv[:, PRIV["pos_err"]].norm(dim=-1) + 100 * priv[:, PRIV["heading_err"]][:, 0].abs() + 1e3 * fell
+                path += 100 * priv[:, PRIV["pos_err"]].norm(dim=-1) / T
+        if a.metric == "path":
+            j = path + 1e3 * fell
+        else:
+            j = 100 * priv[:, PRIV["pos_err"]].norm(dim=-1) + 100 * priv[:, PRIV["heading_err"]][:, 0].abs() + 1e3 * fell
         assert torch.isfinite(j).all(), "controller diverged to nan"
         j = j.clamp(max=1e3)
         cell = gid * S + scen                                 # mean per (set, scenario), then over scenarios
@@ -372,7 +378,7 @@ def main():
     best = int(J.argmin())
     final = score(cand[best].exp()[None], 6000)[0]             # reported on robots that did not choose it
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
-    torch.save(dict(kind=a.kind, k=cand[best].exp().cpu(), names=list(spec), J=final.mean().item(), cal=a.cal or None), a.out)
+    torch.save(dict(kind=a.kind, k=cand[best].exp().cpu(), names=list(spec), J=final.mean().item(), metric=a.metric, cal=a.cal or None), a.out)
     print(f"CEM {a.kind} done, candidate {best} J {final.mean():.1f} | "
           + " ".join(f"{s}:{v:.1f}" for s, v in zip(pb.SCEN, final.tolist())))
     print("GAINS " + " ".join(f"{q}={v:.3g}" for q, v in zip(spec, cand[best].exp().tolist())))
