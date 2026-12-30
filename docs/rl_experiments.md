@@ -4272,3 +4272,5 @@ O limiar da oscilação passou de 1° para 0,5° (A1 e o que conta contra A2), a
   Com os limites das rodas (função descritiva), o maior ganho de malha do s23 em pacotes é 0,99 com 80 ms de atraso de motor e 1,06 com 99 ms; com IMU na hora passa de 1 só a partir de ~160 ms (7 passos), **ainda não simulado**. kf 0,79 e kf4 0,35 com 99 ms. A amplitude prevista sai ~1,5 vez a simulada.
 * **Par s25 x kf2** (mesmos sorteios, nove percursos, `whys23`): -0,44 / -0,49 / -0,35 cm nos três melhores pisos, +0,10 / +0,30 / 0,00 nos outros, -3,6 em `moving_obj` e `blind`. No quadrado: -0,6 a -1,0 cm; no nominal, a mediana só cai de 3,6 para 3,4 e a fração acima de 6 cm cai de 19% para 7%.
 * **Fila a rodar quando a bb8 ficar livre:** (1) avaliação única de kf, kf2, kfw, kf4, s23, s25, s28 e s26 nos mesmos sorteios; (2) s23 com IMU na hora e 7-8 passos, e com a correção pela metade; (3) Kalman reajustado pelo erro de caminho, com manchas e empurrões.
+
+* **A4 (kf0), 2026-12-30:** limite relativo, menos da metade da oscilação do s23 em pelo menos 4 de 5 voltas da ordem, no lugar de 0,5°: ele já fez 0,3-0,4° no robô e tem só ~2 dB de margem. Decidido antes de qualquer rodada.

@@ -82,7 +82,8 @@ Números finais: fila `lab1` do bb8 (`run_lab1.sh`). **A tabela da seção 3.1 t
 | | previsão | contaria contra |
 |---|---|---|
 | A1 | s23 com IMU em pacotes oscila (yaw rms de 0,5-3 Hz **acima de 0,5°**, perto de 1,2 Hz) em pelo menos 4 de 5 rodadas | 1 ou nenhuma em 5 |
-| A2 | s23 com IMU na hora, kf4 e s25 nos dois modos e kf0 em pacotes ficam abaixo de 0,5° | qualquer um acima de 0,5° em 2 ou mais |
+| A2 | s23 com IMU na hora, kf4 e s25 nos dois modos ficam abaixo de 0,5° | qualquer um acima de 0,5° em 2 ou mais |
+| A4 | kf0 em pacotes oscila menos da metade do s23 em pacotes da mesma volta da ordem (r1 a r5) em pelo menos 4 de 5. Limite relativo porque o kf0 já fez 0,3-0,4° no robô e tem só ~2 dB de margem (2026-12-30, antes de qualquer rodada) | menos da metade em 3 ou menos |
 | A3 | com IMU na hora, kf4, s23 e s25 ficam próximos (caminho médio a menos de 1 cm entre si) | diferença maior, repetida. **Revisar antes da 1ª rodada:** em 3 voltas a própria simulação dá kf4 0,7 a 1,5 cm acima do s25 |
 | B | a diferença entre s23 e kf4 depende da eficiência do strafe do piso, seguindo a curva de 3.1: menos de 1 cm até 0,80 e o kf4 2-5 cm pior de 0,71 para baixo | ordem diferente da curva, na eficiência medida |
 | G | com o GICP no laço, os três ficam a menos de 1 cm entre si no caminho (3-4 cm) e abaixo da malha aberta (7-8). O modelo de falhas do simulador é **mais otimista** que o GICP real, então o erro real deve ser maior; nenhuma ordem entre os três é prevista | um dos três pior que a malha aberta, ou diferença acima de 1 cm, repetida |
