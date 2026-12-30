@@ -4288,3 +4288,6 @@ Código `rl_v17` (= `rl_v16` + `classical.py --metric path`), fila `bb8_queues/r
    * Caso contrário, os ajustes por J ficam e o teste entra como verificação.
 3. **Avaliação única** (`table_91` a `table_96`, 768 robôs por célula): todos os controladores nos mesmos sorteios; substitui a Tabela II inteira, sem misturar com rodadas antigas.
 4. **Atraso** (`delay_91` a `delay_93`, atrasos de motor de 19 a 179 ms, 3 voltas): a conta do ganho de malha prevê que o s23 com IMU na hora passa a oscilar por volta de 160 ms. Confirma se a mediana ficar abaixo de 0,5° até 139 ms e acima de 0,5° em 159 ou 179 ms. Com a correção pela metade (s23h), a oscilação em pacotes a 99 ms deve cair para menos da metade.
+
+* **Ensaio, resultado:** REHEARSALOK, 31 comandos distintos, com o kf0 em pacotes (controlador: mediana 1,6 ms, p99 3,1 ms, nenhum período perdido). Feito na bb8; falta repetir na Orange Pi.
+* A fila roda em série (`run_1230_chain.sh`): um ajuste ocupa 13 dos 16 GB da GPU. As quatro primeiras tentativas em paralelo pararam por falta de memória, sem resultado.
