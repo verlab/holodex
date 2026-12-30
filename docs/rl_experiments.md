@@ -4291,3 +4291,6 @@ Código `rl_v17` (= `rl_v16` + `classical.py --metric path`), fila `bb8_queues/r
 
 * **Ensaio, resultado:** REHEARSALOK, 31 comandos distintos, com o kf0 em pacotes (controlador: mediana 1,6 ms, p99 3,1 ms, nenhum período perdido). Feito na bb8; falta repetir na Orange Pi.
 * A fila roda em série (`run_1230_chain.sh`): um ajuste ocupa 13 dos 16 GB da GPU. As quatro primeiras tentativas em paralelo pararam por falta de memória, sem resultado.
+
+* **Ajuste pelo caminho, notas do próprio ajustador** (caminho médio nos 9 percursos, cm; robôs que não escolheram os ganhos): kfpn 3,9 e 3,9; kfpw 8,8 (escolhido) e 9,0. O kf4 marcou 4,2, no início da busca e sobre outros robôs. As duas buscas concordam. A comparação que vale é a da avaliação única.
+* `delay_91` não coube na GPU (7.920 robôs); dividido em dois grupos de atrasos, com os mesmos 80 robôs por condição.
