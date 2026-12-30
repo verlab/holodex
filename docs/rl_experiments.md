@@ -4258,3 +4258,7 @@ Pacote montado com o comando do protocolo, em pasta limpa e sem Genesis (docker 
 * **Não conferido (Orange Pi desligada):** serial, IMU, OptiTrack, câmera, GICP, gravação do bag e tempos no processador dela.
 * **Equivalência simulador × runtime** (`record_sim.py` + `replay_check.py --onnx`, 4 robôs × 600 passos, na bb8): maior diferença na ação, s23 3,0e-6, s25 7,8e-7, s28 2,7e-7; Kalman até 7e-7. O s25 e o s28 não tinham essa prova.
 * Ensaio repetido com as correções: `REHEARSALOK`.
+
+### 2026-12-30: limiar da previsão A1
+
+O limiar da oscilação passou de 1° para 0,5° (A1 e o que conta contra A2), antes de qualquer rodada do protocolo. Motivo: o simulador prevê 0,2° com 3 passos de atraso de motor e 0,9-1,2° com 4; 1° ficava quase no teto. 0,5° já era o limite de quem não deve oscilar. A1 continua arriscada: se o atraso real estiver perto de 3 passos, ela falha.

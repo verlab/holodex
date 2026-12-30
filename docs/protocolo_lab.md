@@ -80,8 +80,8 @@ Números finais: fila `lab1` do bb8 (`run_lab1.sh`). **A tabela da seção 3.1 t
 
 | | previsão | contaria contra |
 |---|---|---|
-| A1 | s23 com IMU em pacotes oscila (yaw rms de 0,5-3 Hz **acima de 1°**, perto de 1,2 Hz) em pelo menos 4 de 5 rodadas | 1 ou nenhuma em 5 |
-| A2 | s23 com IMU na hora, kf4 e s25 nos dois modos ficam abaixo de 0,5° | qualquer um acima de 1° em 2 ou mais |
+| A1 | s23 com IMU em pacotes oscila (yaw rms de 0,5-3 Hz **acima de 0,5°**, perto de 1,2 Hz) em pelo menos 4 de 5 rodadas | 1 ou nenhuma em 5 |
+| A2 | s23 com IMU na hora, kf4 e s25 nos dois modos ficam abaixo de 0,5° | qualquer um acima de 0,5° em 2 ou mais |
 | A3 | com IMU na hora, kf4, s23 e s25 ficam próximos (caminho médio a menos de 1 cm entre si) | diferença maior, repetida |
 | B | a diferença entre s23 e kf4 depende da eficiência do strafe do piso, seguindo a curva de 3.1: menos de 1 cm até 0,80 e o kf4 2-5 cm pior de 0,71 para baixo | ordem diferente da curva, na eficiência medida |
 | G | com o GICP no laço, os três ficam a menos de 1 cm entre si no caminho (3-4 cm) e abaixo da malha aberta (7-8). O modelo de falhas do simulador é **mais otimista** que o GICP real, então o erro real deve ser maior; nenhuma ordem entre os três é prevista | um dos três pior que a malha aberta, ou diferença acima de 1 cm, repetida |
@@ -141,8 +141,9 @@ Ressalvas, escritas antes do dia:
 
 - **O simulador não alcança o piso de 18/12.** Lá o robô fez 0,974-0,978 de lado; o piso ideal simulado faz 0,94 (em 15/12 o robô chegou a 0,88). Se a
   régua der acima de 0,94, usar a linha de 0,94 e declarar que é extrapolação.
-- **A1 pode falhar pelo próprio simulador:** com 4 passos a mediana é 0,9-1,2°, em cima do limiar de 1° da previsão A1, e com 3 passos é 0,2°. O limiar vem da
-  rodada de 18/12 (2,2°), não desta tabela. A previsão A1 não foi alterada.
+- **A1 pode falhar pelo próprio simulador:** com 4 passos a mediana é 0,9-1,2° (robôs: 0,4 a 1,5), acima do limiar de 0,5° da previsão A1, mas com 3 passos é 0,2°, abaixo dele. 
+  **Limiar mudado de 1° para 0,5° em 2026-12-30, antes de qualquer rodada do protocolo** (decisão do operador). O de 1° vinha da rodada de 18/12 (2,2°) e ficava quase no teto
+  do que o simulador prevê; 0,5° já era o limite dos demais em A2, e agora vale também para o que conta contra A2 (era 1°).
 - **A vantagem dos alunos abaixo de 0,75 não prova que aprender ajuda:** s23 e s25 treinaram com rolamento de 1e-4 a 7e-3, e o kf4 foi ajustado só de 1e-4 a 2e-3.
   O kf2, ajustado na faixa larga, fecha ~85% dessa distância a 0,62 (`rhi`, 2026-12-23), mas falha com odometria ruim.
 - A coluna do kf2 veio da fila `kfcal` (3 sorteios, atrasos de 3 e 4 passos, IMU corrigida) e entrou em 2026-12-23, antes de qualquer rodada.
