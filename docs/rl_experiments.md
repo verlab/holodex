@@ -4294,3 +4294,18 @@ Código `rl_v17` (= `rl_v16` + `classical.py --metric path`), fila `bb8_queues/r
 
 * **Ajuste pelo caminho, notas do próprio ajustador** (caminho médio nos 9 percursos, cm; robôs que não escolheram os ganhos): kfpn 3,9 e 3,9; kfpw 8,8 (escolhido) e 9,0. O kf4 marcou 4,2, no início da busca e sobre outros robôs. As duas buscas concordam. A comparação que vale é a da avaliação única.
 * `delay_91` não coube na GPU (7.920 robôs); dividido em dois grupos de atrasos, com os mesmos 80 robôs por condição.
+
+* **Avaliação única, parcial (3 de 6 sorteios, 384 robôs por célula, caminho no quadrado em cm):**
+
+| condição | kf4 | kfpn | s28 | kf2 | kfpw | s25 | kf | s23 | s23b | s23c |
+|---|---|---|---|---|---|---|---|---|---|---|
+| clean | 3,9 | 4,3 | 4,4 | 4,4 | 4,2 | 3,8 | 4,7 | 3,7 | 4,8 | 4,3 |
+| nominal | 3,8 | 4,2 | 4,1 | 4,7 | 4,2 | 3,8 | 4,8 | 3,8 | 5,0 | 4,5 |
+| mid_slip | 5,0 | 4,9 | 5,1 | 4,9 | 4,5 | 4,3 | 5,4 | 5,0 | 5,3 | 4,9 |
+| patch | 4,7 | 5,1 | 4,8 | 5,1 | 4,9 | 4,3 | 5,3 | 4,5 | 5,5 | 5,0 |
+| push | 3,9 | 4,3 | 4,1 | 4,7 | 4,2 | 3,8 | 4,8 | 3,8 | 5,0 | 4,6 |
+| blind | 4,5 | 5,2 | 4,9 | 9,8 | 6,9 | 5,7 | 13,1 | 6,5 | 7,3 | 6,9 |
+| person | 4,2 | 4,7 | 4,3 | 14,8 | 6,7 | 12,4 | 19,9 | 14,3 | 15,0 | 15,1 |
+| moving_obj | 6,2 | 6,4 | 5,8 | 18,2 | 9,8 | 14,0 | 35,4 | 14,7 | 15,4 | 16,4 |
+
+  Leitura provisória: (a) o kfpn não melhora o kf4 no quadrado e piora muito o J (8,7 contra 3,3 no nominal), porque o ajuste pelo caminho abandona a orientação; o kf4 fica. (b) o kfpw melhora o kf2; s25 − kfpw nas cinco condições boas: −0,41±0,27, −0,42±0,24, −0,21±0,19, −0,61±0,30, −0,42±0,24, contra −0,67, −0,91, −0,61, −0,78 e −0,89 sobre o kf2: cerca de metade do ganho do residual era ajuste. Com odometria arrastada o kfpw ganha do s25 por 4 a 6 cm, mas ele viu esse defeito no ajuste e o s25 não. (c) o ganho do s23 sobre o kf (~1 cm) não se repete nas outras duas sementes. Conclusões só com os seis sorteios.
