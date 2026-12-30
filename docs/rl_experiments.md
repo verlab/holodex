@@ -4274,3 +4274,5 @@ O limiar da oscilação passou de 1° para 0,5° (A1 e o que conta contra A2), a
 * **Fila a rodar quando a bb8 ficar livre:** (1) avaliação única de kf, kf2, kfw, kf4, s23, s25, s28 e s26 nos mesmos sorteios; (2) s23 com IMU na hora e 7-8 passos, e com a correção pela metade; (3) Kalman reajustado pelo erro de caminho, com manchas e empurrões.
 
 * **A4 (kf0), 2026-12-30:** limite relativo, menos da metade da oscilação do s23 em pelo menos 4 de 5 voltas da ordem, no lugar de 0,5°: ele já fez 0,3-0,4° no robô e tem só ~2 dB de margem. Decidido antes de qualquer rodada.
+
+* **A3 trocada, 2026-12-30:** de "kf4, s23 e s25 a menos de 1 cm" para "kf4 0,7 a 1,5 cm acima do s25", que é o que a simulação de 3 voltas dá (kf4 4,0-4,3; s23 3,2-3,7; s25 2,8-3,3 cm). Decidido antes de qualquer rodada.
