@@ -4262,3 +4262,13 @@ Pacote montado com o comando do protocolo, em pasta limpa e sem Genesis (docker 
 ### 2026-12-30: limiar da previsão A1
 
 O limiar da oscilação passou de 1° para 0,5° (A1 e o que conta contra A2), antes de qualquer rodada do protocolo. Motivo: o simulador prevê 0,2° com 3 passos de atraso de motor e 0,9-1,2° com 4; 1° ficava quase no teto. 0,5° já era o limite de quem não deve oscilar. A1 continua arriscada: se o atraso real estiver perto de 3 passos, ela falha.
+
+### 2026-12-30: revisão do artigo, correções no bloco A
+
+* **Correção:** o motivo dado hoje para o limiar de 0,5° estava errado. Os 0,9-1,2° com 4 passos são de 1 volta; em 3 voltas, que é o teste, o simulador dá 1,7-1,8° (`A_delay_cal_{51,52,53}`, `laps 3`). O limiar de 0,5° fica, porque separa 3 de 4 passos. Tabela 3.1 do protocolo refeita com 3 voltas.
+* **A3 contraria a simulação** de 3 voltas (kf4 0,7 a 1,5 cm acima do s25): revisar antes da primeira rodada.
+* **kf0** (`kf.pt`, sem atrasos) entra no bloco A em pacotes: 5 rodadas a mais. `lab_block A --list` confere; falta repetir o ensaio (`rehearsal`) na bb8.
+* **Causa da oscilação: atraso total contra ganho de rumo.** Limite K < pi/(2 tau). Ganho perto de 1,2 Hz, medido com erro de guinada senoidal: kf4 3,5; kf 7; s23 9 a 13 1/s (cresce com a amplitude). Atraso total no robô, sem OptiTrack: 162-165 ms nas três voltas que oscilaram, limite de ~9,6 1/s.
+  Com os limites das rodas (função descritiva), o maior ganho de malha do s23 em pacotes é 0,99 com 80 ms de atraso de motor e 1,06 com 99 ms; com IMU na hora passa de 1 só a partir de ~160 ms (7 passos), **ainda não simulado**. kf 0,79 e kf4 0,35 com 99 ms. A amplitude prevista sai ~1,5 vez a simulada.
+* **Par s25 x kf2** (mesmos sorteios, nove percursos, `whys23`): -0,44 / -0,49 / -0,35 cm nos três melhores pisos, +0,10 / +0,30 / 0,00 nos outros, -3,6 em `moving_obj` e `blind`. No quadrado: -0,6 a -1,0 cm; no nominal, a mediana só cai de 3,6 para 3,4 e a fração acima de 6 cm cai de 19% para 7%.
+* **Fila a rodar quando a bb8 ficar livre:** (1) avaliação única de kf, kf2, kfw, kf4, s23, s25, s28 e s26 nos mesmos sorteios; (2) s23 com IMU na hora e 7-8 passos, e com a correção pela metade; (3) Kalman reajustado pelo erro de caminho, com manchas e empurrões.

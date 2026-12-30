@@ -25,7 +25,7 @@ import subprocess
 import sys
 
 M = os.path.expanduser("~/holodex_models/runs")
-KF = {"kf4": "kf4", "kf2": "kf2", "s23": "kf", "s25": "kf2", "s28": "kf4"}      # each student with the Kalman it was trained on
+KF = {"kf4": "kf4", "kf2": "kf2", "kf0": "kf", "s23": "kf", "s25": "kf2", "s28": "kf4"}      # each student with the Kalman it was trained on
 LAP = "4:0.25,0,0;4:0,0.25,0;4:-0.25,0,0;4:0,-0.25,0"
 TURN = {"ccw": "2:0,0,0;37.7:0,0,0.5;4:0,0,0", "cw": "2:0,0,0;37.7:0,0,-0.5;4:0,0,0"}   # block imu: 3 turns
 STRAFE = "1:0,0,0;6:0,0.25,0;6:0,-0.25,0;4:0,0,0"                        # block F
@@ -39,7 +39,7 @@ def runs(block, reps, floor):
     if block == "slip":
         return [(f"slip_{floor}_r{r + 1}", "kf4", 0, ("--measure-floor", floor, "--measure-back")) for r in range(reps)]
     conds = dict(gauge=[("ik", ())], B=[(c, ()) for c in ("ik", "kf4", "kf2", "s23", "s25")], C=[(c, ()) for c in ("kf4", "s23", "s25")],
-                 A=[("ik", ())] + [(c, x) for c in ("kf4", "s23", "s25") for x in ((), ("--imu-batch",))])
+                 A=[("ik", ())] + [(c, x) for c in ("kf4", "s23", "s25") for x in ((), ("--imu-batch",))] + [("kf0", ("--imu-batch",))])   # kf0: s23's Kalman, tuned without delays
     conds["F"] = [("kf4", ()), ("kf4", ("--slip", "own")), ("kf4", ("--slip", "other"))]
     conds["D"], conds["G"] = [x for x in conds["B"] if x[0] != "kf2"], conds["C"] + [("s28", ())]   # kf2: only the floor question; s28: only GICP
     rng, out = random.Random("holodex " + block + floor), []
@@ -58,7 +58,7 @@ def command(tag, c, laps, extra, a):
         F = a.slip_own if extra[1] == "own" else a.slip_other
         extra = ("--slip", F[(int(tag.rsplit("_r", 1)[1]) - 1) % len(F)] if F else f"<--slip-{extra[1]}>")
     plan = STRAFE if a.block == "F" else TURN[tag.split("_")[1]] if a.block == "imu" else "1:0,0,0;" + ";".join([LAP] * laps) + ";4:0,0,0"
-    cmd = [sys.executable, "-m", "hwlab.runtime.run", "--controller", dict(ik="ik", kf4="kf", kf2="kf").get(c, "student"),
+    cmd = [sys.executable, "-m", "hwlab.runtime.run", "--controller", dict(ik="ik", kf4="kf", kf2="kf", kf0="kf").get(c, "student"),
            *(("--odom", "gicp", "--truth", "optitrack", "--record") if a.block == "G" else ("--odom", "optitrack")), "--rb-id", str(a.rb_id), "--bounds", str(a.bounds or (2.1 if a.block in "CG" else 1.9)), *(() if a.block == "slip" else ("--plan", plan)), "--tag", tag, *extra]
     if c in KF:
         cmd += ["--kf", f"{M}/classical/{KF[c]}.pt"]

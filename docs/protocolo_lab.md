@@ -29,7 +29,7 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 | bloco | o que muda | condições | rodadas | tempo estimado |
 |---|---|---|---|---|
 | régua | nada: `ik`, mede o piso | 1 | 3 antes e 3 depois de cada piso | 10 min cada |
-| **A. Atraso** | IMU na hora × em pacotes de 112 ms; 3 voltas | ik; kf4, s23 e s25 nos dois modos | 5 de cada = 35 | 2 h |
+| **A. Atraso** | IMU na hora × em pacotes de 112 ms; 3 voltas | ik; kf4, s23 e s25 nos dois modos; `kf0` (o Kalman sem atrasos, base do s23) só em pacotes | 5 de cada = 40 | ~2 h 20 |
 | **B. Piso** | piso macio (EVA firme ou carpete fino); 1 volta | ik, kf4, kf2, s23, s25 | 5 de cada = 25, **em cada piso** | ~1 h por piso |
 | **G. GICP real** | câmera e GICP no laço, OptiTrack só como verdade; 1 volta; mapa vazio a cada rodada; tudo gravado | kf4, s23, s25, s28 | 5 de cada = 20 | 1 h 20 |
 | **C. Odometria com viés** | a pose dada ao controlador deriva 5 cm/s; 1 volta | kf4, s23, s25 | 5 de cada = 15, uma direção por rodada | 40 min |
@@ -37,6 +37,7 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 | E. Sabão | lona fosca com água e detergente, só depois de tudo | como B | 25 | 1 h 15 + limpeza |
 
 - O kf2 entra no B porque s23 e s25 treinaram na mesma faixa larga: sem ele, uma vantagem dos alunos em piso escorregadio poderia ser só a faixa de preparo. Incluído em 2026-12-23, antes de qualquer rodada.
+- O `kf0` entrou no A em 2026-12-30, antes de qualquer rodada: é o controlador clássico que também não viu os atrasos. Sem ele, a pergunta "quanto custa um atraso não modelado" só teria o lado do aluno. No `lab_block` ele carrega `kf.pt`.
 - O bloco B também roda no **piso normal**, com 1 volta: é a comparação dele, e a de G, C e D.
 - Os blocos A e B rodam com a **câmera desligada**: ela e o GICP pesam no processador e misturariam outro atraso ao que se quer medir.
 - C é a versão sintética de G. Se G mostrar falhas de odometria em número suficiente, C é dispensável.
@@ -81,15 +82,15 @@ Números finais: fila `lab1` do bb8 (`run_lab1.sh`). **A tabela da seção 3.1 t
 | | previsão | contaria contra |
 |---|---|---|
 | A1 | s23 com IMU em pacotes oscila (yaw rms de 0,5-3 Hz **acima de 0,5°**, perto de 1,2 Hz) em pelo menos 4 de 5 rodadas | 1 ou nenhuma em 5 |
-| A2 | s23 com IMU na hora, kf4 e s25 nos dois modos ficam abaixo de 0,5° | qualquer um acima de 0,5° em 2 ou mais |
-| A3 | com IMU na hora, kf4, s23 e s25 ficam próximos (caminho médio a menos de 1 cm entre si) | diferença maior, repetida |
+| A2 | s23 com IMU na hora, kf4 e s25 nos dois modos e kf0 em pacotes ficam abaixo de 0,5° | qualquer um acima de 0,5° em 2 ou mais |
+| A3 | com IMU na hora, kf4, s23 e s25 ficam próximos (caminho médio a menos de 1 cm entre si) | diferença maior, repetida. **Revisar antes da 1ª rodada:** em 3 voltas a própria simulação dá kf4 0,7 a 1,5 cm acima do s25 |
 | B | a diferença entre s23 e kf4 depende da eficiência do strafe do piso, seguindo a curva de 3.1: menos de 1 cm até 0,80 e o kf4 2-5 cm pior de 0,71 para baixo | ordem diferente da curva, na eficiência medida |
 | G | com o GICP no laço, os três ficam a menos de 1 cm entre si no caminho (3-4 cm) e abaixo da malha aberta (7-8). O modelo de falhas do simulador é **mais otimista** que o GICP real, então o erro real deve ser maior; nenhuma ordem entre os três é prevista | um dos três pior que a malha aberta, ou diferença acima de 1 cm, repetida |
 | C | com viés, o s23 se perde muito mais que o kf4 | s23 igual ou melhor |
 | D | peso lateral quase não muda nada: cada controlador a menos de 0,5 cm do seu valor sem peso, em 3.1 | mudança acima de 1 cm, repetida |
 
-- **A1 é a mais arriscada:** no simulador a oscilação não aparece com 3 passos de atraso (0,2°) e aparece com 4 (1,6°, mas com
-  variação grande entre robôs). O robô está entre os dois. Em 18/12 ela apareceu em uma rodada (2,2°).
+- **A1 é a mais arriscada:** no simulador a oscilação não aparece com 3 passos de atraso (0,2°) e aparece com 4 (1,7-1,8° em 3 voltas; 80% dos
+  robôs entre 1,1 e 1,9°). O robô está entre os dois. Em 18/12 ela apareceu em uma rodada (2,2°).
 - **B não exige adivinhar o piso:** a régua mede a eficiência do strafe (linha `EFF`) e a previsão é lida na curva naquele ponto.
 - Já se sabe que a malha aberta do robô gira 2-3° por volta e a do simulador quase nada. Não é previsão, é uma diferença declarada.
 
@@ -100,18 +101,22 @@ operador em 2026-12-22, antes de qualquer rodada. Fonte: `runs/gyrocal/*_cal_{51
 diferença maior é a oscilação do s23 com 4 passos (0,8-0,9° sem correção). Cada valor é a faixa das medianas de 80 robôs, entre atraso de motor de 3 e
 4 passos e entre os três sorteios. Piso `rr0.0005`, salvo indicação.
 
+**Corrigido em 2026-12-30, antes de qualquer rodada:** as linhas do bloco A tinham os números de **1 volta**, e o teste é de 3. Os de agora são os de 3 voltas, dos mesmos arquivos.
+
 | bloco, medida | ik | kf4 | s23 | s25 |
 |---|---|---|---|---|
 | A, IMU na hora: oscilação [°] | 0,0 | 0,1 | 0,1 | 0,1 |
 | A, IMU em pacotes, **3 passos**: oscilação [°] | — | 0,1 | **0,2** | 0,1 |
-| A, IMU em pacotes, **4 passos**: oscilação [°] | — | 0,1 | **0,9-1,2** (robôs: 0,4 a 1,5) | 0,1 |
-| A, IMU na hora: caminho [cm], 3 voltas | 7,1-7,7 | 3,2-3,6 | 2,6-3,1 | 2,8-3,0 |
-| A, IMU em pacotes: caminho [cm], 3 voltas | — | 3,2-3,4 | 2,7-4,2 | 2,7-3,1 |
+| A, IMU em pacotes, **4 passos**: oscilação [°] | — | 0,1 | **1,7-1,8** (80% dos robôs: 1,1 a 1,9) | 0,1 |
+| A, IMU na hora: caminho [cm], 3 voltas | 7,7-8,3 | 4,0-4,3 | 3,2-3,7 | 2,8-3,3 |
+| A, IMU em pacotes: caminho [cm], 3 voltas | — | 3,8-4,1 | 3,3-6,0 | 2,8-3,4 |
 | G, GICP simulado: caminho [cm], 1 volta | 7,2-7,7 | 3,5-4,2 | 3,1-3,7 | 3,1-3,6 |
 | C, viés de 5 cm/s: caminho [cm] | 7,2-7,7 | 5,9-7,0 | 13,6-15,1 | 12,9-17,6 |
 | C, viés de 5 cm/s: erro final [cm] | 3,2-3,9 | 12,0-12,5 | 38,5-41,9 | 29,5-32,7 |
 | D, peso lateral: caminho [cm] | 7,1-7,7 | 3,4-3,6 | 2,7-3,1 | 2,8-3,1 |
 | D, sabão (só se houver lona): caminho [cm] | 11,4-12,7 | 7,6-8,9 | 6,9-9,2 | 7,4-8,9 |
+
+**kf0 em pacotes, 3 voltas** (`gate_floor`, piso ideal, escala da IMU em ±2%): oscilação 0,1°, caminho 2,0-2,1 cm. Em 18/12 o robô fez 0,3-0,4° e 2,1 cm.
 
 **Coluna do s28 (RES-F)**, simulada em 2026-12-28 (`run_resf_g.sh`, mesmos sorteios e condições; kf4, s23 e s25 repetem a tabela), antes de qualquer rodada:
 
@@ -141,9 +146,9 @@ Ressalvas, escritas antes do dia:
 
 - **O simulador não alcança o piso de 18/12.** Lá o robô fez 0,974-0,978 de lado; o piso ideal simulado faz 0,94 (em 15/12 o robô chegou a 0,88). Se a
   régua der acima de 0,94, usar a linha de 0,94 e declarar que é extrapolação.
-- **A1 pode falhar pelo próprio simulador:** com 4 passos a mediana é 0,9-1,2° (robôs: 0,4 a 1,5), acima do limiar de 0,5° da previsão A1, mas com 3 passos é 0,2°, abaixo dele. 
-  **Limiar mudado de 1° para 0,5° em 2026-12-30, antes de qualquer rodada do protocolo** (decisão do operador). O de 1° vinha da rodada de 18/12 (2,2°) e ficava quase no teto
-  do que o simulador prevê; 0,5° já era o limite dos demais em A2, e agora vale também para o que conta contra A2 (era 1°).
+- **A1 pode falhar pelo próprio simulador:** com 4 passos a mediana é 1,7-1,8°, bem acima do limiar de 0,5°, mas com 3 passos é 0,2°, abaixo dele, e o robô está entre os dois.
+  **Limiar mudado de 1° para 0,5° em 2026-12-30, antes de qualquer rodada** (decisão do operador). O motivo escrito na hora, "1° fica quase no teto do que o simulador prevê", estava **errado**: usava os números de 1 volta.
+  O limiar de 0,5° continua: separa os dois casos (90% dos robôs até 0,4° com 3 passos; 90% acima de 1,1° com 4) e é o mesmo limite dos demais em A2.
 - **A vantagem dos alunos abaixo de 0,75 não prova que aprender ajuda:** s23 e s25 treinaram com rolamento de 1e-4 a 7e-3, e o kf4 foi ajustado só de 1e-4 a 2e-3.
   O kf2, ajustado na faixa larga, fecha ~85% dessa distância a 0,62 (`rhi`, 2026-12-23), mas falha com odometria ruim.
 - A coluna do kf2 veio da fila `kfcal` (3 sorteios, atrasos de 3 e 4 passos, IMU corrigida) e entrou em 2026-12-23, antes de qualquer rodada.
