@@ -4361,3 +4361,5 @@ kf4 3,8 / 0,5% / 3,3 / 6,2; m2 4,1 / 0% / 3,4 / 4,8; kfpn 4,3 / 2% / 8,6 / 6,4; 
 * O s24 (irmão do s25, só com menos penalidade) apenas empata com o kfpw no piso nominal: a vantagem do s25 sobre o Kalman reajustado não é garantida pela receita.
 * O m2 iguala o s28 no nominal (−0,04±0,05 cm) e ganha dele em `moving_obj` (−1,09±0,12 cm).
 * Sem odometria, o s25 termina o quadrado a 15,7 cm e o quadrado espelhado a 4,2 cm: o erro final depende do sentido.
+
+* **Por que o kfpn piora o J (8,6) e o kfpw não (3,8 contra 4,7 do kf2):** o erro de caminho quase não enxerga o rumo no giro no lugar. As duas buscas do kfpn baixaram `kp_h` de 4,1 para 1,4-1,5 e subiram `sw` de 1,17 para 1,42-1,56; o giro termina a 6,8° do alvo (kf4: 1,0°), e o quadrado, a 0,6° (kf4: 0,5°). No kfpw o giro termina a 1,4° (kf2: 1,8°). Não é busca instável: as duas deram a mesma nota.
