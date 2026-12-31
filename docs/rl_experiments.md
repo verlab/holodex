@@ -4337,3 +4337,18 @@ Avaliação única, seis sorteios (91-96), 768 robôs por célula. Diferenças d
 ### 2026-12-31: por que as políticas terminam longe do alvo sem odometria (`blind_diag.py`, `run_blind.sh`)
 
 Hipótese inicial: os erros do Kalman se cancelam no quadrado fechado e a correção da rede, não. Mede erro real, erro que o filtro de cada controlador estima e a correção da rede em 10 percursos (fechados, abertos, parado), sem odometria desde o início em dois pisos e com odometria até 4 s; intervenções: só a rotação da correção, só a translação, nenhuma. Teste curto (8 robôs): o filtro dentro do s25 sabe do desvio (estima −10 cm de −12) e só a translação da rede o causa; ela também corta o erro de caminho pela metade. Rodadas completas: sementes 101 e 102.
+
+**Resultado (sementes 101 e 102, 48 robôs por caso; distância final ao alvo / erro de caminho, cm, piso nominal, sem odometria):**
+
+| percurso | kf4 | kf2 | kf | s25 | s25 só translação | s25 só rotação | s25 sem correção | s23 | s23b | s23c | s28 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| quadrado | 1,6 / 4,5 | 1,7 / 10,1 | 1,8 / 13,7 | 15,7 / 4,8 | 12,6 / 5,0 | 1,6 / 10,2 | 1,7 / 10,2 | 15,5 / 5,7 | 3,5 / 7,4 | 7,7 / 6,7 | 2,3 / 4,8 |
+| 4 m à esquerda | 14,2 / 6,8 | 67,7 / 32,9 | 90,7 / 44,3 | 41,6 / 14,4 | 45,5 / 15,6 | 68,4 / 33,2 | 68,6 / 33,4 | 33,3 / 15,1 | 16,9 / 7,2 | 32,0 / 15,1 | 13,8 / 6,6 |
+| 4 m à direita | 14,9 / 7,1 | 69,1 / 33,7 | 90,7 / 44,4 | 48,4 / 17,2 | 48,6 / 17,3 | 70,3 / 34,2 | 68,8 / 33,5 | 15,8 / 8,8 | 34,1 / 10,2 | 26,5 / 13,1 | 16,6 / 8,0 |
+
+* **A hipótese inicial se confirma:** os 2 cm dos Kalman são cancelamento. O kf2 supõe escorregamento lateral demais para este piso, passa 16 cm do ponto no primeiro lado lateral e desfaz isso no lado oposto. Em percurso aberto ele termina a 68-69 cm e o s25 a 42-48.
+* **A leitura do teste curto ("o filtro sabe") não vale em geral:** no quadrado a estimativa do filtro coincide com o desvio real (−14 e −15 cm), mas no percurso reto ela erra até o sinal (−19 estimado, +41 real).
+* A parte de translação da correção causa os dois efeitos, o ganho no caminho e o quadrado que não fecha: o s25 deixa o primeiro lado a 2 cm, mas não repete a correção simétrica no lado oposto.
+* O mesmo padrão aparece com odometria nos primeiros 4 s (quadrado: s25 12,8 / 4,7; kf2 1,9 / 10,9). No piso com 4x o atrito de rolamento, o kf4 é o pior no percurso reto entre os Kalman (37 cm; kf2 18-19; s25 12-15).
+* Com 3 sementes, o s23 termina o quadrado entre 3,5 e 15,5 cm: o tamanho do efeito depende do treino.
+* Consequência: o erro final (e o J) em percurso fechado favorece os filtros quando falta odometria; o erro de caminho não tem esse problema.
