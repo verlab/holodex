@@ -4309,3 +4309,26 @@ Código `rl_v17` (= `rl_v16` + `classical.py --metric path`), fila `bb8_queues/r
 | moving_obj | 6,2 | 6,4 | 5,8 | 18,2 | 9,8 | 14,0 | 35,4 | 14,7 | 15,4 | 16,4 |
 
   Leitura provisória: (a) o kfpn não melhora o kf4 no quadrado e piora muito o J (8,7 contra 3,3 no nominal), porque o ajuste pelo caminho abandona a orientação; o kf4 fica. (b) o kfpw melhora o kf2; s25 − kfpw nas cinco condições boas: −0,41±0,27, −0,42±0,24, −0,21±0,19, −0,61±0,30, −0,42±0,24, contra −0,67, −0,91, −0,61, −0,78 e −0,89 sobre o kf2: cerca de metade do ganho do residual era ajuste. Com odometria arrastada o kfpw ganha do s25 por 4 a 6 cm, mas ele viu esse defeito no ajuste e o s25 não. (c) o ganho do s23 sobre o kf (~1 cm) não se repete nas outras duas sementes. Conclusões só com os seis sorteios.
+
+### 2026-12-31: resultado final da última fila (`runs/n1230`)
+
+Avaliação única, seis sorteios (91-96), 768 robôs por célula. Diferenças de caminho no quadrado (cm, IC 95%):
+
+| condição | s28 − kf4 | s25 − kf2 | kfpw − kf2 | s25 − kfpw | s23 − kf | s23b − kf | s23c − kf | kfpn − kf4 | s25 − kf4 |
+|---|---|---|---|---|---|---|---|---|---|
+| clean | +0,50±0,08 | −0,73±0,25 | −0,36±0,26 | −0,37±0,18 | −0,95±0,26 | +0,23±0,27 | −0,26±0,27 | +0,40±0,09 | −0,19±0,14 |
+| nominal | +0,29±0,06 | −0,99±0,25 | −0,54±0,25 | −0,44±0,16 | −0,97±0,25 | +0,19±0,27 | −0,24±0,27 | +0,41±0,07 | −0,11±0,13 |
+| mid_slip | +0,17±0,10 | −0,71±0,18 | −0,44±0,17 | −0,28±0,13 | −0,51±0,24 | −0,07±0,25 | −0,44±0,25 | +0,09±0,10 | −0,65±0,12 |
+| patch | +0,20±0,20 | −0,85±0,25 | −0,27±0,27 | −0,58±0,21 | −0,71±0,26 | +0,42±0,27 | −0,10±0,27 | +0,44±0,22 | −0,34±0,19 |
+| push | +0,23±0,06 | −0,86±0,24 | −0,55±0,24 | −0,31±0,16 | −0,99±0,24 | +0,23±0,27 | −0,22±0,27 | +0,41±0,08 | −0,08±0,13 |
+| blind | +0,43±0,04 | −4,07±0,05 | −2,97±0,05 | −1,10±0,04 | −6,68±0,06 | −5,89±0,07 | −6,22±0,06 | +0,76±0,04 | +1,27±0,04 |
+| person | +0,12±0,07 | −2,24±1,02 | −8,18±0,79 | +5,94±0,71 | −5,29±0,89 | −4,88±0,90 | −4,37±0,91 | +0,53±0,08 | +8,39±0,68 |
+| moving_obj | −0,36±0,17 | −4,05±0,67 | −8,32±0,52 | +4,27±0,55 | −20,01±0,61 | −19,24±0,73 | −18,45±0,67 | +0,22±0,19 | +7,88±0,51 |
+
+**Contra os critérios escritos antes:**
+* `kfpn` não melhora o kf4 em nenhuma das cinco condições boas (pior em quatro) e o J nominal vai de 3,3 para 8,6: o kf4 fica.
+* `kfpw` não iguala o s25 nas condições boas, mas recupera 32 a 64% do ganho dele sobre o kf2. O residual ainda ajuda, com cerca de metade do efeito que o artigo dava. Com odometria arrastada o kfpw é bem melhor, mas o s25 não treinou com esse defeito.
+* O ganho do s23 sobre o kf não se repete nas sementes 2 e 3. O s25 e o s28 têm uma semente só.
+* Sem odometria, distância final ao alvo (cm): s25 20,7; s23 20,4; s24 22,4; s23b 6,3; s23c 10,6; s28 5,6; kf4 2,7; kf2 2,5; kf 2,0; kfpw 1,7. A faixa de pisos não explica o erro das políticas, porque os Kalman com a mesma faixa não o têm. Causa desconhecida.
+* **Atraso (sorteios 92 e 93; o 91 ainda roda):** s23 com IMU na hora: 0,2° a 139 ms, 0,3° a 159, 1,6° a 179: previsão confirmada, com o limite um pouco acima dos 160 ms calculados. s23h em pacotes a 99 ms: 0,1-0,2° contra 1,8° do s23: confirmada; volta a oscilar a 119 ms (1,4°). kf em pacotes: 0,3° a 139 ms, 0,5° a 159, 0,7° a 179, também como a conta previa.
+* O `run_1230_chain2.sh` ficou preso de 00:52 a 02:10: `tmux has-session -t n1230` aceitava o prefixo e achava a própria sessão `n1230b`. Corrigido com `-t =n1230`.
