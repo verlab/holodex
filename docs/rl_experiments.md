@@ -4352,3 +4352,12 @@ Hipótese inicial: os erros do Kalman se cancelam no quadrado fechado e a corre�
 * O mesmo padrão aparece com odometria nos primeiros 4 s (quadrado: s25 12,8 / 4,7; kf2 1,9 / 10,9). No piso com 4x o atrito de rolamento, o kf4 é o pior no percurso reto entre os Kalman (37 cm; kf2 18-19; s25 12-15).
 * Com 3 sementes, o s23 termina o quadrado entre 3,5 e 15,5 cm: o tamanho do efeito depende do treino.
 * Consequência: o erro final (e o J) em percurso fechado favorece os filtros quando falta odometria; o erro de caminho não tem esse problema.
+
+### 2026-12-31 (tarde): variantes na mesma avaliação (`runs/n1230`, seis sorteios, 768 robôs)
+
+Sem simulação nova; só consolidação para o artigo. Caminho nominal / acima de 6 cm / J nominal / caminho em `moving_obj`:
+kf4 3,8 / 0,5% / 3,3 / 6,2; m2 4,1 / 0% / 3,4 / 4,8; kfpn 4,3 / 2% / 8,6 / 6,4; s28 4,1 / 0% / 4,6 / 5,8; kf2 4,7 / 20% / 4,7 / 18,1; kfpw 4,2 / 14% / 3,8 / 9,8; s25 3,7 / 8% / 4,9 / 14,1; s24 4,2 / 14% / 3,5 / 15,0; kf 4,7 / 23% / 5,3 / 35,0; s23 3,8 / 7% / 4,1 / 15,0.
+
+* O s24 (irmão do s25, só com menos penalidade) apenas empata com o kfpw no piso nominal: a vantagem do s25 sobre o Kalman reajustado não é garantida pela receita.
+* O m2 iguala o s28 no nominal (−0,04±0,05 cm) e ganha dele em `moving_obj` (−1,09±0,12 cm).
+* Sem odometria, o s25 termina o quadrado a 15,7 cm e o quadrado espelhado a 4,2 cm: o erro final depende do sentido.
