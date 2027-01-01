@@ -117,7 +117,7 @@ def main():
         k = json.load(open(scale))
         if abs(k["gyro_z"] * GZ - 1) > 0.003 or abs(k["yaw"] * YAW - 1) > 0.003:
             bad.append(f"imu_scale wrong: {k['gyro_z']}, {k['yaw']}")
-        batch([x for b in ("A", "B", "G", "C", "D", "slip") for x in block(b)])
+        batch([x for b in ("A", "B", "G", "H", "C", "D", "slip") for x in block(b)])
         slip = glob.glob(out + "/*_slip_*/floor_slip.json")
         batch(block("F", 1, slip, slip) if slip else [])
         # a pose lost for good in the first lap: the run must stop by itself and still go through the analysis

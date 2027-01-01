@@ -5,7 +5,7 @@ dele, só se acrescentam resultados.
 
 **Pergunta:** quando vale a pena um controle aprendido, se o clássico foi ajustado com o mesmo cuidado?
 
-**Folhas para o dia** (roteiro, checklist, o que passa, observações): `docs/checklist_lab/checklist_dia1.pdf` (preparação, A e B no piso normal) e `checklist_dia2.pdf` (B no piso macio, se já houver o piso, G, C, D e E), gerados por `build.py` na mesma pasta.
+**Folhas para o dia** (roteiro, checklist, o que passa, observações): `docs/checklist_lab/checklist_dia1.pdf` (preparação, A e B no piso normal) e `checklist_dia2.pdf` (B no piso macio, se já houver o piso, G, H, C, D e E), gerados por `build.py` na mesma pasta.
 
 ## 1. Controladores
 
@@ -34,6 +34,7 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 | **A. Atraso** | IMU na hora × em pacotes de 112 ms; 3 voltas | ik; kf4, s23 e s25 nos dois modos; `kf0` (o Kalman sem atrasos, base do s23) só em pacotes | 5 de cada = 40 | ~2 h 20 |
 | **B. Piso** | piso macio (EVA firme ou carpete fino); 1 volta | ik, kf4, kf2, s23, s25 | 5 de cada = 25, **em cada piso** | ~1 h por piso |
 | **G. GICP real** | câmera e GICP no laço, OptiTrack só como verdade; 1 volta; mapa vazio a cada rodada; tudo gravado | kf4, s23, s25, s28 | 5 de cada = 20 | 1 h 20 |
+| **H. Sem odometria** | nenhuma pose: só rodas e IMU; OptiTrack só como verdade; câmera desligada; 1 volta | kf4, s28, kf0, s23 | 5 de cada = 20 | 50 min |
 | **C. Odometria com viés** | a pose dada ao controlador deriva 5 cm/s; 1 volta | kf4, s23, s25 | 5 de cada = 15, uma direção por rodada | 40 min |
 | **D. Peso** | 3-4 kg presos a ~11 cm do centro, à esquerda | ik, kf4, s23, s25 | 5 de cada = 20 | 50 min |
 | **E. Sabão** | lona esticada com água e detergente, só depois de tudo; `lab_block B --floor sabao` | como B | 25 | 1 h 15 + limpeza |
@@ -58,6 +59,17 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 
   Quase empate em toda a faixa. Conta contra: diferença acima de 2 cm entre o kf4 e um aluno, repetida, ou algum pior que a malha aberta.
   **Limite: só rodar com a régua entre 0,70 e 0,87.** Abaixo, ninguém segue o percurso e o robô pode sair da área: tirar sabão e medir de novo, antes de qualquer rodada do bloco. Régua do piso normal e escala da IMU do fim do dia são feitas antes de molhar.
+- **H entrou em 2027-01-01, antes de qualquer rodada.** São dois pares, cada Kalman com o aluno feito sobre ele. Previsão (`lab3`, sorteios 51-53, 3 e 4 passos, 1 volta):
+
+  | | kf4 | s28 | kf0 | s23 | ik |
+  |---|---|---|---|---|---|
+  | caminho [cm] | 4,6-4,9 | 4,4-4,6 | 13,5-13,9 | 4,9-5,5 | 7,1-7,7 |
+  | erro final [cm] | 1,5-1,8 | 4,0-5,0 | 1,4-1,9 | 20,5-21,5 | 3,2-3,9 |
+
+  Confirma: (1) kf0 erra no caminho mais que o dobro do s23; (2) s23 termina pelo menos 10 cm mais longe que o kf0; (3) kf4 e s28 a menos de 1 cm no caminho. Conta contra: ordem inversa em (1) ou (2), ou diferença acima de 1 cm, repetida, em (3).
+  O erro final depende do sentido do percurso (no quadrado espelhado simulado, o s25 terminou a 4,2 cm): vale só para este quadrado. O ik vem da régua do dia.
+  **Depende do piso:** sem pose, o Kalman usa a eficiência de lado com que foi ajustado (kf0 0,75; kf4 0,88) e passa do ponto se o piso escorregar menos. A simulação tem 0,92; em 18/12 o robô fez 0,97. Com 0,97, os erros de kf0 e kf4 no caminho devem ser **maiores** que os da tabela: ler (1) e (2) como estão, e (3) só se a régua der até 0,94.
+  O tamanho do erro final do s23 também depende do treino: com outras sementes, 3,5 e 7,7 cm em vez de 15,5 (avaliação de 31/12). O teste vale para esta rede, não para a receita.
 - Não usar óleo: contamina os roletes e estraga as rodadas seguintes.
 
 ### 2.1 Bloco opcional F: calibração do piso (incluído em 2026-12-25, antes de qualquer rodada)
@@ -189,7 +201,7 @@ Ressalvas, escritas antes do dia:
   ```
 - [ ] Previsões da seção 3.1 commitadas.
 - [ ] Para o bloco G: conversor novo aprovado sem reinício da P4 (câmera e GICP ligados 10 min, robô parado) e **16 GB livres** na Orange Pi (`df -h ~`): são 20 rodadas de ~0,5 GB (1,1 GB/min), e o programa recusa gravar com menos de 5 GB livres.
-- [ ] **Autorização do responsável para os movimentos novos:** 3 voltas com IMU em pacotes, viés de odometria, piso macio, peso lateral e **volta sozinho à marca** (`--auto-home`), GICP real no laço e **3 voltas seguidas no lugar a 0,5 rad/s** (escala da IMU).
+- [ ] **Autorização do responsável para os movimentos novos:** 3 voltas com IMU em pacotes, sem odometria, viés de odometria, piso macio, peso lateral e **volta sozinho à marca** (`--auto-home`), GICP real no laço e **3 voltas seguidas no lugar a 0,5 rad/s** (escala da IMU).
       Se houver tempo para o bloco F: **medida do piso** (1,5 m para a esquerda, volta, 1,5 m para a frente, volta) e percurso de 1,5 m de lado.
 - [ ] Para o bloco F, sem movimento: `python -m hwlab.runtime.floor_slip_check --kf ~/holodex_models/runs/classical/kf4.pt --loop` na Orange Pi (~1 min, P4 e odometria falsas) termina em `FLOORSLIPOK`.
 
@@ -201,7 +213,7 @@ call. Rodar tudo dentro de `tmux new -s lab` na Orange Pi: se a conexão cair, a
 Tudo na Orange Pi: `cd ~/holodex && . .venv/bin/activate`. Uma pessoa fica **com a mão na chave** em toda rodada.
 
 1. **Área livre:** o robô chega a 1,41 m do início. Deixar 2 m para a frente e para a esquerda, e 0,6 m para trás e para a direita.
-   **Nos blocos G e C, 2,3 m e 1 m:** no simulador os alunos saem até 50 cm do caminho. Sem esse espaço, não rodar G nem C.
+   **Nos blocos G, H e C, 2,3 m e 1 m:** no simulador os alunos saem até 50 cm do caminho. Sem esse espaço, não rodar G, H nem C.
 2. **Firmware e sensores**, sem movimento: conferir `fw 2.3.5` no `[p4]` e se `ctl` fica abaixo de 20 ms.
    ```bash
    python -m hwlab.runtime.run --controller student --ckpt ~/holodex_models/runs/s25/last.pt --kf ~/holodex_models/runs/classical/kf2.pt \
@@ -228,7 +240,8 @@ Tudo na Orange Pi: `cd ~/holodex && . .venv/bin/activate`. Uma pessoa fica **com
    python -m hwlab.runtime.lab_block B --floor eva --calib ~/holodex_runs/calib_mocap.json --imu-scale $S   # régua antes e depois
    source /opt/ros/humble/setup.bash && bash hwlab/runtime/gicp_up.sh                        # só para o G; a câmera fica ligada até o fim dele
    python -m hwlab.runtime.lab_block G --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S
-   tmux kill-session -t gicp                                                                # desliga a câmera antes de C e D
+   tmux kill-session -t gicp                                                                # desliga a câmera antes de H, C e D
+   python -m hwlab.runtime.lab_block H --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S
    python -m hwlab.runtime.lab_block C --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S
    python -m hwlab.runtime.lab_block D --floor lab --calib ~/holodex_runs/calib_mocap.json --imu-scale $S   # com o peso preso
    ```
@@ -270,14 +283,14 @@ python -m hwlab.runtime.analyze_runs ~/holodex_runs/*_sq*          # erro final 
 python sim/genesis/rl/real_replay.py --real ~/holodex_runs         # mesmas métricas do simulador: osc, corner, lim, EFF
 ```
 
-- Métricas principais: **A**, oscilação (`osc`); **B, G, C, D e F**, erro médio no caminho (`mean`). As outras são secundárias.
+- Métricas principais: **A**, oscilação (`osc`); **B, G, H, C, D e F**, erro médio no caminho (`mean`); no **H**, também o erro final (`final`). As outras são secundárias.
 - Mostrar todas as rodadas em pontos, não só a média. Com 5 por condição, só se separam diferenças de ~2 desvios-padrão: diferença menor
   que isso é escrita como "não distinguível", e não como empate comprovado.
 - As rodadas são de **um** robô: a variação medida é entre rodadas, não entre robôs.
 
 ## 8. O que declarar no artigo
 
-- Nos blocos A a D e no F, a odometria do controlador é o **OptiTrack degradado** (20 Hz, 80 ms, ruído). Só o bloco G usa o GICP.
+- Nos blocos A a D e no F, a odometria do controlador é o **OptiTrack degradado** (20 Hz, 80 ms, ruído). Só o bloco G usa o GICP, e o H não usa pose nenhuma.
 - A escala do giroscópio e do rumo da IMU é corrigida para todos os controladores, com fatores medidos no mesmo dia. O nó do GICP continua recebendo o giroscópio sem correção.
 - O atraso da IMU no bloco A é reproduzido por software, com o tempo do firmware 2.3.4. O viés do bloco C é sintético.
 - Tudo a 0,25 m/s, com um robô e um tipo de roda.

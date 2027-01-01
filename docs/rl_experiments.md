@@ -4382,3 +4382,6 @@ passos, sorteios 51-53, 80 robôs por caso. Cada valor é a faixa das 6 medianas
 
 **Lona com sabão**: tabela por atrito em `docs/protocolo_lab.md`. Kalman e alunos quase empatam em toda a faixa. Entre atrito 0,18 e 0,12 a eficiência de lado cai de 0,86 para ~0,72, e a 0,06 para ~0,3,
 com ~45 cm de erro em todos. Daí o limite do bloco E: régua entre 0,70 e 0,87. A condição antiga `soap` se repete a menos de ~1 cm (kf4 8,2-10,0, antes 7,6-8,9). O kf2 também empata (3,4-3,8 a 0,35; 8,0-9,7 a 0,18; 16,4-18,4 a 0,12). Fila terminada.
+
+**Bloco H (sem posição) no laboratório, 2027-01-01:** entrou em `lab_block` (kf4, s28, kf0, s23; 20 rodadas), no protocolo e no checklist do dia 2. Ensaio na bb8 em pasta limpa (`rehearsal_0101`): REHEARSALOK, 35 comandos, controlador do H com p99 até 5,5 ms.
+No robô falso do ensaio (eficiência de lado 0,80) o kf0 erra só 3-4 cm, porque isso é perto dos 0,75 que ele supõe; no piso simulado (0,92) erra 13,7, e no robô (0,97 em 18/12) deve errar mais. Falta repetir o ensaio na Orange Pi.

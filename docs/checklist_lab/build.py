@@ -70,6 +70,7 @@ def auth(d):
          2: ("<b>Calibração:</b> 45 cm para a frente, uma volta no lugar, e 3 voltas seguidas no lugar para cada lado a 0,5 rad/s",
              "<b>Régua:</b> quadrado de 1 m no piso normal", "<b>Régua e bloco B:</b> o mesmo quadrado sobre o piso macio, se já houver o piso",
              "<b>Bloco G:</b> quadrado com a câmera no controle",
+             "<b>Bloco H:</b> quadrado sem informação de posição (<b>alguns devem terminar longe do início</b>)",
              "<b>Bloco C:</b> quadrado com erro de posição proposital (o robô <b>vai</b> sair do caminho)",
              "<b>Bloco D:</b> quadrado com peso lateral",
              "<b>Régua e bloco E:</b> quadrado sobre a lona com água e detergente (<b>o robô pode patinar</b>)")}[d] + ("<b>Volta automática à marca</b> (opcional): o robô anda sozinho até o início, a até 0,12 m/s",)
@@ -79,7 +80,7 @@ def auth(d):
 
 
 on = lambda d, day, s: s if d == day else ""  # noqa: E731
-TITLE = {1: "Preparação, atraso da IMU (bloco A) e piso normal (bloco B)", 2: "Piso macio (bloco B, se já houver o piso), câmera no controle (bloco G), C e D se der tempo, e lona com sabão (bloco E) por último"}
+TITLE = {1: "Preparação, atraso da IMU (bloco A) e piso normal (bloco B)", 2: "Piso macio (bloco B, se já houver o piso), câmera no controle (bloco G), sem posição (bloco H), C e D se der tempo, e lona com sabão (bloco E) por último"}
 GAUGE = {1: (("normal", "antes do A"), ("normal", "depois do B"), ("", "extra")),
          2: (("macio", "antes do B"), ("macio", "depois do B"), ("normal", "antes do G"), ("normal", "antes da lona"), ("sabão", "antes do E"), ("sabão", "depois do E"))}
 
@@ -100,15 +101,16 @@ PLAN = {1: plan_table((("Preparação", "peças novas, energia, software", "1, r
                        ("Régua, piso macio", "mede quanto o piso escorrega", "3 antes e 3 depois do B", "20 min", "junto com o B"), ("<b>B. Piso macio</b>", "1 volta; <b>só se já houver o piso macio</b>", "25", "1 h", PAPER),
                        ("Régua, piso normal", "sem o piso macio", "3 antes do G e 3 antes da lona", "20 min", MUST),
                        ("<b>G. Câmera</b>", "o robô se localiza pela câmera; 1 volta", "20", "1 h 20", PAPER),
+                       ("<b>H. Sem posição</b>", "só rodas e IMU, como se a câmera falhasse", "20", "50 min", "<b>fazer</b>"),
                        ("C. Posição com erro", "a posição dada ao controlador deriva 5 cm/s", "15", "40 min", SPARE), ("D. Peso lateral", "3 a 4 kg do lado esquerdo", "20", "50 min", SPARE),
                        ("<b>E. Lona com sabão</b>", "piso liso; <b>sempre por último</b>, porque molha as rodas", "25, mais 3 de régua antes e 3 depois", "1 h 20 + limpeza", "<b>fazer</b>")),
-                      "* Estimativa, nunca cronometrada no robô: cerca de <b>3 h de rodadas</b> com a câmera, a lona e as réguas, mais 1 h 20 com o piso macio e 1 h 30 com C e D, fora a conferência, a calibração e a limpeza. "
+                      "* Estimativa, nunca cronometrada no robô: cerca de <b>4 h de rodadas</b> com a câmera, o teste sem posição, a lona e as réguas, mais 1 h 20 com o piso macio e 1 h 30 com C e D, fora a conferência, a calibração e a limpeza. "
                       "O que ficou do dia 1 vem primeiro. Faltando tempo, cortar D e depois C, para sobrar tempo para a lona. <b>O piso macio ainda está sendo providenciado</b>: sem ele, pular as etapas 2 e 3.")}
 FILM = {1: lambda: f"""<h2>Filmar</h2>
 <p>Pelo menos uma rodada de cada condição do bloco A, <b>sem rostos</b>, com o quadrado inteiro na imagem.</p>
 {todo("malha aberta", "Kalman, IMU na hora", "Kalman, IMU em pacotes", "Kalman sem atrasos, IMU em pacotes", "aluno sem atrasos, IMU na hora", "<b>aluno sem atrasos, IMU em pacotes</b> (o mais importante: é o que deve balançar)", "aluno com atrasos, IMU na hora", "aluno com atrasos, IMU em pacotes")}""",
         2: lambda: f"""<h2>Filmar</h2>
-{todo("Lona com sabão: uma rodada de cada controlador, <b>sem rostos</b>", "Piso macio, se houver: uma rodada do Kalman e uma do aluno sem atrasos, <b>sem rostos</b>", "Câmera no controle: uma rodada de cada controlador, <b>sem rostos</b>",
+{todo("Lona com sabão: uma rodada de cada controlador, <b>sem rostos</b>", "Piso macio, se houver: uma rodada do Kalman e uma do aluno sem atrasos, <b>sem rostos</b>", "Câmera no controle e sem posição: uma rodada de cada controlador, <b>sem rostos</b>",
       "<b>Foto para o artigo:</b> robô no quadrado, com câmera e marcadores (e o piso macio, se houver) à vista, <b>sem rostos, logotipos nem nome do laboratório</b>")}"""}
 
 
@@ -176,7 +178,7 @@ a tela mostrar <code>CUT THE POWER</code>. Se a conexão SSH cair, a rodada <b>c
       ("Câmera no dia 1 (liga e desliga 10 vezes)", "voltou em todas", "Repetir hoje; se falhar, não rodar o G"),
       ("Espaço livre (<code>df -h ~</code>)", "16 GB ou mais", "Chamar o remoto; só impede o G"),
       ("Área para B, D e E", "2 m livres à frente e à esquerda; 0,6 m atrás e à direita", "Não rodar"),
-      ("Área para G e C", "2,3 m à frente e à esquerda; 1 m atrás e à direita", "Não rodar G nem C"))}
+      ("Área para G, H e C", "2,3 m à frente e à esquerda; 1 m atrás e à direita", "Não rodar G, H nem C"))}
 {obs(60)}""",
     software=lambda d: f"""<h1 class=new>@. Software e sensores</h1>
 <p>Tudo roda na Orange Pi, dentro do <code>tmux</code>. Os dois primeiros itens são feitos por quem está no remoto.</p>
@@ -278,6 +280,13 @@ Anotar que houve repetição: a pasta descartada fica guardada, mas sai da anál
 <p class=s>Cada rodada deve terminar com <code>[bag]</code> e cerca de 0,5 GB. Se aparecer <code>NOT RECORDED</code>, anotar: a rodada vale, mas ficou sem as imagens.
 Pessoa que passou na frente da câmera: anotar sempre, mesmo que nada tenha acontecido.</p>
 {obs(16)}""",
+    H=lambda d: f"""<h1 class=new>@. Bloco H: sem posição</h1>
+<p>O controlador só recebe rodas e IMU, como se a câmera tivesse falhado. O OptiTrack continua ligado, <b>só para medir</b>. 1 volta.</p>
+{todo("Câmera desligada: <code>tmux kill-session -t gicp</code>.", "Área maior (2,3 m e 1 m).", "Não mexer no robô entre o <code>y</code> e o <code>[sync]</code>: ele não tem como saber que foi movido.")}
+{cmd(LB + "H --floor lab $C")}{volts()}
+{sheet("H")}
+<p class=s>É normal a tela mostrar <code>msg valid 0</code> neste bloco. O Kalman sem atrasos deve passar uns 30 cm do ponto nos lados, e o aluno sem atrasos deve parar a uns 20 cm do início: <b>isso vale</b>, não repetir.</p>
+{obs(16)}""",
     C=lambda d: f"""<h1 class=new>@. Bloco C: posição com erro (se sobrar tempo)</h1>
 <p>Área maior (2,3 m e 1 m). Câmera desligada. O robô <b>vai</b> sair do caminho: nos alunos, 30 a 40 cm no fim, pela simulação.</p>{cmd(LB + "C --floor lab " + SC)}{volts()}
 {sheet("C")}
@@ -319,6 +328,7 @@ Pessoa que passou na frente da câmera: anotar sempre, mesmo que nada tenha acon
 {on(d, 1, """<tr><td><b>A</b>, erro no caminho, IMU na hora</td><td>Kalman 0,7 a 1,5 cm pior que o aluno com atrasos</td><td>Kalman igual ou melhor, ou mais de 2,5 cm pior</td></tr>""")}
 <tr><td><b>B</b></td><td>diferença conforme a eficiência medida (tabela da seção #gauge#)</td><td>outra ordem, na eficiência medida</td></tr>
 {on(d, 2, """<tr><td><b>G</b></td><td>todos a menos de 1 cm entre si no caminho</td><td>diferença acima de 1 cm, repetida, ou algum pior que a malha aberta</td></tr>""")}
+{on(d, 2, """<tr><td><b>H</b></td><td>Kalman sem atrasos erra no caminho mais que o dobro do seu aluno, mas o aluno termina pelo menos 10 cm mais longe; Kalman e o seu aluno, a menos de 1 cm no caminho</td><td>ordem inversa, ou diferença acima de 1 cm, repetida, entre o Kalman e o seu aluno</td></tr>""")}
 {on(d, 2, """<tr><td><b>C</b></td><td>o aluno sem atrasos se perde muito mais que o Kalman</td><td>aluno igual ou melhor</td></tr>""")}
 {on(d, 2, """<tr><td><b>D</b></td><td>cada um muda menos de 0,5 cm em relação à previsão sem peso</td><td>mudança acima de 1 cm, repetida</td></tr>""")}
 {on(d, 2, """<tr><td><b>E</b></td><td>quase empate entre Kalman e alunos, e todos melhores que a malha aberta. Erro esperado: 8 a 10 cm com lado em 0,86; 16 a 19 cm com 0,72</td><td>diferença acima de 2 cm entre Kalman e alunos, repetida, ou algum pior que a malha aberta</td></tr>""")}
@@ -344,7 +354,7 @@ Pessoa que passou na frente da câmera: anotar sempre, mesmo que nada tenha acon
 <p>O que foi diferente do planejado, com hora: consertos, sustos, ruídos, mudanças de luz, pessoas na sala, ideias.</p>
 {obs(105, "Observações gerais")}""",
 )
-DAYS = {1: "intro before software calib rounds gauge A Blab end verdict messages log", 2: "intro recheck calib rounds gauge Beva G C D E end verdict messages log"}
+DAYS = {1: "intro before software calib rounds gauge A Blab end verdict messages log", 2: "intro recheck calib rounds gauge Beva G H C D E end verdict messages log"}
 
 
 def body(d):

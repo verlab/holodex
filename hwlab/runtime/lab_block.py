@@ -11,7 +11,7 @@ kept and is NOT repeated by itself: it is a result. Blocks: imu (open loop, 3 tu
 see imu_scale.py; every other block but gauge then needs --imu-scale), gauge (open loop, measures the floor), A (IMU delay), B (floor),
 G (real GICP in the loop, OptiTrack as truth,
 everything recorded; a new, empty GICP map before every run; needs "source /opt/ros/humble/setup.bash" first),
-C (false odometry drift), D (weight on one side, without kf2). kf2, the Kalman tuned on slippery floors, runs only in B.
+H (no odometry at all, only wheels and IMU; OptiTrack as truth), C (false odometry drift), D (weight on one side, without kf2). kf2, the Kalman tuned on slippery floors, runs only in B.
 Optional, after all the others: slip (THE ROBOT MOVES 1.5 m left, back, 1.5 m forward, back: measures the floor, floor_slip.py) and
 F (kf4 as it is, starting from the slip measured on this floor, and from the one measured on the other floor; 1.5 m left and back):
   python -m hwlab.runtime.lab_block slip --floor lab --calib ... --imu-scale ...         # and again with --floor eva on the mat
@@ -42,6 +42,7 @@ def runs(block, reps, floor):
                  A=[("ik", ())] + [(c, x) for c in ("kf4", "s23", "s25") for x in ((), ("--imu-batch",))] + [("kf0", ("--imu-batch",))])   # kf0: s23's Kalman, tuned without delays
     conds["F"] = [("kf4", ()), ("kf4", ("--slip", "own")), ("kf4", ("--slip", "other"))]
     conds["D"], conds["G"] = [x for x in conds["B"] if x[0] != "kf2"], conds["C"] + [("s28", ())]   # kf2: only the floor question; s28: only GICP
+    conds["H"] = [(c, ()) for c in ("kf4", "s28", "kf0", "s23")]                     # two Kalman filters, each with the student built on it
     rng, out = random.Random("holodex " + block + floor), []
     for r in range(reps):
         cs = list(conds[block])
@@ -59,7 +60,7 @@ def command(tag, c, laps, extra, a):
         extra = ("--slip", F[(int(tag.rsplit("_r", 1)[1]) - 1) % len(F)] if F else f"<--slip-{extra[1]}>")
     plan = STRAFE if a.block == "F" else TURN[tag.split("_")[1]] if a.block == "imu" else "1:0,0,0;" + ";".join([LAP] * laps) + ";4:0,0,0"
     cmd = [sys.executable, "-m", "hwlab.runtime.run", "--controller", dict(ik="ik", kf4="kf", kf2="kf", kf0="kf").get(c, "student"),
-           *(("--odom", "gicp", "--truth", "optitrack", "--record") if a.block == "G" else ("--odom", "optitrack")), "--rb-id", str(a.rb_id), "--bounds", str(a.bounds or (2.1 if a.block in "CG" else 1.9)), *(() if a.block == "slip" else ("--plan", plan)), "--tag", tag, *extra]
+           *(("--odom", "gicp", "--truth", "optitrack", "--record") if a.block == "G" else ("--odom", "none", "--truth", "optitrack") if a.block == "H" else ("--odom", "optitrack")), "--rb-id", str(a.rb_id), "--bounds", str(a.bounds or (2.1 if a.block in "CGH" else 1.9)), *(() if a.block == "slip" else ("--plan", plan)), "--tag", tag, *extra]
     if c in KF:
         cmd += ["--kf", f"{M}/classical/{KF[c]}.pt"]
     if c.startswith("s"):
@@ -71,14 +72,14 @@ def command(tag, c, laps, extra, a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("block", choices=("imu", "gauge", "A", "B", "G", "C", "D", "slip", "F"))
+    ap.add_argument("block", choices=("imu", "gauge", "A", "B", "G", "H", "C", "D", "slip", "F"))
     ap.add_argument("--floor", default="lab")
     ap.add_argument("--reps", type=int, default=0, help="rounds; default 5 (gauge and slip: 3, imu: 2)")
     ap.add_argument("--from", dest="first", type=int, default=1)
     ap.add_argument("--calib", default="")
     ap.add_argument("--imu-scale", default="", help="imu_scale.py's json, the same for every controller")
     ap.add_argument("--rb-id", type=int, default=1)
-    ap.add_argument("--bounds", type=float, default=0.0, help="[m] default 1.9; blocks G and C 2.1 (the students stray up to 50 cm in sim)")
+    ap.add_argument("--bounds", type=float, default=0.0, help="[m] default 1.9; blocks G, H and C 2.1 (the students stray up to 50 cm in sim)")
     ap.add_argument("--slip-own", nargs="+", default=[], help="block F: floor_slip.json files measured on this floor")
     ap.add_argument("--slip-other", nargs="+", default=[], help="block F: floor_slip.json files measured on the other floor")
     ap.add_argument("--auto-home", action="store_true", help="after Enter the robot drives itself back to the mark (go_home.py)")
