@@ -5,6 +5,8 @@ dele, só se acrescentam resultados.
 
 **Pergunta:** quando vale a pena um controle aprendido, se o clássico foi ajustado com o mesmo cuidado?
 
+**Folhas para o dia** (roteiro, checklist, o que passa, observações): `docs/checklist_lab/checklist_lab.pdf`, gerado por `build.py` na mesma pasta.
+
 ## 1. Controladores
 
 | nome | o que é | arquivos |
