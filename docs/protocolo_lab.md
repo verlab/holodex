@@ -5,7 +5,7 @@ dele, só se acrescentam resultados.
 
 **Pergunta:** quando vale a pena um controle aprendido, se o clássico foi ajustado com o mesmo cuidado?
 
-**Folhas para o dia** (roteiro, checklist, o que passa, observações): `docs/checklist_lab/checklist_dia1.pdf` (preparação, A e B no piso normal) e `checklist_dia2.pdf` (B no piso macio, se já houver o piso, G, C e D), gerados por `build.py` na mesma pasta.
+**Folhas para o dia** (roteiro, checklist, o que passa, observações): `docs/checklist_lab/checklist_dia1.pdf` (preparação, A e B no piso normal) e `checklist_dia2.pdf` (B no piso macio, se já houver o piso, G, C, D e E), gerados por `build.py` na mesma pasta.
 
 ## 1. Controladores
 
@@ -36,7 +36,7 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 | **G. GICP real** | câmera e GICP no laço, OptiTrack só como verdade; 1 volta; mapa vazio a cada rodada; tudo gravado | kf4, s23, s25, s28 | 5 de cada = 20 | 1 h 20 |
 | **C. Odometria com viés** | a pose dada ao controlador deriva 5 cm/s; 1 volta | kf4, s23, s25 | 5 de cada = 15, uma direção por rodada | 40 min |
 | **D. Peso** | 3-4 kg presos a ~11 cm do centro, à esquerda | ik, kf4, s23, s25 | 5 de cada = 20 | 50 min |
-| E. Sabão | lona fosca com água e detergente, só depois de tudo | como B | 25 | 1 h 15 + limpeza |
+| **E. Sabão** | lona esticada com água e detergente, só depois de tudo; `lab_block B --floor sabao` | como B | 25 | 1 h 15 + limpeza |
 
 - O kf2 entra no B porque s23 e s25 treinaram na mesma faixa larga: sem ele, uma vantagem dos alunos em piso escorregadio poderia ser só a faixa de preparo. Incluído em 2026-12-23, antes de qualquer rodada.
 - O `kf0` entrou no A em 2026-12-30, antes de qualquer rodada: é o controlador clássico que também não viu os atrasos. Sem ele, a pergunta "quanto custa um atraso não modelado" só teria o lado do aluno. No `lab_block` ele carrega `kf.pt`.
@@ -44,6 +44,9 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 - Os blocos A e B rodam com a **câmera desligada**: ela e o GICP pesam no processador e misturariam outro atraso ao que se quer medir.
 - C é a versão sintética de G. Se G mostrar falhas de odometria em número suficiente, C é dispensável.
 - O bloco A usa o firmware 2.3.5 nos dois modos. `--imu-batch` segura a IMU por software, e assim **só o atraso muda**.
+- **E confirmado em 2027-01-01, antes de qualquer rodada** (lona já comprada): roda sempre, por último; faltando tempo, corta-se D e depois C. Não substitui o piso macio: o sabão tira aderência, o piso macio freia os roletes.
+  Previsão (linha "sabão" de 3.1): malha aberta 11,4-12,7 cm; kf4 7,6-8,9; s23 6,9-9,2; s25 7,4-8,9, ou seja, quase empate. Conta contra: diferença acima de 2 cm entre o kf4 e um aluno, repetida, ou algum pior que a malha aberta.
+  O simulador usa atrito de 0,12 a 0,25; o da lona não foi medido. O valor do kf2 está em `runs/kfcal/D_load_cal_*` na bb8 e deve ser copiado para cá antes do dia. Régua do piso normal e escala da IMU do fim do dia são feitas antes de molhar.
 - Não usar óleo: contamina os roletes e estraga as rodadas seguintes.
 
 ### 2.1 Bloco opcional F: calibração do piso (incluído em 2026-12-25, antes de qualquer rodada)

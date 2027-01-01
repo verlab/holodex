@@ -71,16 +71,17 @@ def auth(d):
              "<b>Régua:</b> quadrado de 1 m no piso normal", "<b>Régua e bloco B:</b> o mesmo quadrado sobre o piso macio, se já houver o piso",
              "<b>Bloco G:</b> quadrado com a câmera no controle",
              "<b>Bloco C:</b> quadrado com erro de posição proposital (o robô <b>vai</b> sair do caminho)",
-             "<b>Bloco D:</b> quadrado com peso lateral")}[d] + ("<b>Volta automática à marca</b> (opcional): o robô anda sozinho até o início, a até 0,12 m/s",)
+             "<b>Bloco D:</b> quadrado com peso lateral",
+             "<b>Régua e bloco E:</b> quadrado sobre a lona com água e detergente (<b>o robô pode patinar</b>)")}[d] + ("<b>Volta automática à marca</b> (opcional): o robô anda sozinho até o início, a até 0,12 m/s",)
     return f'''<h2>Movimentos que o responsável precisa autorizar hoje</h2>
 {todo(*M)}
 <p class=f>Autorizado por {line("75mm")} &nbsp; Hora {line("20mm")}</p>'''
 
 
 on = lambda d, day, s: s if d == day else ""  # noqa: E731
-TITLE = {1: "Preparação, atraso da IMU (bloco A) e piso normal (bloco B)", 2: "Piso macio (bloco B, se já houver o piso), câmera no controle (bloco G) e, se sobrar tempo, C e D"}
+TITLE = {1: "Preparação, atraso da IMU (bloco A) e piso normal (bloco B)", 2: "Piso macio (bloco B, se já houver o piso), câmera no controle (bloco G), C e D se der tempo, e lona com sabão (bloco E) por último"}
 GAUGE = {1: (("normal", "antes do A"), ("normal", "depois do B"), ("", "extra")),
-         2: (("macio", "antes do B"), ("macio", "depois do B"), ("normal", "antes do G"), ("normal", "no fim"), ("", "extra"))}
+         2: (("macio", "antes do B"), ("macio", "depois do B"), ("normal", "antes do G"), ("normal", "antes da lona"), ("sabão", "antes do E"), ("sabão", "depois do E"))}
 
 
 def plan_table(rows, note):
@@ -97,16 +98,17 @@ PLAN = {1: plan_table((("Preparação", "peças novas, energia, software", "1, r
                       "anotar a rodada e continuar no dia 2, antes do resto."),
         2: plan_table((("Conferência e calibração", "tudo de novo: os valores de ontem não valem", "6 curtas", "–", MUST),
                        ("Régua, piso macio", "mede quanto o piso escorrega", "3 antes e 3 depois do B", "20 min", "junto com o B"), ("<b>B. Piso macio</b>", "1 volta; <b>só se já houver o piso macio</b>", "25", "1 h", PAPER),
-                       ("Régua, piso normal", "sem o piso macio", "3 antes do G e 3 no fim", "20 min", MUST),
+                       ("Régua, piso normal", "sem o piso macio", "3 antes do G e 3 antes da lona", "20 min", MUST),
                        ("<b>G. Câmera</b>", "o robô se localiza pela câmera; 1 volta", "20", "1 h 20", PAPER),
-                       ("C. Posição com erro", "a posição dada ao controlador deriva 5 cm/s", "15", "40 min", SPARE), ("D. Peso lateral", "3 a 4 kg do lado esquerdo", "20", "50 min", SPARE)),
-                      "* Estimativa, nunca cronometrada no robô: cerca de <b>3 h de rodadas</b>, mais 1 h 30 com C e D, fora a conferência e a calibração. "
-                      "O que ficou do dia 1 vem primeiro. Faltando tempo, corta-se de baixo para cima. <b>O piso macio ainda está sendo providenciado</b>: sem ele, pular as etapas 2 e 3 e ir direto à régua do piso normal e ao G.")}
+                       ("C. Posição com erro", "a posição dada ao controlador deriva 5 cm/s", "15", "40 min", SPARE), ("D. Peso lateral", "3 a 4 kg do lado esquerdo", "20", "50 min", SPARE),
+                       ("<b>E. Lona com sabão</b>", "piso liso; <b>sempre por último</b>, porque molha as rodas", "25, mais 3 de régua antes e 3 depois", "1 h 20 + limpeza", "<b>fazer</b>")),
+                      "* Estimativa, nunca cronometrada no robô: cerca de <b>3 h de rodadas</b> com a câmera, a lona e as réguas, mais 1 h 20 com o piso macio e 1 h 30 com C e D, fora a conferência, a calibração e a limpeza. "
+                      "O que ficou do dia 1 vem primeiro. Faltando tempo, cortar D e depois C, para sobrar tempo para a lona. <b>O piso macio ainda está sendo providenciado</b>: sem ele, pular as etapas 2 e 3.")}
 FILM = {1: lambda: f"""<h2>Filmar</h2>
 <p>Pelo menos uma rodada de cada condição do bloco A, <b>sem rostos</b>, com o quadrado inteiro na imagem.</p>
 {todo("malha aberta", "Kalman, IMU na hora", "Kalman, IMU em pacotes", "Kalman sem atrasos, IMU em pacotes", "aluno sem atrasos, IMU na hora", "<b>aluno sem atrasos, IMU em pacotes</b> (o mais importante: é o que deve balançar)", "aluno com atrasos, IMU na hora", "aluno com atrasos, IMU em pacotes")}""",
         2: lambda: f"""<h2>Filmar</h2>
-{todo("Piso macio, se houver: uma rodada do Kalman e uma do aluno sem atrasos, <b>sem rostos</b>", "Câmera no controle: uma rodada de cada controlador, <b>sem rostos</b>",
+{todo("Lona com sabão: uma rodada de cada controlador, <b>sem rostos</b>", "Piso macio, se houver: uma rodada do Kalman e uma do aluno sem atrasos, <b>sem rostos</b>", "Câmera no controle: uma rodada de cada controlador, <b>sem rostos</b>",
       "<b>Foto para o artigo:</b> robô no quadrado, com câmera e marcadores (e o piso macio, se houver) à vista, <b>sem rostos, logotipos nem nome do laboratório</b>")}"""}
 
 
@@ -157,7 +159,7 @@ a tela mostrar <code>CUT THE POWER</code>. Se a conexão SSH cair, a rodada <b>c
     recheck=lambda d: f"""<h1 class=new>@. Conferência antes de ligar</h1>
 <h2>Material</h2>
 <table class="cols"><tr><td>{todo("Bateria carregada e carregador", "Multímetro", "Trena e fita para marcar o chão", "Folhas do dia 1 à mão")}</td>
-<td>{todo("Piso macio (<b>a confirmar</b>): cerca de 2,5 × 2,5 m, EVA firme ou carpete fino", "Fita para prender as bordas do piso macio", "Peso de 3 a 4 kg com cinta (bloco D)", "Câmera ou celular para filmar")}</td></tr></table>
+<td>{todo("Piso macio (<b>a confirmar</b>): cerca de 2,5 × 2,5 m, EVA firme ou carpete fino", "Fita para prender as bordas do piso macio", "Peso de 3 a 4 kg com cinta (bloco D)", "Lona, fita larga, detergente, copo medidor e borrifador", "Panos para secar rodas e chão", "Câmera ou celular para filmar")}</td></tr></table>
 <p class=f>Ficou algo do dia 1? &nbsp; {box()} não &nbsp;&nbsp; {box()} sim, bloco {line("15mm")} a partir da rodada {line("15mm")}</p>
 <p class=s>Se ficou: fazer primeiro, com a calibração de hoje, o mesmo comando do dia 1 e <code>--from N</code>, anotando nas folhas do dia 1.</p>
 
@@ -173,7 +175,7 @@ a tela mostrar <code>CUT THE POWER</code>. Se a conexão SSH cair, a rodada <b>c
       ("Sensores (comando acima)", "aparece <code>fw 2.3.5</code>; <code>msg valid 1</code>; <code>ctl</code> abaixo de 20 ms; nenhum <code>[abort]</code>", "Ver a tabela de mensagens, no fim"),
       ("Câmera no dia 1 (liga e desliga 10 vezes)", "voltou em todas", "Repetir hoje; se falhar, não rodar o G"),
       ("Espaço livre (<code>df -h ~</code>)", "16 GB ou mais", "Chamar o remoto; só impede o G"),
-      ("Área para B e D", "2 m livres à frente e à esquerda; 0,6 m atrás e à direita", "Não rodar"),
+      ("Área para B, D e E", "2 m livres à frente e à esquerda; 0,6 m atrás e à direita", "Não rodar"),
       ("Área para G e C", "2,3 m à frente e à esquerda; 1 m atrás e à direita", "Não rodar G nem C"))}
 {obs(60)}""",
     software=lambda d: f"""<h1 class=new>@. Software e sensores</h1>
@@ -246,7 +248,7 @@ Anotar que houve repetição: a pasta descartada fica guardada, mas sai da anál
 {FILM[d]()}""",
     gauge=lambda d: f"""<h1 class=new>@. Régua do piso</h1>
 <p>Três quadrados em malha aberta, <b>antes e depois</b> dos blocos{"" if d == 1 else ", em cada piso"}. Mede quanto do comando vira movimento.</p>
-{cmd(LB + "gauge --floor lab " + CAL + ("" if d == 1 else chr(10) + LB + "gauge --floor eva " + CAL + "      # no piso macio") + chr(10) + REPLAY)}
+{cmd(LB + "gauge --floor lab " + CAL + ("" if d == 1 else chr(10) + LB + "gauge --floor eva " + CAL + "      # no piso macio; na lona: --floor sabao") + chr(10) + REPLAY)}
 <table class="runs gauge"><thead><tr><th>Piso</th><th>Quando</th><th class=o>frente, r1 / r2 / r3</th><th class=o>lado (<code>sideways</code>), r1 / r2 / r3</th><th class=o>Observação</th></tr></thead>
 {"".join(f"<tr><td>{p}</td><td>{q}</td>" + f"<td class=o>{line()}</td>" * 3 + "</tr>" for p, q in GAUGE[d])}</table>
 <table class="grid"><thead><tr><th>Eficiência de lado</th><th>O que significa</th></tr></thead>
@@ -285,9 +287,21 @@ Pessoa que passou na frente da câmera: anotar sempre, mesmo que nada tenha acon
 <p class=f>Peso {line("20mm")} kg &nbsp; Distância do centro {line("20mm")} cm</p>{cmd(LB + "D --floor lab " + SC)}{volts()}
 {sheet("D")}
 {obs(14)}""",
+    E=lambda d: f"""<h1 class=new>@. Bloco E: lona com sabão (sempre por último)</h1>
+{todo("<b>Antes de molhar:</b> régua do piso normal (seção #gauge#) e escala da IMU do fim do dia (seção #end#).",
+      "Lona esticada, com fita em toda a borda, sem dobras. Cobre o percurso com folga: pelo menos 2,5 × 2,5 m.",
+      "Marca na <b>mesma posição</b> da marca do chão (conferir com <code>go_home --dry-run</code>).",
+      "Pouca água com detergente, espalhada por igual, <b>sem poça e sem óleo</b>. Nada de borrifar perto do robô.",
+      "Robô reposto <b>à mão</b>: não usar <code>--auto-home</code>. Cuidado para não escorregar.",
+      "Reaplicar a mesma quantidade <b>a cada 5 rodadas</b> (linha grossa na tabela).")}
+<p class=f>Água {line("20mm")} ml &nbsp; Detergente {line("20mm")} ml &nbsp; Reaplicado por vez {line("20mm")} ml</p>
+{cmd(LB + "gauge --floor sabao " + CAL + "      # antes e depois" + chr(10) + LB + "B --floor sabao $C")}{volts()}
+{sheet("B", "sabao")}
+<p class=s>Parar se a lona enrugar ou for puxada pela roda: esticar, refazer a régua e anotar. Na tela, o bloco aparece como <code>sqB_sabao</code>.</p>
+{obs(9)}""",
     end=lambda d: f"""<h1 class=new>@. Fim do dia</h1>
-{todo("Régua do piso normal feita depois do último bloco (seção #gauge#).", "Escala da IMU de novo: os mesmos dois comandos da seção #calib#.2, gravando em <b>outro arquivo</b>: <code>--out ~/holodex_runs/imu_scale_fim.json</code>.",
-      "Conferir se os riscos entre rodas e eixos continuam alinhados.", "(remoto) Copiar <code>~/holodex_runs</code> para outro computador e conferir os tamanhos, <b>antes</b> de desligar.",
+{todo("Régua do piso normal feita " + ("depois do último bloco" if d == 1 else "<b>antes de molhar a lona</b>") + " (seção #gauge#).", ("" if d == 1 else "<b>Também antes da lona</b>, no piso seco. ") + "Escala da IMU de novo: os mesmos dois comandos da seção #calib#.2, gravando em <b>outro arquivo</b>: <code>--out ~/holodex_runs/imu_scale_fim.json</code>.",
+      "Conferir se os riscos entre rodas e eixos continuam alinhados.", *(["Limpar e secar roletes, rodas e chão. Não guardar o robô molhado."] if d == 2 else []), "(remoto) Copiar <code>~/holodex_runs</code> para outro computador e conferir os tamanhos, <b>antes</b> de desligar.",
       "Esperar o <code>[sync]</code>, desligar a chave e pôr a bateria para carregar.", *(["Anotar aqui embaixo o que ficou para o dia 2, com o número da rodada em que parou."] if d == 1 else []), "Fotografar ou escanear estas folhas e enviar, junto com os vídeos.")}
 {gate(("Escala da IMU, início contra fim", "diferença de até 0,3%", "Anotar os dois valores: entra como ressalva"),
       ("Cópia dos dados", "mesmo número de pastas e mesmo tamanho", "Não apagar nada da Orange Pi"))}
@@ -303,6 +317,7 @@ Pessoa que passou na frente da câmera: anotar sempre, mesmo que nada tenha acon
 {on(d, 2, """<tr><td><b>G</b></td><td>todos a menos de 1 cm entre si no caminho</td><td>diferença acima de 1 cm, repetida, ou algum pior que a malha aberta</td></tr>""")}
 {on(d, 2, """<tr><td><b>C</b></td><td>o aluno sem atrasos se perde muito mais que o Kalman</td><td>aluno igual ou melhor</td></tr>""")}
 {on(d, 2, """<tr><td><b>D</b></td><td>cada um muda menos de 0,5 cm em relação à previsão sem peso</td><td>mudança acima de 1 cm, repetida</td></tr>""")}
+{on(d, 2, """<tr><td><b>E</b></td><td>quase empate: Kalman e alunos entre 7 e 9 cm, malha aberta entre 11 e 13 cm</td><td>diferença acima de 2 cm entre Kalman e alunos, repetida, ou algum pior que a malha aberta</td></tr>""")}
 </table>
 <p>Com 5 rodadas, diferença pequena se escreve como "não distinguível", e não como empate. Números por rodada:</p>
 {cmd("python -m hwlab.runtime.analyze_runs ~/holodex_runs/*_sq*" + chr(10) + "python sim/genesis/rl/real_replay.py --real ~/holodex_runs")}
@@ -325,7 +340,7 @@ Pessoa que passou na frente da câmera: anotar sempre, mesmo que nada tenha acon
 <p>O que foi diferente do planejado, com hora: consertos, sustos, ruídos, mudanças de luz, pessoas na sala, ideias.</p>
 {obs(105, "Observações gerais")}""",
 )
-DAYS = {1: "intro before software calib rounds gauge A Blab end verdict messages log", 2: "intro recheck calib rounds gauge Beva G C D end verdict messages log"}
+DAYS = {1: "intro before software calib rounds gauge A Blab end verdict messages log", 2: "intro recheck calib rounds gauge Beva G C D E end verdict messages log"}
 
 
 def body(d):
