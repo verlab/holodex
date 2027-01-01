@@ -4381,4 +4381,4 @@ passos, sorteios 51-53, 80 robôs por caso. Cada valor é a faixa das 6 medianas
 * Ressalva já registrada em 2026-12-31: o erro final sem odometria depende do sentido do percurso (no quadrado espelhado o s25 terminou a 4,2 cm). Vale para este percurso.
 
 **Lona com sabão**: tabela por atrito em `docs/protocolo_lab.md`. Kalman e alunos quase empatam em toda a faixa. Entre atrito 0,18 e 0,12 a eficiência de lado cai de 0,86 para ~0,72, e a 0,06 para ~0,3,
-com ~45 cm de erro em todos. Daí o limite do bloco E: régua entre 0,70 e 0,87. A condição antiga `soap` se repete a menos de ~1 cm (kf4 8,2-10,0, antes 7,6-8,9). kf2: fila ainda rodando.
+com ~45 cm de erro em todos. Daí o limite do bloco E: régua entre 0,70 e 0,87. A condição antiga `soap` se repete a menos de ~1 cm (kf4 8,2-10,0, antes 7,6-8,9). O kf2 também empata (3,4-3,8 a 0,35; 8,0-9,7 a 0,18; 16,4-18,4 a 0,12). Fila terminada.

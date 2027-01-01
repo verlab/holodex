@@ -47,17 +47,17 @@ todos pela metade. Se o piso macio não chegar, o G passa à frente do B em piso
 - **E confirmado em 2027-01-01, antes de qualquer rodada** (lona já comprada): roda sempre, por último; faltando tempo, corta-se D e depois C. Não substitui o piso macio: o sabão tira aderência, o piso macio freia os roletes.
   Previsão (caminho [cm], 1 volta; fila `lab3`, 2027-01-01, sorteios 51-53, 3 e 4 passos), lida na eficiência de lado que a régua medir. O atrito da lona não é conhecido:
 
-  | atrito simulado | eficiência de lado | ik | kf4 | s23 | s25 |
-  |---|---|---|---|---|---|
-  | 0,35 | 0,89 | 8,2-8,9 | 4,0-4,3 | 3,3-3,9 | 3,4-3,9 |
-  | 0,25 | 0,88 | 9,2-9,8 | 5,2-5,9 | 4,6-5,5 | 5,0-5,5 |
-  | 0,18 | 0,86 | 11,1-11,9 | 8,1-9,6 | 7,7-9,1 | 7,7-8,3 |
-  | 0,12 | 0,70-0,75 | 21,0-22,0 | 17,9-18,5 | 16,5-18,4 | 16,1-17,9 |
-  | 0,08 | 0,42-0,46 | 38-41 | 34-36 | 40-44 | 35-38 |
-  | 0,06 | 0,30-0,33 | 46-50 | 42-43 | 50-55 | 46-47 |
+  | atrito simulado | eficiência de lado | ik | kf4 | kf2 | s23 | s25 |
+  |---|---|---|---|---|---|---|
+  | 0,35 | 0,89 | 8,2-8,9 | 4,0-4,3 | 3,4-3,8 | 3,3-3,9 | 3,4-3,9 |
+  | 0,25 | 0,88 | 9,2-9,8 | 5,2-5,9 | 4,7-5,2 | 4,6-5,5 | 5,0-5,5 |
+  | 0,18 | 0,86 | 11,1-11,9 | 8,1-9,6 | 8,0-9,7 | 7,7-9,1 | 7,7-8,3 |
+  | 0,12 | 0,70-0,75 | 21,0-22,0 | 17,9-18,5 | 16,4-18,4 | 16,5-18,4 | 16,1-17,9 |
+  | 0,08 | 0,42-0,46 | 38-41 | 34-36 | 36-40 | 40-44 | 35-38 |
+  | 0,06 | 0,30-0,33 | 46-50 | 42-43 | 46-50 | 50-55 | 46-47 |
 
   Quase empate em toda a faixa. Conta contra: diferença acima de 2 cm entre o kf4 e um aluno, repetida, ou algum pior que a malha aberta.
-  **Limite: só rodar com a régua entre 0,70 e 0,87.** Abaixo, ninguém segue o percurso e o robô pode sair da área: tirar sabão e medir de novo, antes de qualquer rodada do bloco. kf2: 8,2-10,1 na condição antiga (atrito sorteado de 0,12 a 0,25); a curva dele entra quando a fila terminar. Régua do piso normal e escala da IMU do fim do dia são feitas antes de molhar.
+  **Limite: só rodar com a régua entre 0,70 e 0,87.** Abaixo, ninguém segue o percurso e o robô pode sair da área: tirar sabão e medir de novo, antes de qualquer rodada do bloco. Régua do piso normal e escala da IMU do fim do dia são feitas antes de molhar.
 - Não usar óleo: contamina os roletes e estraga as rodadas seguintes.
 
 ### 2.1 Bloco opcional F: calibração do piso (incluído em 2026-12-25, antes de qualquer rodada)
