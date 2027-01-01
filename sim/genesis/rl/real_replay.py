@@ -15,7 +15,7 @@ Condition "trained" = none of it: the environment every policy was trained in.
   python sim/genesis/rl/real_replay.py --real robot_data/2026-12-18_tarde/holodex_runs
 
 Lab day (docs/protocolo_lab.md): several --student, --delays/--imu/--robot-only keep only those conditions, a level rrX is
-the evaluation floor with roller rolling friction X [m], --odom obj_v=0.05 is run.py's --odom-bias. The EFF lines (open
+the evaluation floor with roller rolling friction X [m], muX the whole floor with friction coefficient X (soapy tarp), --odom obj_v=0.05 is run.py's --odom-bias. The EFF lines (open
 loop: distance really covered / commanded, forward and sideways) place a real floor on the simulated scale; --real prints
 the same for the ik runs.
 """
@@ -132,6 +132,8 @@ def sim(a):
     kw = dict(ODOM_PRESETS[a.gicp]) if a.gicp else {**ODOM_PRESETS["gicp_v2"], **dict.fromkeys(("drift_pos_m", "drift_yaw_m", "drift_yaw_rad", "degen_p", "reject_p",
                                                       "lost_p", "lost_w_rate"), 0.0)}   # MocapOdom: rate, delay, noise only
     kw.update((k, float(v)) for k, v in (x.split("=") for x in a.odom))
+    if a.blind:                                              # run.py --odom none: no reading at all, valid = 0 from the start
+        kw.update(lost_p=1e3, lost_s=(1e3, 2e3))
     studs = [s.split(":") for s in a.student]
     ds, imus = [int(x) for x in a.delays.split(",")], a.imu.split(",")
     trained = dict(ctl="", imu="none", d=0, lim=1e9, ramp=50.0)
@@ -167,7 +169,8 @@ def sim(a):
     res = {}
     print("SIM level ctl imu d limit | " + " ".join(COLS) + " (median [p10 p90] over robots)")
     for lev in a.levels.split(","):
-        ph = dict(roller_rolling_friction=(float(lev[2:]),) * 2) if lev.startswith("rr") else LEVELS2[lev][2] if len(LEVELS2[lev]) > 2 else {}
+        ph = dict(roller_rolling_friction=(float(lev[2:]),) * 2) if lev.startswith("rr") else \
+            dict(friction_surface=(float(lev[2:]),) * 2) if lev.startswith("mu") else LEVELS2[lev][2] if len(LEVELS2[lev]) > 2 else {}
         for k, v in {**phys0, **ph}.items():
             setattr(env.cfg, k, v)
         env._resample_rolling()
@@ -253,6 +256,7 @@ if __name__ == "__main__":
     ap.add_argument("--robot-only", action="store_true", help="skip the yaw sine and the 'trained' conditions")
     ap.add_argument("--gicp", default="", help="full odometry model instead of the OptiTrack-like one: gicp_v2, gicp_v3")
     ap.add_argument("--odom", nargs="*", default=[], metavar="KEY=V", help="odometry fields on top of the OptiTrack-like one")
+    ap.add_argument("--blind", action="store_true", help="no odometry at all, only wheels and IMU (run.py --odom none)")
     ap.add_argument("--levels", default="clean,low_slip")
     ap.add_argument("--per", type=int, default=80, help="robots per condition")
     ap.add_argument("--laps", type=int, default=3)

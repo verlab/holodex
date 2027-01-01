@@ -295,10 +295,14 @@ Pessoa que passou na frente da câmera: anotar sempre, mesmo que nada tenha acon
       "Robô reposto <b>à mão</b>: não usar <code>--auto-home</code>. Cuidado para não escorregar.",
       "Reaplicar a mesma quantidade <b>a cada 5 rodadas</b> (linha grossa na tabela).")}
 <p class=f>Água {line("20mm")} ml &nbsp; Detergente {line("20mm")} ml &nbsp; Reaplicado por vez {line("20mm")} ml</p>
-{cmd(LB + "gauge --floor sabao " + CAL + "      # antes e depois" + chr(10) + LB + "B --floor sabao $C")}{volts()}
+{cmd(LB + "gauge --floor sabao " + CAL + "      # antes e depois" + chr(10) + LB + "B --floor sabao $C")}
+<p><b>Acertar o sabão antes do bloco.</b> Começar com <b>pouco</b>, rodar <b>só a 1ª rodada</b> da régua (<code>q</code> depois dela) e olhar <code>sideways</code>. Mão firme na chave: liso demais, o robô pode sair da área.</p>
+{gate(("Lado (<code>sideways</code>) na régua", "entre 0,70 e 0,87", "<b>Abaixo de 0,70, não rodar:</b> ninguém controla o robô. Passar pano e medir de novo. Acima de 0,87: pôr um pouco mais, uma vez"),)}
+<p class=s>Acertado o sabão, fazer a régua completa (3 rodadas) e não mudar mais a quantidade: só reaplicar a cada 5 rodadas. Se mesmo assim ficar acima de 0,87, rodar e anotar.</p>
+{volts()}
 {sheet("B", "sabao")}
 <p class=s>Parar se a lona enrugar ou for puxada pela roda: esticar, refazer a régua e anotar. Na tela, o bloco aparece como <code>sqB_sabao</code>.</p>
-{obs(9)}""",
+{obs(40)}""",
     end=lambda d: f"""<h1 class=new>@. Fim do dia</h1>
 {todo("Régua do piso normal feita " + ("depois do último bloco" if d == 1 else "<b>antes de molhar a lona</b>") + " (seção #gauge#).", ("" if d == 1 else "<b>Também antes da lona</b>, no piso seco. ") + "Escala da IMU de novo: os mesmos dois comandos da seção #calib#.2, gravando em <b>outro arquivo</b>: <code>--out ~/holodex_runs/imu_scale_fim.json</code>.",
       "Conferir se os riscos entre rodas e eixos continuam alinhados.", *(["Limpar e secar roletes, rodas e chão. Não guardar o robô molhado."] if d == 2 else []), "(remoto) Copiar <code>~/holodex_runs</code> para outro computador e conferir os tamanhos, <b>antes</b> de desligar.",
@@ -317,7 +321,7 @@ Pessoa que passou na frente da câmera: anotar sempre, mesmo que nada tenha acon
 {on(d, 2, """<tr><td><b>G</b></td><td>todos a menos de 1 cm entre si no caminho</td><td>diferença acima de 1 cm, repetida, ou algum pior que a malha aberta</td></tr>""")}
 {on(d, 2, """<tr><td><b>C</b></td><td>o aluno sem atrasos se perde muito mais que o Kalman</td><td>aluno igual ou melhor</td></tr>""")}
 {on(d, 2, """<tr><td><b>D</b></td><td>cada um muda menos de 0,5 cm em relação à previsão sem peso</td><td>mudança acima de 1 cm, repetida</td></tr>""")}
-{on(d, 2, """<tr><td><b>E</b></td><td>quase empate: Kalman e alunos entre 7 e 9 cm, malha aberta entre 11 e 13 cm</td><td>diferença acima de 2 cm entre Kalman e alunos, repetida, ou algum pior que a malha aberta</td></tr>""")}
+{on(d, 2, """<tr><td><b>E</b></td><td>quase empate entre Kalman e alunos, e todos melhores que a malha aberta. Erro esperado: 8 a 10 cm com lado em 0,86; 16 a 19 cm com 0,72</td><td>diferença acima de 2 cm entre Kalman e alunos, repetida, ou algum pior que a malha aberta</td></tr>""")}
 </table>
 <p>Com 5 rodadas, diferença pequena se escreve como "não distinguível", e não como empate. Números por rodada:</p>
 {cmd("python -m hwlab.runtime.analyze_runs ~/holodex_runs/*_sq*" + chr(10) + "python sim/genesis/rl/real_replay.py --real ~/holodex_runs")}

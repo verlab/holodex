@@ -4363,3 +4363,22 @@ kf4 3,8 / 0,5% / 3,3 / 6,2; m2 4,1 / 0% / 3,4 / 4,8; kfpn 4,3 / 2% / 8,6 / 6,4; 
 * Sem odometria, o s25 termina o quadrado a 15,7 cm e o quadrado espelhado a 4,2 cm: o erro final depende do sentido.
 
 * **Por que o kfpn piora o J (8,6) e o kfpw não (3,8 contra 4,7 do kf2):** o erro de caminho quase não enxerga o rumo no giro no lugar. As duas buscas do kfpn baixaram `kp_h` de 4,1 para 1,4-1,5 e subiram `sw` de 1,17 para 1,42-1,56; o giro termina a 6,8° do alvo (kf4: 1,0°), e o quadrado, a 0,6° (kf4: 0,5°). No kfpw o giro termina a 1,4° (kf2: 1,8°). Não é busca instável: as duas deram a mesma nota.
+
+### 2027-01-01: teste sem posição e lona com sabão, simulados antes do laboratório (`run_lab3.sh`)
+
+Código `rl_v18` (= `rl_v10` + `--blind` e níveis `muX` no `real_replay.py`). Só avaliação: quadrado de 1 m, 1 volta, IMU na hora e com escala corrigida, atraso de motor de 3 e 4
+passos, sorteios 51-53, 80 robôs por caso. Cada valor é a faixa das 6 medianas.
+
+**Sem posição nenhuma** (só rodas e IMU; no robô, `run.py --odom none --truth optitrack`):
+
+| | ik | kf4 | s28 | kf2 | s25 | kf0 | s23 |
+|---|---|---|---|---|---|---|---|
+| caminho [cm] | 7,1-7,7 | 4,6-4,9 | 4,4-4,6 | 10,0-10,4 | 4,4-4,5 | 13,5-13,9 | 4,9-5,5 |
+| erro final [cm] | 3,2-3,9 | 1,5-1,8 | 4,0-5,0 | 1,7-2,2 | 20,1-20,7 | 1,4-1,9 | 20,5-21,5 |
+
+* kf2 e kf0 ficam piores que a malha aberta no caminho, mas voltam ao ponto. s23 e s25 corrigem o caminho do seu Kalman de base e terminam ~20 cm longe.
+* kf4 e s28 empatam no caminho; o kf4 termina mais perto. É o controlador mais equilibrado dos seis.
+* Ressalva já registrada em 2026-12-31: o erro final sem odometria depende do sentido do percurso (no quadrado espelhado o s25 terminou a 4,2 cm). Vale para este percurso.
+
+**Lona com sabão**: tabela por atrito em `docs/protocolo_lab.md`. Kalman e alunos quase empatam em toda a faixa. Entre atrito 0,18 e 0,12 a eficiência de lado cai de 0,86 para ~0,72, e a 0,06 para ~0,3,
+com ~45 cm de erro em todos. Daí o limite do bloco E: régua entre 0,70 e 0,87. A condição antiga `soap` se repete a menos de ~1 cm (kf4 8,2-10,0, antes 7,6-8,9). kf2: fila ainda rodando.
